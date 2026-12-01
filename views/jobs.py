@@ -25,16 +25,15 @@ tab_jobs, tab_new = st.tabs(["Jobs", "➕ New job"])
 with tab_new:
     with st.form("new_job", clear_on_submit=True):
         title = st.text_input("Job title")
-        c1, c2, c3 = st.columns(3)
-        customer = c1.text_input("Customer")
-        priority = c2.selectbox("Priority", PRIORITIES, index=1)
-        due = c3.date_input("Due date", value=None)
+        c1, c2 = st.columns(2)
+        priority = c1.selectbox("Priority", PRIORITIES, index=1)
+        due = c2.date_input("Due date", value=None)
         desc = st.text_area("Description / drawing refs")
         if st.form_submit_button("Create job", type="primary"):
             if not title.strip():
                 st.error("Title is required.")
             else:
-                jid = services.create_job(title.strip(), customer.strip(), desc.strip(),
+                jid = services.create_job(title.strip(), desc.strip(),
                                           priority, due, user["id"])
                 st.session_state["_goto_job"] = jid
                 st.toast("Job created – now add its tasks.")
@@ -43,7 +42,7 @@ with tab_new:
 # ---------------------------------------------------------------- job list / detail
 with tab_jobs:
     jobs = db.df("""
-        SELECT j.id, j.job_number, j.title, j.customer, j.status, j.priority, j.due_date,
+        SELECT j.id, j.job_number, j.title, j.status, j.priority, j.due_date,
                COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
         FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
         GROUP BY j.id ORDER BY (j.status IN ('completed', 'cancelled')), j.created_at DESC""")
@@ -52,7 +51,7 @@ with tab_jobs:
         st.stop()
 
     view = jobs.assign(progress=jobs["done"].astype(str) + "/" + jobs["tasks"].astype(str))
-    st.dataframe(view[["job_number", "title", "customer", "status", "priority", "due_date", "progress"]],
+    st.dataframe(view[["job_number", "title", "status", "priority", "due_date", "progress"]],
                  hide_index=True, width="stretch")
 
     by_id = jobs.set_index("id")
@@ -65,7 +64,7 @@ with tab_jobs:
     h1, h2 = st.columns([4, 1])
     h1.subheader(f"{job['job_number']} – {job['title']}")
     h1.caption(f"{STATUS_ICON[job['status']]} {job['status']} · priority **{job['priority']}** · "
-               f"customer: {util.nn(job['customer']) or '—'} · due: {util.nn(job['due_date']) or '—'}")
+               f"due: {util.nn(job['due_date']) or '—'}")
 
     with h2:
         if job["status"] == "cancelled":
@@ -80,16 +79,15 @@ with tab_jobs:
 
     with st.expander("Edit job details"):
         with st.form(f"edit_job_{job_id}"):
-            full = db.df("SELECT title, customer, description, priority, due_date FROM jobs WHERE id=:j", j=job_id).iloc[0]
+            full = db.df("SELECT title, description, priority, due_date FROM jobs WHERE id=:j", j=job_id).iloc[0]
             title = st.text_input("Title", full["title"])
-            c1, c2, c3 = st.columns(3)
-            customer = c1.text_input("Customer", full["customer"] or "")
-            priority = c2.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(full["priority"]))
-            due = c3.date_input("Due date", value=None if pd.isna(full["due_date"]) else full["due_date"])
+            c1, c2 = st.columns(2)
+            priority = c1.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(full["priority"]))
+            due = c2.date_input("Due date", value=None if pd.isna(full["due_date"]) else full["due_date"])
             desc = st.text_area("Description", full["description"] or "")
             if st.form_submit_button("Save") and title.strip():
-                db.run("UPDATE jobs SET title=:t, customer=:c, priority=:p, due_date=:d, description=:x WHERE id=:j",
-                       t=title.strip(), c=customer.strip() or None, p=priority, d=due,
+                db.run("UPDATE jobs SET title=:t, priority=:p, due_date=:d, description=:x WHERE id=:j",
+                       t=title.strip(), p=priority, d=due,
                        x=desc.strip() or None, j=job_id)
                 st.rerun()
         if user["role"] == "admin":

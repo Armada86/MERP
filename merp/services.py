@@ -20,12 +20,12 @@ def refresh_job_status(conn, job_id: int) -> None:
     """), {"j": job_id})
 
 
-def create_job(title, customer, description, priority, due_date, created_by) -> int:
+def create_job(title, description, priority, due_date, created_by) -> int:
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text(
-            "INSERT INTO jobs (title, customer, description, priority, due_date, created_by) "
-            "VALUES (:t, :c, :d, :p, :due, :by) RETURNING id"),
-            dict(t=title, c=customer or None, d=description or None, p=priority,
+            "INSERT INTO jobs (title, description, priority, due_date, created_by) "
+            "VALUES (:t, :d, :p, :due, :by) RETURNING id"),
+            dict(t=title, d=description or None, p=priority,
                  due=due_date, by=created_by)).scalar()
         conn.execute(text("UPDATE jobs SET job_number = 'J-' || lpad(id::text, 4, '0') WHERE id = :i"),
                      {"i": job_id})

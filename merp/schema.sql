@@ -32,7 +32,6 @@ CREATE TABLE IF NOT EXISTS jobs (
     id          SERIAL PRIMARY KEY,
     job_number  TEXT UNIQUE,
     title       TEXT NOT NULL,
-    customer    TEXT,
     description TEXT,
     status      TEXT NOT NULL DEFAULT 'pending'
                 CHECK (status IN ('pending', 'in_progress', 'completed', 'cancelled')),
