@@ -48,7 +48,7 @@ def _start_session(employee_id: int) -> None:
 def _restore_session() -> dict | None:
     """After a page refresh the Streamlit session is new, but the browser still sends its cookie."""
     token = st.context.cookies.get(COOKIE)
-    if not token:
+    if not isinstance(token, str) or not token:
         return None
     row = db.df("""SELECT e.id, e.full_name, e.username, e.role, e.department_id
                    FROM login_sessions s JOIN employees e ON e.id = s.employee_id
@@ -68,7 +68,7 @@ def revoke_sessions(employee_id: int) -> None:
 
 def logout() -> None:
     token = st.context.cookies.get(COOKIE)
-    if token:
+    if isinstance(token, str) and token:
         db.run("DELETE FROM login_sessions WHERE token_hash = :h", h=_hash(token))
     st.session_state.pop("user", None)
     st.session_state["_clear_cookie"] = True
