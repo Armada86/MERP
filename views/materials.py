@@ -3,7 +3,7 @@ import streamlit as st
 from merp import db, ui
 
 st.title("Materials")
-st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Select a material to edit it.")
+st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Select a material to see where it is used or adjust its stock. Add or edit materials in Setups.")
 
 mats = db.df("""
     SELECT id, sku, name, unit, stock_qty, reorder_level, active,
@@ -16,40 +16,18 @@ if not low.empty:
 
 table = mats.assign(level=mats["low_stock"].map({True: "Low", False: "OK"})).drop(columns=["id", "low_stock"])
 mat_id, mode = ui.master_detail(
-    "mat", table, mats["id"], {"add": "Add material"}, empty="No materials yet. Add the first one.",
+    "mat", table, mats["id"], {}, empty="No materials yet. Add the first one.",
     column_config={
         "sku": "SKU", "name": "Material", "unit": "Unit",
         "stock_qty": st.column_config.NumberColumn("In stock", format="%.3f"),
         "reorder_level": st.column_config.NumberColumn("Reorder at", format="%.3f"),
         "active": st.column_config.CheckboxColumn("Active"), "level": "Level"})
 
-if mode == "add":
-    ui.detail_header("mat", "New material")
-    with st.form("add_mat", clear_on_submit=True):
-        a, b = st.columns(2)
-        sku = a.text_input("SKU")
-        name = b.text_input("Name", placeholder="Mild steel plate 10 mm")
-        unit = a.text_input("Unit", "pcs", help="For example kg, m, sheet or pcs.")
-        stock = b.number_input("Opening stock", min_value=0.0, step=1.0, format="%.3f")
-        reorder = a.number_input("Reorder level", min_value=0.0, step=1.0, format="%.3f",
-                                 help="You get a low-stock warning at or below this amount.")
-        if st.form_submit_button("Add material", type="primary"):
-            if not (sku.strip() and name.strip()):
-                st.error("Enter a SKU and a name.")
-            elif sku.strip().lower() in mats["sku"].str.lower().tolist():
-                st.error("That SKU already exists.")
-            else:
-                new_id = db.scalar(
-                    "INSERT INTO raw_materials (sku, name, unit, stock_qty, reorder_level) "
-                    "VALUES (:s, :n, :u, :q, :r) RETURNING id",
-                    s=sku.strip(), n=name.strip(), u=unit.strip() or "pcs", q=stock, r=reorder)
-                ui.open_item("mat", new_id)
-                st.rerun()
-
-elif mat_id is not None:
+if mat_id is not None:
     row = mats.set_index("id").loc[mat_id]
-    ui.detail_header("mat", f"{row['name']}", f"{row['sku']} · {float(row['stock_qty']):g} {row['unit']} in stock")
-    tab_used, tab_adj, tab_edit = st.tabs(["Used by tasks", "Adjust stock", "Edit"])
+    ui.detail_header("mat", f"{row['name']}", f"{row['sku']} · {float(row['stock_qty']):g} {row['unit']} in stock",
+                     edit_area="Materials", item_id=mat_id)
+    tab_used, tab_adj = st.tabs(["Used by tasks", "Adjust stock"])
 
     with tab_used:
         used = db.df("""
@@ -78,16 +56,3 @@ elif mat_id is not None:
                 else:
                     db.run("UPDATE raw_materials SET stock_qty = stock_qty + :d WHERE id = :i", d=delta, i=int(mat_id))
                     st.rerun()
-
-    with tab_edit:
-        with st.form(f"edit_mat_{mat_id}"):
-            a, b = st.columns(2)
-            name = a.text_input("Name", row["name"])
-            unit = b.text_input("Unit", row["unit"])
-            reorder = a.number_input("Reorder level", min_value=0.0, value=float(row["reorder_level"]),
-                                     step=1.0, format="%.3f")
-            active = b.checkbox("Active", bool(row["active"]))
-            if st.form_submit_button("Save changes", type="primary"):
-                db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a WHERE id=:i",
-                       n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, i=int(mat_id))
-                st.rerun()

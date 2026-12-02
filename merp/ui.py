@@ -290,7 +290,7 @@ def master_detail(key: str, table: pd.DataFrame, ids: pd.Series, actions: dict[s
     Returns (selected_id, action_mode); at most one of them is set."""
     ss = st.session_state
     n = ss.setdefault(f"{key}_n", 0)
-    cols = st.columns([1] * len(actions) + [max(1, 5 - len(actions))])
+    cols = st.columns([1] * len(actions) + [max(1, 5 - len(actions))]) if actions else []
     for col, (mode, label) in zip(cols, actions.items()):
         if col.button(label, key=f"{key}_act_{mode}", icon=":material/add:", width="stretch"):
             ss[f"{key}_mode"] = mode
@@ -331,11 +331,25 @@ def close_detail(key: str) -> None:
     st.rerun()
 
 
-def detail_header(key: str, title: str, subtitle: str | None = None) -> None:
+# Which Setups sections each role may open, and the table key each section uses.
+SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials", "Jobs & tasks"],
+               "supervisor": ["Materials", "Jobs & tasks"]}
+SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat", "Jobs & tasks": "su_job"}
+
+
+def detail_header(key: str, title: str, subtitle: str | None = None,
+                  edit_area: str | None = None, item_id: int | None = None) -> None:
+    """Title row for an opened item, with Close and (on status pages) a shortcut to edit it in Setups."""
     st.divider()
-    a, b = st.columns([5, 1], vertical_alignment="center")
-    a.subheader(title)
-    if b.button("Close", key=f"{key}_close", icon=":material/close:", width="stretch"):
+    role = (st.session_state.get("user") or {}).get("role")
+    can_edit = edit_area in SETUP_AREAS.get(role, []) and item_id is not None
+    cols = st.columns([4, 1.5, 1] if can_edit else [5, 1], vertical_alignment="center")
+    cols[0].subheader(title)
+    if can_edit and cols[1].button("Edit in Setups", key=f"{key}_edit", icon=":material/edit:", width="stretch"):
+        st.session_state["_setups_area_pref"] = edit_area
+        open_item(SETUP_KEYS[edit_area], int(item_id))
+        st.switch_page("views/setups.py")
+    if cols[-1].button("Close", key=f"{key}_close", icon=":material/close:", width="stretch"):
         close_detail(key)
     if subtitle:
         st.caption(subtitle)

@@ -17,12 +17,13 @@ PAGES = {
     "departments": st.Page("views/departments.py", title="Departments", icon=":material/domain:"),
     "materials": st.Page("views/materials.py", title="Materials", icon=":material/inventory_2:"),
     "jobs": st.Page("views/jobs.py", title="Jobs & tasks", icon=":material/assignment:"),
+    "setups": st.Page("views/setups.py", title="Setups", icon=":material/tune:"),
     "my_tasks": st.Page("views/my_tasks.py", title="My tasks", icon=":material/construction:",
                         default=user["role"] == "operator"),
 }
 ACCESS = {
-    "admin": ["overview", "employees", "departments", "materials", "jobs", "my_tasks"],
-    "supervisor": ["overview", "materials", "jobs", "my_tasks"],
+    "admin": ["overview", "employees", "departments", "materials", "jobs", "setups", "my_tasks"],
+    "supervisor": ["overview", "materials", "jobs", "setups", "my_tasks"],
     "operator": ["my_tasks"],
 }
 

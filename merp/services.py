@@ -224,3 +224,25 @@ def set_departments(assignments: dict[int, int | None]) -> None:
     with db.get_engine().begin() as conn:
         for emp_id, dept_id in assignments.items():
             conn.execute(text("UPDATE employees SET department_id = :d WHERE id = :e"), {"d": dept_id, "e": emp_id})
+
+
+def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,
+                est_hours, materials: list[tuple[int, float]]) -> bool:
+    """Edit a task that is not finished yet. Replaces the *planned* materials; anything an operator
+    added is left alone. Returns False if the task is already completed."""
+    with db.get_engine().begin() as conn:
+        job_id = conn.execute(text("""
+            UPDATE tasks SET name = :n, description = :d, department_id = :dep, start_date = :s,
+                             due_date = :due, estimated_hours = :h
+            WHERE id = :t AND status <> 'completed' RETURNING job_id"""),
+            dict(n=name, d=description or None, dep=department_id, s=start_date, due=due_date,
+                 h=est_hours or None, t=task_id)).scalar()
+        if job_id is None:
+            return False
+        conn.execute(text("DELETE FROM task_materials WHERE task_id = :t AND added_by IS NULL"), {"t": task_id})
+        for mid, qty in materials:
+            conn.execute(text("INSERT INTO task_materials (task_id, material_id, qty_required) "
+                              "VALUES (:t, :m, :q) ON CONFLICT (task_id, material_id, (COALESCE(added_by, 0))) "
+                              "DO UPDATE SET qty_required = EXCLUDED.qty_required"),
+                         {"t": task_id, "m": mid, "q": qty})
+    return True
