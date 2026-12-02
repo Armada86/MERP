@@ -7,9 +7,12 @@ from merp import auth, db, services, ui, util
 user = auth.current_user()
 st.title("My tasks")
 
+PRIO_LABEL = ui.PRIORITY_LABEL
 tasks = db.df("""
     SELECT t.id, j.job_number, j.title AS job, j.priority, t.sequence, t.name, t.description,
            d.name AS department, t.status, t.start_date, t.due_date, t.estimated_hours,
+           (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
+           (t.run_started_at IS NOT NULL) AS running,
            EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid) AS mine,
            (SELECT string_agg(e.full_name, ', ') FROM task_assignments a
               JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id) AS team
@@ -20,15 +23,43 @@ tasks = db.df("""
       AND (EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid)
            OR (t.department_id = :dept
                AND NOT EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id)))
-    ORDER BY CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+    ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
+             CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
              t.due_date NULLS LAST, j.id, t.sequence""",
     uid=user["id"], dept=user["department_id"])
+catalog = db.df("SELECT id, sku, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
 
 is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
 mine = tasks[is_mine]
 queue = tasks[~is_mine]
-active = int((mine["status"] == "in_progress").sum())
-st.caption(f"{len(mine)} assigned to you" + (f", {active} in progress" if active else "") + ".")
+running = int((mine["status"] == "in_progress").sum())
+st.caption(f"{len(mine)} assigned to you" + (f", {running} running" if running else "") + ".")
+
+
+def materials_popover(t, tm):
+    """Let the operator record a material they are using that was not planned."""
+    with st.popover("Materials", icon=":material/inventory_2:", width="stretch"):
+        if catalog.empty:
+            st.caption("There are no materials in inventory yet.")
+        else:
+            label = {int(r.id): f"{r.name} ({r.unit}) · {float(r.stock_qty):g} in stock" for r in catalog.itertuples()}
+            pick = st.selectbox("Material you are using", list(label), format_func=label.get, key=f"mpick_{t.id}",
+                                index=None, placeholder="Search the inventory")
+            qty = st.number_input("Quantity", min_value=0.0, step=1.0, format="%.3f", key=f"mqty_{t.id}")
+            if st.button("Add to this task", key=f"madd_{t.id}", type="primary", width="stretch",
+                         disabled=pick is None or qty <= 0):
+                if services.add_task_material(t.id, int(pick), float(qty), user["id"]):
+                    st.rerun()
+                else:
+                    st.error("That material could not be added. The task may have been finished or reassigned.")
+        own = tm[tm["added_by"] == user["id"]]
+        if not own.empty:
+            st.divider()
+            rm = st.selectbox("Remove a material you added", own["id"].tolist(), index=None,
+                              format_func=lambda i: own.set_index("id").loc[i, "name"], key=f"mrm_{t.id}")
+            if st.button("Remove", key=f"mdel_{t.id}", disabled=rm is None, width="stretch"):
+                services.remove_task_material(t.id, int(rm), user["id"])
+                st.rerun()
 
 
 def card(t, is_queue: bool):
@@ -37,17 +68,18 @@ def card(t, is_queue: bool):
     due = ("No due date" if due_val is None
            else f'<span class="{"late" if late else ""}">{"Late: was due" if late else "Due"} {due_val:%b %d}</span>')
     urgent = '<span class="t-urgent">URGENT</span>' if t.priority == "urgent" else ""
-    prio = "" if t.priority in ("normal", "urgent") else f" · {ui.PRIORITY_LABEL[t.priority]} priority"
+    prio = "" if t.priority in ("normal", "urgent") else f" · {PRIO_LABEL[t.priority]} priority"
     team_txt, desc_txt = util.nn(t.team), util.nn(t.description)
     team = f" · With {ui.e(team_txt)}" if team_txt else ""
     kind = "queue" if is_queue else t.status
-    tm = db.df("""SELECT tm.id, m.name, m.unit, tm.qty_required, m.stock_qty
+    tm = db.df("""SELECT tm.id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
                   FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
                   WHERE tm.task_id = :t ORDER BY m.name""", t=t.id)
 
     with st.container(key=f"ticket-{kind}-{t.id}"):
         mats = "".join(
-            f'<li><span>{ui.e(r.name)}</span><span class="{"short" if r.stock_qty < r.qty_required else ""}">'
+            f'<li><span>{ui.e(r.name)}{" <i>(added by you)</i>" if r.added_by == user["id"] else ""}</span>'
+            f'<span class="{"short" if r.stock_qty < r.qty_required else ""}">'
             f'{float(r.qty_required):g} {ui.e(r.unit)}'
             f'{" · only " + format(float(r.stock_qty), "g") + " in stock" if r.stock_qty < r.qty_required else ""}</span></li>'
             for r in tm.itertuples())
@@ -65,25 +97,46 @@ def card(t, is_queue: bool):
                 services.claim_task(t.id, user["id"])
                 st.rerun()
             return
-        cols = iter(st.columns(3))
-        if t.status in ("pending", "blocked") and next(cols).button(
-                "Start", key=f"start_{t.id}", type="primary", icon=":material/play_arrow:", width="stretch"):
+
+        # How long it has run against the time allocated.
+        ui.timer(t.elapsed_seconds, t.estimated_hours, t.status, bool(t.running), size="lg")
+
+        usage_inputs = {}
+        cols = st.columns(4)
+        if t.status in ("pending", "paused", "blocked") and cols[0].button(
+                "Resume" if t.status == "paused" else "Start", key=f"start_{t.id}", type="primary",
+                icon=":material/play_arrow:", width="stretch"):
             services.set_task_status(t.id, "in_progress")
             st.rerun()
-        with next(cols).popover("Finish task", icon=":material/check_circle:", width="stretch",
-                                key=f"finish-{'primary' if t.status == 'in_progress' else 'plain'}-{t.id}"):
+        if t.status == "in_progress" and cols[0].button(
+                "Pause", key=f"pause_{t.id}", icon=":material/pause:", width="stretch"):
+            ui.confirm("Pause this task?", f"The timer for “{t.name}” will stop until you resume it.",
+                       "Yes, pause", lambda: services.set_task_status(t.id, "paused"))
+        with cols[1].popover("Finish task", icon=":material/check_circle:", width="stretch",
+                             key=f"finish-{'primary' if t.status == 'in_progress' else 'plain'}-{t.id}"):
             st.caption("Confirm the material you actually used. It is taken out of stock.")
-            usage = {int(r.id): st.number_input(f"{r.name} ({r.unit})", min_value=0.0,
-                                                  value=float(r.qty_required), step=1.0, format="%.3f",
-                                                  key=f"used_{t.id}_{r.id}")
-                     for r in tm.itertuples()}
+            for r in tm.itertuples():
+                usage_inputs[int(r.id)] = st.number_input(
+                    f"{r.name} ({r.unit})", min_value=0.0, value=float(r.qty_required), step=1.0,
+                    format="%.3f", key=f"used_{t.id}_{r.id}")
+            if not len(tm):
+                st.caption("No materials recorded. Use the Materials button to add any you used.")
             if st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch"):
-                services.complete_task(t.id, usage)
+                services.complete_task(t.id, usage_inputs)
                 st.rerun()
-        if t.status != "blocked" and next(cols).button(
-                "Report a problem", key=f"block_{t.id}", icon=":material/block:", width="stretch"):
-            services.set_task_status(t.id, "blocked")
-            st.rerun()
+        with cols[2]:
+            materials_popover(t, tm)
+        with cols[3].popover("More", icon=":material/more_horiz:", width="stretch"):
+            if t.status != "blocked" and st.button("Report a problem", key=f"block_{t.id}",
+                                                   icon=":material/block:", width="stretch"):
+                ui.confirm("Report a problem?", "The task is marked as blocked and your supervisor will see it. "
+                           "The timer stops.", "Yes, report it",
+                           lambda: services.set_task_status(t.id, "blocked"), keep_label="Go back")
+            if t.status != "pending" and st.button("Cancel and reset", key=f"cancel_{t.id}",
+                                                   icon=":material/restart_alt:", width="stretch"):
+                ui.confirm("Cancel this task?", f"“{t.name}” goes back to Not started and its timer is reset to zero. "
+                           "Use Pause instead if you want to keep the time.", "Yes, cancel and reset",
+                           lambda: services.reset_task(t.id), keep_label="No, keep it")
 
 
 if mine.empty:

@@ -3,7 +3,7 @@ from sqlalchemy import text
 
 from . import db
 
-TASK_STATUSES = ["pending", "in_progress", "blocked", "completed"]
+TASK_STATUSES = ["pending", "in_progress", "paused", "blocked", "completed"]
 
 
 def refresh_job_status(conn, job_id: int) -> None:
@@ -13,7 +13,7 @@ def refresh_job_status(conn, job_id: int) -> None:
             WHEN (SELECT COUNT(*) FROM tasks WHERE job_id = :j) > 0
                  AND (SELECT COUNT(*) FROM tasks WHERE job_id = :j AND status <> 'completed') = 0
                 THEN 'completed'
-            WHEN EXISTS (SELECT 1 FROM tasks WHERE job_id = :j AND status IN ('in_progress', 'completed', 'blocked'))
+            WHEN EXISTS (SELECT 1 FROM tasks WHERE job_id = :j AND status IN ('in_progress', 'paused', 'completed', 'blocked'))
                 THEN 'in_progress'
             ELSE 'pending' END
         WHERE id = :j AND status <> 'cancelled'
@@ -47,7 +47,7 @@ def add_task(job_id, name, description, department_id, start_date, due_date,
             conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
         for mid, qty in materials:
             conn.execute(text("INSERT INTO task_materials (task_id, material_id, qty_required) "
-                              "VALUES (:t, :m, :q) ON CONFLICT (task_id, material_id) "
+                              "VALUES (:t, :m, :q) ON CONFLICT (task_id, material_id, (COALESCE(added_by, 0))) "
                               "DO UPDATE SET qty_required = EXCLUDED.qty_required"),
                          {"t": task_id, "m": mid, "q": qty})
         refresh_job_status(conn, job_id)
@@ -69,18 +69,102 @@ def delete_task(task_id: int) -> None:
             refresh_job_status(conn, job_id)
 
 
+# Adds the time since the clock started to worked_seconds and stops the clock.
+_STOP_CLOCK = ("worked_seconds = worked_seconds + CASE WHEN run_started_at IS NOT NULL "
+               "THEN ROUND(EXTRACT(EPOCH FROM now() - run_started_at))::int ELSE 0 END")
+
+
 def set_task_status(task_id: int, status: str) -> None:
-    """Start / block / reopen. Use complete_task() for completion (handles stock)."""
-    assert status in ("pending", "in_progress", "blocked")
+    """Start / resume (in_progress), pause, or flag as blocked. The clock runs only while in_progress.
+    Use complete_task() for completion (handles stock) and reset_task() to cancel."""
+    assert status in ("pending", "in_progress", "paused", "blocked")
     with db.get_engine().begin() as conn:
-        job_id = conn.execute(text("""
-            UPDATE tasks SET status = :s,
+        job_id = conn.execute(text(f"""
+            UPDATE tasks SET {_STOP_CLOCK},
+                run_started_at = CASE WHEN :s = 'in_progress' THEN now() ELSE NULL END,
+                status = :s,
                 started_at = CASE WHEN :s = 'in_progress' THEN COALESCE(started_at, now()) ELSE started_at END,
                 completed_at = NULL
-            WHERE id = :t AND status <> 'completed' RETURNING job_id"""),
+            WHERE id = :t AND status NOT IN ('completed', :s) RETURNING job_id"""),
             {"s": status, "t": task_id}).scalar()
         if job_id:
             refresh_job_status(conn, job_id)
+
+
+def cancel_job(job_id: int) -> None:
+    """Cancel a job and stop the clocks of its running tasks, so reopening it later does not
+    count the time it sat cancelled as worked."""
+    with db.get_engine().begin() as conn:
+        conn.execute(text(f"""
+            UPDATE tasks SET {_STOP_CLOCK}, run_started_at = NULL,
+                             status = CASE WHEN status = 'in_progress' THEN 'paused' ELSE status END
+            WHERE job_id = :j AND run_started_at IS NOT NULL"""), {"j": job_id})
+        conn.execute(text("UPDATE jobs SET status = 'cancelled' WHERE id = :j"), {"j": job_id})
+
+
+def reset_task(task_id: int) -> None:
+    """Cancel the work done so far: back to 'not started' with the clock at zero."""
+    with db.get_engine().begin() as conn:
+        job_id = conn.execute(text("""
+            UPDATE tasks SET status = 'pending', worked_seconds = 0, run_started_at = NULL,
+                             started_at = NULL, completed_at = NULL
+            WHERE id = :t AND status <> 'completed' RETURNING job_id"""), {"t": task_id}).scalar()
+        if job_id:
+            refresh_job_status(conn, job_id)
+
+
+def add_task_material(task_id: int, material_id: int, qty: float, employee_id: int) -> bool:
+    """An operator records a material they are using that was not planned. It is stored as their own
+    row, separate from the planned quantity, so they can undo it. Returns False if it was refused
+    (not assigned to the task, task already done, inactive material or a quantity of zero)."""
+    if not qty or qty <= 0:
+        return False
+    with db.get_engine().begin() as conn:
+        ok = conn.execute(text("""
+            SELECT 1 FROM tasks t
+            WHERE t.id = :t AND t.status <> 'completed'
+              AND EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :e)
+              AND EXISTS (SELECT 1 FROM raw_materials m WHERE m.id = :m AND m.active)"""),
+            {"t": task_id, "m": material_id, "e": employee_id}).scalar()
+        if not ok:
+            return False
+        conn.execute(text("""
+            INSERT INTO task_materials (task_id, material_id, qty_required, added_by)
+            VALUES (:t, :m, :q, :e)
+            ON CONFLICT (task_id, material_id, (COALESCE(added_by, 0)))
+            DO UPDATE SET qty_required = task_materials.qty_required + EXCLUDED.qty_required"""),
+            {"t": task_id, "m": material_id, "q": qty, "e": employee_id})
+    return True
+
+
+def remove_task_material(task_id: int, task_material_id: int, employee_id: int) -> None:
+    """Operators can only remove materials they added themselves, before the task is finished."""
+    db.run("""DELETE FROM task_materials tm USING tasks t
+              WHERE tm.id = :i AND tm.task_id = :t AND t.id = tm.task_id
+                AND tm.added_by = :e AND t.status <> 'completed'""",
+           i=task_material_id, t=task_id, e=employee_id)
+
+
+def task_rows(where: str = "TRUE", **params):
+    """Tasks with job, department, who is on them and how long they have run.
+    `where` is trusted SQL written in code (never user input); values go in params."""
+    return db.df(f"""
+        SELECT t.id, t.name AS task, t.status, t.due_date, t.estimated_hours, t.sequence,
+               j.id AS job_id, j.job_number, j.title AS job, j.priority,
+               d.id AS department_id, d.name AS department,
+               (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8
+                   AS elapsed_seconds,
+               (t.run_started_at IS NOT NULL) AS running,
+               COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id),
+                        '{{}}') AS assignee_ids,
+               COALESCE((SELECT string_agg(e.full_name, ', ' ORDER BY e.full_name)
+                         FROM task_assignments a JOIN employees e ON e.id = a.employee_id
+                         WHERE a.task_id = t.id), '') AS people
+        FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
+        WHERE j.status <> 'cancelled' AND ({where})
+        ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'paused' THEN 1 WHEN 'blocked' THEN 2
+                               WHEN 'pending' THEN 3 ELSE 4 END,
+                 t.due_date NULLS LAST, j.id, t.sequence""", **params)
 
 
 def claim_task(task_id: int, employee_id: int) -> None:
@@ -95,7 +179,10 @@ def complete_task(task_id: int, usage: dict[int, float]) -> bool:
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
             UPDATE tasks SET status = 'completed', completed_at = now(),
-                             started_at = COALESCE(started_at, now())
+                             started_at = COALESCE(started_at, now()),
+                             worked_seconds = worked_seconds + CASE WHEN run_started_at IS NOT NULL
+                                 THEN ROUND(EXTRACT(EPOCH FROM now() - run_started_at))::int ELSE 0 END,
+                             run_started_at = NULL
             WHERE id = :t AND status <> 'completed' RETURNING job_id"""), {"t": task_id}).scalar()
         if job_id is None:
             return False

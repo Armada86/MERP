@@ -81,3 +81,25 @@ CREATE TABLE IF NOT EXISTS task_materials (
     qty_used     NUMERIC(14,3),
     UNIQUE (task_id, material_id)
 );
+
+-- ---- v2: task timer, paused status, operator-added materials -------------------
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS worked_seconds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS run_started_at TIMESTAMPTZ;   -- set while the clock is running
+ALTER TABLE task_materials ADD COLUMN IF NOT EXISTS added_by INTEGER REFERENCES employees(id) ON DELETE SET NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tasks_status_check_v2') THEN
+        ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_status_check;
+        ALTER TABLE tasks ADD CONSTRAINT tasks_status_check_v2
+            CHECK (status IN ('pending', 'in_progress', 'paused', 'blocked', 'completed'));
+    END IF;
+END $$;
+
+-- Planned rows (added_by NULL) and each operator's own additions are separate rows per task+material.
+ALTER TABLE task_materials DROP CONSTRAINT IF EXISTS task_materials_task_id_material_id_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_task_material_source
+    ON task_materials (task_id, material_id, (COALESCE(added_by, 0)));
+
+-- Tasks that were already in progress before the timer existed: start their clock from when they were started.
+UPDATE tasks SET run_started_at = COALESCE(started_at, now()) WHERE status = 'in_progress' AND run_started_at IS NULL;

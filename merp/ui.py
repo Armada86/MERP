@@ -3,12 +3,15 @@
 Palette comes from the colours steel turns when it is tempered:
 straw -> bronze -> purple -> blue. A job's progress bar and every status chip use it.
 """
+import time
+from datetime import date
 from html import escape
 
+import pandas as pd
 import streamlit as st
 
 STATUS_LABEL = {
-    "pending": "Not started", "in_progress": "In progress", "blocked": "Blocked",
+    "pending": "Not started", "in_progress": "In progress", "paused": "Paused", "blocked": "Blocked",
     "completed": "Done", "cancelled": "Cancelled",
 }
 PRIORITY_LABEL = {"low": "Low", "normal": "Normal", "high": "High", "urgent": "Urgent"}
@@ -95,6 +98,7 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
 .chip::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
 .chip-pending { background: #DDE1E4; color: #3A444C; }
 .chip-in_progress { background: #F6E9C2; color: #6B4E0C; }
+.chip-paused { background: #E7E0F0; color: #4A3868; }
 .chip-blocked { background: #F3D9D5; color: #8A2A20; }
 .chip-completed { background: #D6E2F1; color: #1E4673; }
 .chip-cancelled { background: #DDE1E4; color: #5F6B75; text-decoration: line-through; }
@@ -103,6 +107,19 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
 .temper { height: .55rem; background: #D5DADE; border-radius: 1px; overflow: hidden; }
 .temper > i { display: block; height: 100%;
   background-image: linear-gradient(90deg, var(--straw), var(--bronze) 38%, var(--purple) 70%, var(--blue)); }
+
+/* ---- time bar: how much of a task's allocated time is used --------------- */
+.tb-clock { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; }
+.tb-clock b { font-family: 'Archivo'; font-stretch: 72%; font-variation-settings: "wdth" 72; font-weight: 700; font-size: 1.3rem; }
+.tb-sub { color: var(--muted); font-size: .85rem; }
+.tb .temper { margin: .25rem 0; }
+.tb.lg .tb-clock b { font-size: 2.8rem; line-height: 1.05; }
+.tb.lg .temper { height: .95rem; }
+.tb.lg .tb-sub { font-size: .95rem; }
+.tb.paused .temper > i { background-image: repeating-linear-gradient(135deg, var(--purple) 0 7px, #8F70AE 7px 14px) !important; background-size: auto !important; }
+.tb.over .temper > i { background-image: none !important; background-color: var(--oxide); }
+.tb.over .tb-sub { color: var(--oxide); font-weight: 700; }
+.hair { border: 0; border-top: 1px solid var(--line); margin: .55rem 0; }
 
 /* ---- job board ---------------------------------------------------------- */
 .board { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; }
@@ -120,7 +137,7 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
 .dept-row:first-child { border-top: 0; }
 .stack { display: flex; height: 1.7rem; gap: 2px; }
 .stack b { display: flex; align-items: center; justify-content: center; color: #fff; font-size: .85rem; min-width: 1.6rem; }
-.stack .s-pending { background: var(--steel); } .stack .s-in_progress { background: var(--bronze); } .stack .s-blocked { background: var(--oxide); }
+.stack .s-paused { background: var(--purple); } .stack .s-pending { background: var(--steel); } .stack .s-in_progress { background: var(--bronze); } .stack .s-blocked { background: var(--oxide); }
 .legend { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .6rem; }
 @media (max-width: 760px) {
   .board-row { grid-template-columns: 1fr 1fr; }
@@ -131,6 +148,7 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
   border-radius: 3px; padding: 1rem 1.25rem; }
 [class*="st-key-ticket-pending"] { border-left-color: var(--steel); }
 [class*="st-key-ticket-in_progress"] { border-left-color: var(--bronze); }
+[class*="st-key-ticket-paused"] { border-left-color: var(--purple); }
 [class*="st-key-ticket-blocked"] { border-left-color: var(--oxide); }
 [class*="st-key-ticket-queue"] { border-left-color: var(--line); border-style: dashed; border-left-style: solid; }
 .t-head { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
@@ -174,6 +192,148 @@ def temper_bar(done: int, total: int) -> str:
     fill = f'<i style="width:{pct}%;background-size:{size}% 100%"></i>' if pct else ""
     return (f'<div class="temper" role="progressbar" aria-valuenow="{pct}" aria-valuemin="0" '
             f'aria-valuemax="100" aria-label="{done} of {total} tasks done">{fill}</div>')
+
+
+def fmt_clock(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def _timebar_html(elapsed: float, allocated: float | None, state: str, size: str) -> str:
+    over = bool(allocated) and elapsed > allocated
+    pct = 0 if not allocated else min(100, 100 * elapsed / allocated)
+    mode = "over" if over else ("paused" if state == "paused" else "")
+    if not allocated:
+        sub = "No time allocated"
+    elif over:
+        sub = f"over by {fmt_clock(elapsed - allocated)} of {fmt_clock(allocated)}"
+    else:
+        sub = f"{fmt_clock(allocated - elapsed)} left of {fmt_clock(allocated)}"
+    if state == "paused":
+        sub = "Paused · " + sub
+    fill = f'<i style="width:{pct:.1f}%;background-size:{10000 / max(pct, 1):.0f}% 100%"></i>' if pct else ""
+    label = f"{fmt_clock(elapsed)} worked" + (f", {sub}" if allocated else "")
+    return (f'<div class="tb {size} {mode}"><div class="tb-clock"><b>{fmt_clock(elapsed)}</b>'
+            f'<span class="tb-sub">{e(sub)}</span></div>'
+            f'<div class="temper" role="progressbar" aria-valuenow="{pct:.0f}" aria-valuemin="0" aria-valuemax="100" '
+            f'aria-label="{e(label)}">{fill}</div></div>')
+
+
+def _live_body(base: float, allocated: float | None, loaded_at: float, size: str) -> None:
+    # Re-runs every second on its own: no database call, just arithmetic on the values it was given.
+    st.markdown(_timebar_html(base + (time.time() - loaded_at), allocated, "in_progress", size),
+                unsafe_allow_html=True)
+
+
+_live_fast = st.fragment(run_every=1)(_live_body)    # operator ticket: the clock ticks every second
+_live_slow = st.fragment(run_every=5)(_live_body)    # lists for supervisors: every 5 seconds is enough
+
+
+@st.fragment
+def _still_timer(base: float, allocated: float | None, state: str, size: str) -> None:
+    st.markdown(_timebar_html(base, allocated, state, size), unsafe_allow_html=True)
+
+
+def timer(elapsed_seconds: float, estimated_hours, status: str, running: bool, size: str = "md") -> None:
+    """Progress bar of time worked against the time allocated. Ticks live while the task is running."""
+    hours = None if estimated_hours is None or pd.isna(estimated_hours) else float(estimated_hours)
+    allocated = hours * 3600 if hours else None
+    if running:
+        (_live_fast if size == "lg" else _live_slow)(float(elapsed_seconds), allocated, time.time(), size)
+    else:
+        _still_timer(float(elapsed_seconds), allocated, status, size)
+
+
+def task_list(df: pd.DataFrame, show_job: bool = True) -> None:
+    """Flat rows: job, task and who is on it, status, and the time bar."""
+    today = date.today()
+    for t in df.itertuples():
+        c = st.columns([1.1, 3, 1.4, 3.4], vertical_alignment="center")
+        if show_job:
+            c[0].markdown(f'<div class="board-no">{e(t.job_number)}</div>', unsafe_allow_html=True)
+        due = None if pd.isna(t.due_date) else t.due_date
+        late = due is not None and due < today and t.status != "completed"
+        bits = [e(t.department), e(t.people) if t.people else "Unassigned"]
+        if due is not None:
+            bits.append(f'<span class="board-due{" late" if late else ""}">Due {due:%b %d}</span>')
+        c[1].markdown(f'<div class="board-title">{e(t.task)}</div>'
+                      f'<div class="board-sub">{e(t.job)} · {" · ".join(bits)}</div>', unsafe_allow_html=True)
+        c[2].markdown(chip(t.status), unsafe_allow_html=True)
+        with c[3]:
+            timer(t.elapsed_seconds, t.estimated_hours, t.status, bool(t.running))
+        st.markdown('<hr class="hair">', unsafe_allow_html=True)
+
+
+def confirm(title: str, body: str, confirm_label: str, action, keep_label: str = "Keep working") -> None:
+    """Open a modal that asks before running `action`. Call it from the button's click handler."""
+    @st.dialog(title)
+    def _dialog():
+        st.write(body)
+        a, b = st.columns(2)
+        if a.button(confirm_label, type="primary", width="stretch"):
+            action()
+            st.rerun()
+        if b.button(keep_label, width="stretch"):
+            st.rerun()
+    _dialog()
+
+
+# ---- list pages: pick a row to open it ------------------------------------------------------
+def master_detail(key: str, table: pd.DataFrame, ids: pd.Series, actions: dict[str, str],
+                  column_config: dict | None = None, empty: str = "Nothing here yet."):
+    """Show a table; nothing opens until a row is selected or an action button is pressed.
+    Returns (selected_id, action_mode); at most one of them is set."""
+    ss = st.session_state
+    n = ss.setdefault(f"{key}_n", 0)
+    cols = st.columns([1] * len(actions) + [max(1, 5 - len(actions))])
+    for col, (mode, label) in zip(cols, actions.items()):
+        if col.button(label, key=f"{key}_act_{mode}", icon=":material/add:", width="stretch"):
+            ss[f"{key}_mode"] = mode
+            ss.pop(f"{key}_forced", None)
+            ss[f"{key}_n"] = n + 1          # new table key clears the row selection
+            st.rerun()
+    if table.empty:
+        st.info(empty)
+    event = st.dataframe(table, key=f"{key}_tbl_{n}", on_select="rerun", selection_mode="single-row",
+                         hide_index=True, width="stretch", column_config=column_config)
+    rows = event.selection.rows
+    if rows and rows[0] < len(ids):
+        ss[f"{key}_mode"] = None
+        ss.pop(f"{key}_forced", None)
+        return int(ids.iloc[rows[0]]), None
+    forced = ss.get(f"{key}_forced")
+    if forced is not None:
+        if int(forced) in set(ids.astype(int)):
+            return int(forced), None
+        ss[f"{key}_forced"] = None      # the row was deleted elsewhere: fall back to the list
+    mode = ss.get(f"{key}_mode")
+    if mode is None and not table.empty:
+        st.caption("Select a row to open it.")
+    return None, mode
+
+
+def open_item(key: str, item_id: int) -> None:
+    """Open a specific row's details (for example the job that was just created)."""
+    st.session_state[f"{key}_forced"] = item_id
+    st.session_state[f"{key}_mode"] = None
+    st.session_state[f"{key}_n"] = st.session_state.get(f"{key}_n", 0) + 1
+
+
+def close_detail(key: str) -> None:
+    st.session_state[f"{key}_forced"] = None
+    st.session_state[f"{key}_mode"] = None
+    st.session_state[f"{key}_n"] = st.session_state.get(f"{key}_n", 0) + 1
+    st.rerun()
+
+
+def detail_header(key: str, title: str, subtitle: str | None = None) -> None:
+    st.divider()
+    a, b = st.columns([5, 1], vertical_alignment="center")
+    a.subheader(title)
+    if b.button("Close", key=f"{key}_close", icon=":material/close:", width="stretch"):
+        close_detail(key)
+    if subtitle:
+        st.caption(subtitle)
 
 
 def e(value) -> str:

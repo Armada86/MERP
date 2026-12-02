@@ -13,7 +13,7 @@ PAGES = {
                         default=user["role"] != "operator"),
     "employees": st.Page("views/employees.py", title="Employees", icon=":material/badge:"),
     "departments": st.Page("views/departments.py", title="Departments", icon=":material/domain:"),
-    "materials": st.Page("views/materials.py", title="Raw materials", icon=":material/inventory_2:"),
+    "materials": st.Page("views/materials.py", title="Materials", icon=":material/inventory_2:"),
     "jobs": st.Page("views/jobs.py", title="Jobs & tasks", icon=":material/assignment:"),
     "my_tasks": st.Page("views/my_tasks.py", title="My tasks", icon=":material/construction:",
                         default=user["role"] == "operator"),

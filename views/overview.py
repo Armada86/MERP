@@ -2,7 +2,7 @@ from datetime import date
 
 import streamlit as st
 
-from merp import db, ui
+from merp import db, services, ui
 
 st.title("Overview")
 st.caption("Where every open job stands today.")
@@ -33,6 +33,13 @@ c[1].metric("In progress", count("in_progress"))
 c[2].metric("Done", count("completed"))
 c[3].metric("Late tasks", len(overdue))
 c[4].metric("Low stock", len(low))
+
+st.subheader("On the floor now")
+floor = services.task_rows("t.status IN ('in_progress', 'paused')")
+if floor.empty:
+    st.caption("No task is running or paused right now.")
+else:
+    ui.task_list(floor)
 
 st.subheader("Open jobs")
 active = jobs[jobs["status"].isin(["pending", "in_progress"])]
@@ -68,10 +75,10 @@ with left:
         for dept, g in open_tasks.groupby("department"):
             segs = "".join(
                 f'<b class="s-{s}" style="flex:{int(n)} 0 0" title="{ui.STATUS_LABEL[s]}: {int(n)}">{int(n)}</b>'
-                for s in ("blocked", "in_progress", "pending") for n in g.loc[g["status"] == s, "n"])
+                for s in ("blocked", "in_progress", "paused", "pending") for n in g.loc[g["status"] == s, "n"])
             width = round(100 * g["n"].sum() / biggest)
             rows.append(f'<div class="dept-row"><div>{ui.e(dept)}</div><div class="stack" style="width:{width}%">{segs}</div></div>')
-        st.markdown("".join(rows) + '<div class="legend">' + "".join(ui.chip(s) for s in ("pending", "in_progress", "blocked")) + "</div>",
+        st.markdown("".join(rows) + '<div class="legend">' + "".join(ui.chip(s) for s in ("pending", "in_progress", "paused", "blocked")) + "</div>",
                     unsafe_allow_html=True)
 with right:
     st.subheader("Late tasks")
