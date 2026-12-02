@@ -130,3 +130,10 @@ def import_employees(rows: list[tuple[str, str]]) -> tuple[int, list[str]]:
                 {"f": name, "n": no, "p": auth.hash_password(secrets.token_urlsafe(16))})
             added += 1
     return added, skipped
+
+
+def set_departments(assignments: dict[int, int | None]) -> None:
+    """employee_id -> department_id (None clears it)."""
+    with db.get_engine().begin() as conn:
+        for emp_id, dept_id in assignments.items():
+            conn.execute(text("UPDATE employees SET department_id = :d WHERE id = :e"), {"d": dept_id, "e": emp_id})

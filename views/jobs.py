@@ -114,6 +114,13 @@ with tab_jobs:
         WHERE t.job_id = :j ORDER BY t.sequence""", j=job_id)
     emps = db.df("SELECT id, full_name, role, department_id FROM employees WHERE active ORDER BY full_name")
     emp_name = dict(zip(emps["id"], emps["full_name"]))
+    emp_dept = dict(zip(emps["id"], emps["department_id"].map(dept_name)))
+    any_dept = st.toggle("Allow employees from any department when assigning", key="any_dept",
+                         help="By default only people in the task's department are listed.")
+
+    def person(i):
+        d = util.nn(emp_dept.get(i)) or "no department"
+        return f"{emp_name.get(i, f'#{i} (inactive)')} ({d})"
 
     if tasks.empty:
         st.info("This job has no tasks yet. Add the first one below.")
@@ -131,12 +138,12 @@ with tab_jobs:
                     "sku": "SKU", "name": "Material", "unit": "Unit",
                     "qty_required": "Required", "qty_used": "Used"})
 
-            eligible = emps[emps["department_id"] == t.department_id]["id"].tolist()
+            eligible = (emps["id"] if any_dept else emps[emps["department_id"] == t.department_id]["id"]).tolist()
             current = [int(e) for e in t.assignee_ids]
             options = list(dict.fromkeys(eligible + current))
             picked = st.multiselect("Assigned to", options, default=current, key=f"asg_{t.id}",
-                                    format_func=lambda i: emp_name.get(i, f"#{i} (inactive)"),
-                                    help="Employees from this task's department. Leave empty to put the task in the department queue.")
+                                    format_func=person,
+                                    help="Leave empty to put the task in the department queue.")
             b1, b2, _ = st.columns([1, 1, 4])
             if b1.button("Save assignees", key=f"sv_{t.id}", type="primary"):
                 services.set_assignments(t.id, picked)
@@ -152,7 +159,11 @@ with tab_jobs:
         st.warning("Add a department on the Departments page before adding tasks.")
         st.stop()
     dept_id = st.selectbox("Department", depts["id"], format_func=dept_name.get, key=f"nt_dept_{n}")
-    dept_emps = emps[emps["department_id"] == dept_id]
+    dept_emps = emps if any_dept else emps[emps["department_id"] == dept_id]
+    if dept_emps.empty:
+        st.info(f"Nobody is in {dept_name[dept_id]} yet, so there is no one to assign. "
+                "Set departments on the Employees page, or turn on 'Allow employees from any department' above. "
+                "You can also leave the task unassigned and it will appear in the department queue.")
     with st.form(f"new_task_{n}"):
         name = st.text_input("Task / sub-task name (e.g. Laser cutting)")
         desc = st.text_area("Instructions", height=80)
@@ -160,9 +171,8 @@ with tab_jobs:
         start = c1.date_input("Start date", value=None)
         due_t = c2.date_input("Due date", value=None)
         hours = c3.number_input("Estimated hours", min_value=0.0, step=0.5)
-        ops = st.multiselect("Assign operators", dept_emps["id"].tolist(),
-                             format_func=emp_name.get,
-                             help="Optional – unassigned tasks appear in the department queue.")
+        ops = st.multiselect("Assign operators", dept_emps["id"].tolist(), format_func=person,
+                             help="Optional. Unassigned tasks appear in the department queue.")
         st.caption("Raw materials needed")
         mat_rows = st.data_editor(
             pd.DataFrame({"material": pd.Series(dtype="object"), "qty": pd.Series(dtype="float")}),

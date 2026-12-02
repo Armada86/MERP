@@ -12,14 +12,38 @@ emps = db.df("""
     ORDER BY e.active DESC, e.full_name""")
 depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
 dept_ids = [None] + depts["id"].tolist()
-dept_name = dict(zip(depts["id"], depts["name"])) | {None: "— none —"}
+dept_name = dict(zip(depts["id"], depts["name"])) | {None: "No department"}
+dept_ids_by_name = dict(zip(depts["name"], depts["id"]))
 
 st.dataframe(emps[["employee_no", "full_name", "username", "role", "department", "active"]],
              hide_index=True, width="stretch", column_config={
                  "employee_no": "Emp. no.", "full_name": "Name", "username": "Username", "role": "Role",
                  "department": "Department", "active": st.column_config.CheckboxColumn("Active")})
 
-tab_add, tab_edit, tab_import = st.tabs(["Add employee", "Edit employee", "Import from Excel"])
+tab_add, tab_edit, tab_depts, tab_import = st.tabs(
+    ["Add employee", "Edit employee", "Set departments", "Import from Excel"])
+with tab_depts:
+    st.caption("Choose a department for each person, then save. Operators need a department to see their department queue, "
+               "and tasks list people by department.")
+    if depts.empty:
+        st.info("Add departments first on the Departments page.")
+    else:
+        current = pd.DataFrame({
+            "id": emps["id"], "Name": emps["full_name"], "Role": emps["role"].str.capitalize(),
+            "Department": emps["department"].astype(object).where(emps["department"].notna(), None)})
+        edited = st.data_editor(current, hide_index=True, width="stretch", key="dept_editor",
+                                disabled=["id", "Name", "Role"],
+                                column_config={"id": None, "Department": st.column_config.SelectboxColumn(
+                                    "Department", options=depts["name"].tolist())})
+        changed = {int(r.id): (None if util.nn(r.Department) is None else r.Department)
+                   for r, o in zip(edited.itertuples(), current.itertuples())
+                   if util.nn(r.Department) != util.nn(o.Department)}
+        if st.button(f"Save {len(changed)} change{'s' if len(changed) != 1 else ''}", type="primary",
+                     disabled=not changed):
+            services.set_departments({i: (None if n is None else int(dept_ids_by_name[n])) for i, n in changed.items()})
+            st.success("Departments updated.")
+            st.rerun()
+
 with tab_import:
     st.caption("Reads only column A (employee number) and column B (name). A header row is skipped. "
                "Employees are added as operators, username = employee number; existing numbers are skipped. "
