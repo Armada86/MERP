@@ -1,5 +1,8 @@
 """Login, first-run admin setup and role checks."""
 import base64
+import hashlib
+import secrets
+import time
 from pathlib import Path
 
 import bcrypt
@@ -25,8 +28,62 @@ def current_user() -> dict | None:
     return st.session_state.get("user")
 
 
+COOKIE = "merp_session"
+SESSION_DAYS = 30
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _start_session(employee_id: int) -> None:
+    """Remember this browser: store a hash of a random token and ask the browser to keep the token."""
+    token = secrets.token_urlsafe(32)
+    db.run("DELETE FROM login_sessions WHERE expires_at < now()")
+    db.run("INSERT INTO login_sessions (token_hash, employee_id, expires_at) "
+           "VALUES (:h, :e, now() + make_interval(days => :d))", h=_hash(token), e=employee_id, d=SESSION_DAYS)
+    st.session_state["_set_cookie"] = token
+
+
+def _restore_session() -> dict | None:
+    """After a page refresh the Streamlit session is new, but the browser still sends its cookie."""
+    token = st.context.cookies.get(COOKIE)
+    if not token:
+        return None
+    row = db.df("""SELECT e.id, e.full_name, e.username, e.role, e.department_id
+                   FROM login_sessions s JOIN employees e ON e.id = s.employee_id
+                   WHERE s.token_hash = :h AND s.expires_at > now() AND e.active""", h=_hash(token))
+    if row.empty:
+        return None
+    r = row.iloc[0]
+    dept = util.nn(r["department_id"])
+    return {"id": int(r["id"]), "full_name": r["full_name"], "username": r["username"], "role": r["role"],
+            "department_id": None if dept is None else int(dept)}
+
+
+def revoke_sessions(employee_id: int) -> None:
+    """Sign a person out everywhere (after a password reset or deactivation)."""
+    db.run("DELETE FROM login_sessions WHERE employee_id = :e", e=employee_id)
+
+
 def logout() -> None:
+    token = st.context.cookies.get(COOKIE)
+    if token:
+        db.run("DELETE FROM login_sessions WHERE token_hash = :h", h=_hash(token))
     st.session_state.pop("user", None)
+    st.session_state["_clear_cookie"] = True
+
+
+def _cookie_scripts() -> None:
+    """Set or clear the browser cookie. Runs in the page after sign-in / sign-out."""
+    ss = st.session_state
+    token = ss.pop("_set_cookie", None)
+    if token:
+        age = SESSION_DAYS * 86400
+        st.html(f"<script>document.cookie = '{COOKIE}={token}; Max-Age={age}; Path=/; SameSite=Lax'"
+                f" + (location.protocol === 'https:' ? '; Secure' : '');</script>", unsafe_allow_javascript=True)
+    if ss.pop("_clear_cookie", False):
+        st.html(f"<script>document.cookie = '{COOKIE}=; Max-Age=0; Path=/';</script>", unsafe_allow_javascript=True)
 
 
 def _no_employees() -> bool:
@@ -85,13 +142,19 @@ def _login_screen() -> None:
                         "id": int(r["id"]), "full_name": r["full_name"],
                         "username": r["username"], "role": r["role"], "department_id": dept,
                     }
+                    _start_session(int(r["id"]))
                     st.rerun()
 
 
 def require_login() -> dict:
     """Show login / setup if needed (and stop); otherwise return the user."""
+    _cookie_scripts()
     user = current_user()
     if user:
+        return user
+    user = _restore_session()
+    if user:
+        st.session_state["user"] = user
         return user
     if _no_employees():
         _setup_screen()

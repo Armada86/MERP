@@ -103,3 +103,37 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_task_material_source
 
 -- Tasks that were already in progress before the timer existed: start their clock from when they were started.
 UPDATE tasks SET run_started_at = COALESCE(started_at, now()) WHERE status = 'in_progress' AND run_started_at IS NULL;
+
+-- ---- v3: remember sign-ins, and a change counter so open pages know when to refresh ----
+CREATE TABLE IF NOT EXISTS login_sessions (
+    token_hash  TEXT PRIMARY KEY,             -- SHA-256 of the cookie token; the token itself is never stored
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at  TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_sessions_employee ON login_sessions(employee_id);
+
+CREATE TABLE IF NOT EXISTS app_state (
+    id      INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    version BIGINT NOT NULL DEFAULT 0
+);
+INSERT INTO app_state (id) VALUES (1) ON CONFLICT DO NOTHING;
+
+CREATE OR REPLACE FUNCTION bump_app_version() RETURNS trigger AS $$
+BEGIN
+    UPDATE app_state SET version = version + 1 WHERE id = 1;
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+
+DO $$
+DECLARE t text;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['departments', 'employees', 'raw_materials', 'jobs', 'tasks',
+                             'task_assignments', 'task_materials']
+    LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_bump_version' AND tgrelid = t::regclass) THEN
+            EXECUTE 'CREATE TRIGGER trg_bump_version AFTER INSERT OR UPDATE OR DELETE ON ' || quote_ident(t)
+                 || ' FOR EACH STATEMENT EXECUTE FUNCTION bump_app_version()';
+        END IF;
+    END LOOP;
+END $$;

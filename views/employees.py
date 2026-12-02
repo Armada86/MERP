@@ -153,4 +153,6 @@ elif emp_id is not None:
                     if new_pw:
                         db.run("UPDATE employees SET password_hash=:p WHERE id=:i",
                                p=auth.hash_password(new_pw), i=int(emp_id))
+                    if new_pw or not active:
+                        auth.revoke_sessions(int(emp_id))      # sign them out on every device
                     st.rerun()

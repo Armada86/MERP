@@ -1,6 +1,8 @@
+import time
+
 import streamlit as st
 
-from merp import auth, ui
+from merp import auth, live, ui
 
 st.set_page_config(page_title="MERP", page_icon="assets/favicon.png", layout="wide")
 ui.inject()
@@ -24,6 +26,8 @@ ACCESS = {
     "operator": ["my_tasks"],
 }
 
+st.session_state["_last_run"] = time.time()
+version = live.current_version()     # read before the page queries, so a change in between is caught
 nav = st.navigation([PAGES[k] for k in ACCESS[user["role"]]])
 
 with st.sidebar:
@@ -32,5 +36,6 @@ with st.sidebar:
     if st.button("Sign out", width="stretch"):
         auth.logout()
         st.rerun()
+    live.watch(version)      # checks every few seconds whether anyone changed anything
 
 nav.run()

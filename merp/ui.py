@@ -10,6 +10,8 @@ from html import escape
 import pandas as pd
 import streamlit as st
 
+from . import live
+
 STATUS_LABEL = {
     "pending": "Not started", "in_progress": "In progress", "paused": "Paused", "blocked": "Blocked",
     "completed": "Done", "cancelled": "Cancelled",
@@ -271,10 +273,13 @@ def confirm(title: str, body: str, confirm_label: str, action, keep_label: str =
         st.write(body)
         a, b = st.columns(2)
         if a.button(confirm_label, type="primary", width="stretch"):
+            live.release()
             action()
             st.rerun()
         if b.button(keep_label, width="stretch"):
+            live.release()
             st.rerun()
+    live.hold()          # a refresh would close the dialog while someone is reading it
     _dialog()
 
 
