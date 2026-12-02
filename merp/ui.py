@@ -18,7 +18,7 @@ CSS = """
 
 :root {
   --plate: #ECEEF0; --sheet: #FFFFFF; --ink: #1F2A33; --muted: #566470; --line: #CBD1D6;
-  --slate: #243541; --arc: #F5B800;
+  --slate: #1D2C37; --brand: #2C5A7E; --brand-hi: #366386; --arc: #F5B800;
   --straw: #E3C77A; --bronze: #B9823A; --purple: #6E4B8E; --blue: #2D5C9B;
   --oxide: #B3382C; --steel: #8A949B;
 }
@@ -41,43 +41,45 @@ h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-t
 [data-testid="stMainBlockContainer"] { max-width: 1180px; padding-top: 2.5rem; }
 [data-testid="stHeader"] { background: transparent; }
 
-/* ---- sidebar ------------------------------------------------------------ */
-[data-testid="stSidebarHeader"]::before {
-  content: "MERP"; font-family: 'Archivo', sans-serif; font-stretch: 62%;
-  font-variation-settings: "wdth" 62; font-weight: 800; font-size: 1.9rem; letter-spacing: .04em;
-  color: #fff; padding-left: 1.25rem; position: relative;
+/* ---- sidebar: the logo's blue glow ------------------------------------- */
+[data-testid="stSidebar"] > div:first-child {
+  background: radial-gradient(120% 70% at 85% 0%, #3A6A8E 0%, rgba(58,106,142,0) 60%),
+              linear-gradient(170deg, #26455C 0%, #1D2C37 60%, #161B1F 100%);
 }
-[data-testid="stSidebarHeader"]::after {
-  content: ""; position: absolute; left: 1rem; top: 1.45rem; width: 4px; height: 1.5rem;
-  background: var(--arc);
+[data-testid="stSidebarHeader"] { align-items: center; padding-top: 1.4rem; }
+[data-testid="stSidebarLogo"] { height: 2.6rem; }
+[data-testid="stSidebarHeader"] > div:first-child { display: flex; align-items: center; gap: .75rem; }
+[data-testid="stSidebarHeader"] > div:first-child::after {
+  content: "MERP"; font-family: 'Archivo', sans-serif; font-stretch: 62%; font-variation-settings: "wdth" 62;
+  font-weight: 800; font-size: 1.9rem; letter-spacing: .04em; color: #fff; line-height: 1;
 }
 [data-testid="stSidebarNavLink"] { border-radius: 3px; font-weight: 500; }
 [data-testid="stSidebarNavLink"][aria-current="page"] {
-  background: #2F4452; box-shadow: inset 3px 0 0 var(--arc); font-weight: 700;
+  background: rgba(255,255,255,.12); box-shadow: inset 3px 0 0 #fff; font-weight: 700;
 }
-.user-block { padding: .5rem 0 .25rem; }
+.user-block { padding: .5rem 0 .25rem; border-top: 1px solid rgba(255,255,255,.18); margin-top: .25rem; padding-top: .9rem; }
 .user-block b { display: block; font-size: 1rem; }
 .user-block span { color: #A9B7C1; font-size: .85rem; }
 
 /* ---- controls ----------------------------------------------------------- */
 button[data-testid^="stBaseButton"], [data-testid="stPopover"] button { min-height: 2.75rem; font-weight: 600; }
 button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primaryFormSubmit"] {
-  background: var(--arc); color: #1A1F24; border: 1px solid #C99700;
+  background: var(--brand); color: #fff; border: 1px solid #234A67;
 }
 button[data-testid="stBaseButton-primary"]:hover, button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
-  background: #FFC921; color: #1A1F24; border-color: #C99700;
+  background: var(--brand-hi); color: #fff; border-color: #234A67;
 }
 button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 [data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"] {
-  background: transparent; color: #E4E9ED; border-color: #4A6173;
+  background: rgba(255,255,255,.06); color: #fff; border-color: rgba(255,255,255,.35);
 }
-[data-testid="stForm"] { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: 1.25rem; }
+[data-testid="stForm"] { background: var(--sheet); box-shadow: 0 6px 24px rgba(10,20,30,.25); border: 1px solid var(--line); border-radius: 4px; padding: 1.25rem; }
 [data-testid="stTabs"] [role="tab"] { font-weight: 600; min-height: 2.75rem; }
 [data-testid="stExpander"] { background: var(--sheet); border-radius: 4px; }
 [data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: 4px; }
 
-[class*="st-key-finish-primary"] button { background: var(--arc); color: #1A1F24; border: 1px solid #C99700; }
-[class*="st-key-finish-primary"] button:hover { background: #FFC921; border-color: #C99700; color: #1A1F24; }
+[class*="st-key-finish-primary"] button { background: var(--brand); color: #fff; border: 1px solid #234A67; }
+[class*="st-key-finish-primary"] button:hover { background: var(--brand-hi); border-color: #234A67; color: #fff; }
 
 /* ---- metrics: plain numbers, no tile ------------------------------------ */
 [data-testid="stMetric"] { border-left: 3px solid var(--line); padding-left: .9rem; }
@@ -143,9 +145,16 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
 .t-mats .short { color: var(--oxide); font-weight: 700; }
 
 /* ---- login -------------------------------------------------------------- */
+.login-bg .stApp, .stApp:has(.brand-xl) {
+  background: radial-gradient(90% 70% at 80% 10%, #3A6A8E 0%, rgba(58,106,142,0) 60%),
+              linear-gradient(160deg, #26455C 0%, #1D2C37 55%, #161B1F 100%);
+}
+.stApp:has(.brand-xl) [data-testid="stHeader"] { background: transparent; }
+.brand-lockup { display: flex; align-items: center; gap: 1.1rem; margin-top: 3rem; }
+.brand-lockup img { height: 5.2rem; }
 .brand-xl { font-family: 'Archivo'; font-weight: 800; font-stretch: 62%; font-variation-settings: "wdth" 62;
-  font-size: 4.5rem; line-height: 1; letter-spacing: .03em; border-left: 8px solid var(--arc); padding-left: 1rem; }
-.brand-sub { color: var(--muted); margin: .5rem 0 1.5rem; }
+  font-size: 4.5rem; line-height: 1; letter-spacing: .03em; color: #fff; }
+.brand-sub { color: #C5D4DF; margin: .75rem 0 1.5rem; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 """

@@ -1,4 +1,7 @@
 """Login, first-run admin setup and role checks."""
+import base64
+from pathlib import Path
+
 import bcrypt
 import streamlit as st
 
@@ -31,7 +34,9 @@ def _no_employees() -> bool:
 
 
 def _brand(sub: str) -> None:
-    st.markdown(f'<div class="brand-xl">MERP</div><p class="brand-sub">{sub}</p>', unsafe_allow_html=True)
+    logo = base64.b64encode((Path(__file__).parent.parent / "assets" / "logo-mark-white.png").read_bytes()).decode()
+    st.markdown(f'<div class="brand-lockup"><img alt="Mariani Metal" src="data:image/png;base64,{logo}">'
+                f'<div class="brand-xl">MERP</div></div><p class="brand-sub">{sub}</p>', unsafe_allow_html=True)
 
 
 def _setup_screen() -> None:

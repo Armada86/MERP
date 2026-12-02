@@ -2,10 +2,11 @@ import streamlit as st
 
 from merp import auth, ui
 
-st.set_page_config(page_title="MERP", page_icon=":material/precision_manufacturing:", layout="wide")
+st.set_page_config(page_title="MERP", page_icon="assets/favicon.png", layout="wide")
 ui.inject()
 
 user = auth.require_login()
+st.logo("assets/logo-mark-white.png", size="large")
 
 PAGES = {
     "overview": st.Page("views/overview.py", title="Overview", icon=":material/dashboard:",
