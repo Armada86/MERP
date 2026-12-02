@@ -2,13 +2,16 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy import text
 
-from merp import auth, db, services, util
+from merp import auth, db, services, ui, util
 
 user = auth.current_user()
-st.title("📋 Jobs & Tasks")
+st.title("Jobs & tasks")
+st.caption("A job is split into tasks. Each task goes to one department and can be assigned to operators.")
 
 PRIORITIES = ["low", "normal", "high", "urgent"]
-STATUS_ICON = {"pending": "⚪", "in_progress": "🟡", "blocked": "🔴", "completed": "🟢", "cancelled": "⚫"}
+STATUS_ICON = {"pending": ":material/radio_button_unchecked:", "in_progress": ":material/timelapse:",
+               "blocked": ":material/block:", "completed": ":material/check_circle:",
+               "cancelled": ":material/cancel:"}
 
 # Jump to a job right after creating it (must happen before the selectbox is built).
 if "_goto_job" in st.session_state:
@@ -19,7 +22,7 @@ mats = db.df("SELECT id, sku, name, unit FROM raw_materials WHERE active ORDER B
 dept_name = dict(zip(depts["id"], depts["name"]))
 mat_label = {r.id: f"{r.sku} – {r.name} ({r.unit})" for r in mats.itertuples()}
 
-tab_jobs, tab_new = st.tabs(["Jobs", "➕ New job"])
+tab_jobs, tab_new = st.tabs(["Jobs", "New job"])
 
 # ---------------------------------------------------------------- new job
 with tab_new:
@@ -31,12 +34,12 @@ with tab_new:
         desc = st.text_area("Description / drawing refs")
         if st.form_submit_button("Create job", type="primary"):
             if not title.strip():
-                st.error("Title is required.")
+                st.error("Enter a job title.")
             else:
                 jid = services.create_job(title.strip(), desc.strip(),
                                           priority, due, user["id"])
                 st.session_state["_goto_job"] = jid
-                st.toast("Job created – now add its tasks.")
+                st.toast("Job created. Add its tasks below.")
                 st.rerun()
 
 # ---------------------------------------------------------------- job list / detail
@@ -47,28 +50,34 @@ with tab_jobs:
         FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
         GROUP BY j.id ORDER BY (j.status IN ('completed', 'cancelled')), j.created_at DESC""")
     if jobs.empty:
-        st.info("No jobs yet. Create one in the **New job** tab.")
+        st.info("No jobs yet. Create the first one on the New job tab.")
         st.stop()
 
     view = jobs.assign(progress=jobs["done"].astype(str) + "/" + jobs["tasks"].astype(str))
-    st.dataframe(view[["job_number", "title", "status", "priority", "due_date", "progress"]],
-                 hide_index=True, width="stretch")
+    view = view.assign(status=view["status"].map(ui.STATUS_LABEL), priority=view["priority"].map(ui.PRIORITY_LABEL),
+                       percent=(100 * view["done"] / view["tasks"].where(view["tasks"] > 0, 1)).round())
+    st.dataframe(view[["job_number", "title", "status", "priority", "due_date", "percent", "progress"]],
+                 hide_index=True, width="stretch", column_config={
+                     "job_number": "Job", "title": "Title", "status": "Status", "priority": "Priority",
+                     "due_date": st.column_config.DateColumn("Due", format="MMM DD, YYYY"),
+                     "percent": st.column_config.ProgressColumn("Progress", min_value=0, max_value=100, format="%d%%"),
+                     "progress": "Tasks done"})
 
     by_id = jobs.set_index("id")
     job_id = st.selectbox("Open job", jobs["id"], key="selected_job",
-                          format_func=lambda i: f"{by_id.loc[i, 'job_number']} – {by_id.loc[i, 'title']}")
+                          format_func=lambda i: f"{by_id.loc[i, 'job_number']}  {by_id.loc[i, 'title']}")
     job_id = int(job_id)
     job = by_id.loc[job_id]
 
     st.divider()
     h1, h2 = st.columns([4, 1])
-    h1.subheader(f"{job['job_number']} – {job['title']}")
-    h1.caption(f"{STATUS_ICON[job['status']]} {job['status']} · priority **{job['priority']}** · "
-               f"due: {util.nn(job['due_date']) or '—'}")
+    h1.subheader(f"{job['job_number']}  {job['title']}")
+    h1.markdown(f"{ui.chip(job['status'])} &nbsp; {ui.PRIORITY_LABEL[job['priority']]} priority · "
+                f"Due {util.nn(job['due_date']) or 'not set'}", unsafe_allow_html=True)
 
     with h2:
         if job["status"] == "cancelled":
-            if st.button("Reactivate job"):
+            if st.button("Reopen job"):
                 with db.get_engine().begin() as conn:
                     conn.execute(text("UPDATE jobs SET status='pending' WHERE id=:j"), {"j": job_id})
                     services.refresh_job_status(conn, job_id)
@@ -84,20 +93,20 @@ with tab_jobs:
             c1, c2 = st.columns(2)
             priority = c1.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(full["priority"]))
             due = c2.date_input("Due date", value=None if pd.isna(full["due_date"]) else full["due_date"])
-            desc = st.text_area("Description", full["description"] or "")
-            if st.form_submit_button("Save") and title.strip():
+            desc = st.text_area("Description", util.nn(full["description"]) or "")
+            if st.form_submit_button("Save changes", type="primary") and title.strip():
                 db.run("UPDATE jobs SET title=:t, priority=:p, due_date=:d, description=:x WHERE id=:j",
                        t=title.strip(), p=priority, d=due,
                        x=desc.strip() or None, j=job_id)
                 st.rerun()
         if user["role"] == "admin":
-            if st.checkbox("I want to permanently delete this job and all its tasks", key=f"delchk_{job_id}"):
+            if st.checkbox("Permanently delete this job and all its tasks", key=f"delchk_{job_id}"):
                 if st.button("Delete job", type="primary"):
                     db.run("DELETE FROM jobs WHERE id=:j", j=job_id)
                     st.rerun()
 
     # ------------------------------------------------------------ tasks of the job
-    st.markdown("#### Tasks")
+    st.subheader("Tasks")
     tasks = db.df("""
         SELECT t.*, d.name AS department,
                COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids
@@ -107,17 +116,20 @@ with tab_jobs:
     emp_name = dict(zip(emps["id"], emps["full_name"]))
 
     if tasks.empty:
-        st.caption("No tasks yet – add the first one below.")
+        st.info("This job has no tasks yet. Add the first one below.")
     for t in tasks.itertuples():
-        with st.expander(f"{STATUS_ICON[t.status]} #{t.sequence} {t.name} — {t.department} · {t.status}"):
-            st.write(t.description or "_No description_")
-            st.caption(f"Time frame: {util.nn(t.start_date) or '—'} → {util.nn(t.due_date) or '—'} · "
-                       f"Est. hours: {util.nn(t.estimated_hours) or '—'}")
+        with st.expander(f"**{t.sequence}.** {t.name}  ·  {t.department}  ·  {ui.STATUS_LABEL[t.status]}",
+                         icon=STATUS_ICON[t.status]):
+            st.write(util.nn(t.description) or "_No instructions_")
+            st.caption(f"Start {util.nn(t.start_date) or 'not set'}, due {util.nn(t.due_date) or 'not set'}. "
+                       f"Estimated hours: {util.nn(t.estimated_hours) or 'not set'}.")
             tm = db.df("""SELECT m.sku, m.name, m.unit, tm.qty_required, tm.qty_used
                           FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
                           WHERE tm.task_id = :t ORDER BY m.name""", t=t.id)
             if not tm.empty:
-                st.dataframe(tm, hide_index=True, width="stretch")
+                st.dataframe(tm, hide_index=True, width="stretch", column_config={
+                    "sku": "SKU", "name": "Material", "unit": "Unit",
+                    "qty_required": "Required", "qty_used": "Used"})
 
             eligible = emps[emps["department_id"] == t.department_id]["id"].tolist()
             current = [int(e) for e in t.assignee_ids]
@@ -126,7 +138,7 @@ with tab_jobs:
                                     format_func=lambda i: emp_name.get(i, f"#{i} (inactive)"),
                                     help="Employees from this task's department. Leave empty to put the task in the department queue.")
             b1, b2, _ = st.columns([1, 1, 4])
-            if b1.button("Save assignees", key=f"sv_{t.id}"):
+            if b1.button("Save assignees", key=f"sv_{t.id}", type="primary"):
                 services.set_assignments(t.id, picked)
                 st.rerun()
             if b2.button("Delete task", key=f"dl_{t.id}"):
@@ -134,10 +146,10 @@ with tab_jobs:
                 st.rerun()
 
     # ------------------------------------------------------------ add task
-    st.markdown("#### Add task")
+    st.subheader("Add a task")
     n = st.session_state.setdefault("task_form_n", 0)
     if depts.empty:
-        st.warning("Create departments first (Departments page).")
+        st.warning("Add a department on the Departments page before adding tasks.")
         st.stop()
     dept_id = st.selectbox("Department", depts["id"], format_func=dept_name.get, key=f"nt_dept_{n}")
     dept_emps = emps[emps["department_id"] == dept_id]
@@ -161,9 +173,9 @@ with tab_jobs:
             })
         if st.form_submit_button("Add task", type="primary"):
             if not name.strip():
-                st.error("Task name is required.")
+                st.error("Enter a task name.")
             elif start and due_t and due_t < start:
-                st.error("Due date is before the start date.")
+                st.error("The due date is before the start date.")
             else:
                 label_to_id = {v: k for k, v in mat_label.items()}
                 need: dict[int, float] = {}

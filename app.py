@@ -1,18 +1,21 @@
 import streamlit as st
 
-from merp import auth
+from merp import auth, ui
 
-st.set_page_config(page_title="MERP", page_icon="🏭", layout="wide")
+st.set_page_config(page_title="MERP", page_icon=":material/precision_manufacturing:", layout="wide")
+ui.inject()
 
 user = auth.require_login()
 
 PAGES = {
-    "overview": st.Page("views/overview.py", title="Overview", icon="📊", default=user["role"] != "operator"),
-    "jobs": st.Page("views/jobs.py", title="Jobs & Tasks", icon="📋"),
-    "my_tasks": st.Page("views/my_tasks.py", title="My Tasks", icon="🛠️", default=user["role"] == "operator"),
-    "materials": st.Page("views/materials.py", title="Raw Materials", icon="🧱"),
-    "employees": st.Page("views/employees.py", title="Employees", icon="👷"),
-    "departments": st.Page("views/departments.py", title="Departments", icon="🏢"),
+    "overview": st.Page("views/overview.py", title="Overview", icon=":material/dashboard:",
+                        default=user["role"] != "operator"),
+    "employees": st.Page("views/employees.py", title="Employees", icon=":material/badge:"),
+    "departments": st.Page("views/departments.py", title="Departments", icon=":material/domain:"),
+    "materials": st.Page("views/materials.py", title="Raw materials", icon=":material/inventory_2:"),
+    "jobs": st.Page("views/jobs.py", title="Jobs & tasks", icon=":material/assignment:"),
+    "my_tasks": st.Page("views/my_tasks.py", title="My tasks", icon=":material/construction:",
+                        default=user["role"] == "operator"),
 }
 ACCESS = {
     "admin": ["overview", "employees", "departments", "materials", "jobs", "my_tasks"],
@@ -20,10 +23,13 @@ ACCESS = {
     "operator": ["my_tasks"],
 }
 
+nav = st.navigation([PAGES[k] for k in ACCESS[user["role"]]])
+
 with st.sidebar:
-    st.markdown(f"**{user['full_name']}**  \n`{user['role']}`")
-    if st.button("Log out", width="stretch"):
+    st.markdown(f'<div class="user-block"><b>{ui.e(user["full_name"])}</b>'
+                f'<span>{ui.e(user["role"].capitalize())}</span></div>', unsafe_allow_html=True)
+    if st.button("Sign out", width="stretch"):
         auth.logout()
         st.rerun()
 
-st.navigation([PAGES[k] for k in ACCESS[user["role"]]]).run()
+nav.run()

@@ -1,0 +1,172 @@
+"""Shared look & feel: theme CSS plus small HTML helpers.
+
+Palette comes from the colours steel turns when it is tempered:
+straw -> bronze -> purple -> blue. A job's progress bar and every status chip use it.
+"""
+from html import escape
+
+import streamlit as st
+
+STATUS_LABEL = {
+    "pending": "Not started", "in_progress": "In progress", "blocked": "Blocked",
+    "completed": "Done", "cancelled": "Cancelled",
+}
+PRIORITY_LABEL = {"low": "Low", "normal": "Normal", "high": "High", "urgent": "Urgent"}
+
+CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&display=swap');
+
+:root {
+  --plate: #ECEEF0; --sheet: #FFFFFF; --ink: #1F2A33; --muted: #566470; --line: #CBD1D6;
+  --slate: #243541; --arc: #F5B800;
+  --straw: #E3C77A; --bronze: #B9823A; --purple: #6E4B8E; --blue: #2D5C9B;
+  --oxide: #B3382C; --steel: #8A949B;
+}
+
+/* ---- type: one family, two widths -------------------------------------- */
+.stApp, .stApp p, .stApp label, .stApp li, .stApp input, .stApp textarea, .stApp button,
+.stApp [data-baseweb="select"] *:not([data-testid="stIconMaterial"]), .stApp th, .stApp td {
+  font-family: 'Archivo', system-ui, sans-serif;
+}
+.stApp { font-variant-numeric: tabular-nums; line-height: 1.5; }
+h1, h2, h3, h4, [data-testid="stHeading"] * {
+  font-family: 'Archivo', system-ui, sans-serif !important;
+  font-stretch: 72%; font-variation-settings: "wdth" 72;
+  font-weight: 700 !important; letter-spacing: 0.005em; color: var(--ink);
+}
+h1 { font-size: 2.5rem !important; line-height: 1.05 !important; padding-bottom: .25rem !important; }
+h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-top: 1.25rem; }
+[data-testid="stCaptionContainer"] { color: var(--muted); }
+
+[data-testid="stMainBlockContainer"] { max-width: 1180px; padding-top: 2.5rem; }
+[data-testid="stHeader"] { background: transparent; }
+
+/* ---- sidebar ------------------------------------------------------------ */
+[data-testid="stSidebarHeader"]::before {
+  content: "MERP"; font-family: 'Archivo', sans-serif; font-stretch: 62%;
+  font-variation-settings: "wdth" 62; font-weight: 800; font-size: 1.9rem; letter-spacing: .04em;
+  color: #fff; padding-left: 1.25rem; position: relative;
+}
+[data-testid="stSidebarHeader"]::after {
+  content: ""; position: absolute; left: 1rem; top: 1.45rem; width: 4px; height: 1.5rem;
+  background: var(--arc);
+}
+[data-testid="stSidebarNavLink"] { border-radius: 3px; font-weight: 500; }
+[data-testid="stSidebarNavLink"][aria-current="page"] {
+  background: #2F4452; box-shadow: inset 3px 0 0 var(--arc); font-weight: 700;
+}
+.user-block { padding: .5rem 0 .25rem; }
+.user-block b { display: block; font-size: 1rem; }
+.user-block span { color: #A9B7C1; font-size: .85rem; }
+
+/* ---- controls ----------------------------------------------------------- */
+button[data-testid^="stBaseButton"], [data-testid="stPopover"] button { min-height: 2.75rem; font-weight: 600; }
+button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primaryFormSubmit"] {
+  background: var(--arc); color: #1A1F24; border: 1px solid #C99700;
+}
+button[data-testid="stBaseButton-primary"]:hover, button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+  background: #FFC921; color: #1A1F24; border-color: #C99700;
+}
+button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+[data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"] {
+  background: transparent; color: #E4E9ED; border-color: #4A6173;
+}
+[data-testid="stForm"] { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: 1.25rem; }
+[data-testid="stTabs"] [role="tab"] { font-weight: 600; min-height: 2.75rem; }
+[data-testid="stExpander"] { background: var(--sheet); border-radius: 4px; }
+[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: 4px; }
+
+[class*="st-key-finish-primary"] button { background: var(--arc); color: #1A1F24; border: 1px solid #C99700; }
+[class*="st-key-finish-primary"] button:hover { background: #FFC921; border-color: #C99700; color: #1A1F24; }
+
+/* ---- metrics: plain numbers, no tile ------------------------------------ */
+[data-testid="stMetric"] { border-left: 3px solid var(--line); padding-left: .9rem; }
+[data-testid="stMetricValue"] {
+  font-family: 'Archivo', sans-serif; font-stretch: 72%; font-variation-settings: "wdth" 72;
+  font-weight: 700; font-size: 2.6rem; line-height: 1.1;
+}
+[data-testid="stMetricLabel"] { color: var(--muted); }
+
+/* ---- status chip -------------------------------------------------------- */
+.chip { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem .1rem .45rem;
+  border-radius: 2px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
+.chip::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.chip-pending { background: #DDE1E4; color: #3A444C; }
+.chip-in_progress { background: #F6E9C2; color: #6B4E0C; }
+.chip-blocked { background: #F3D9D5; color: #8A2A20; }
+.chip-completed { background: #D6E2F1; color: #1E4673; }
+.chip-cancelled { background: #DDE1E4; color: #5F6B75; text-decoration: line-through; }
+
+/* ---- temper bar: gradient is anchored to the full track ------------------ */
+.temper { height: .55rem; background: #D5DADE; border-radius: 1px; overflow: hidden; }
+.temper > i { display: block; height: 100%;
+  background-image: linear-gradient(90deg, var(--straw), var(--bronze) 38%, var(--purple) 70%, var(--blue)); }
+
+/* ---- job board ---------------------------------------------------------- */
+.board { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; }
+.board-row { display: grid; grid-template-columns: 5.5rem minmax(10rem, 2.4fr) 7rem minmax(10rem, 2fr);
+  gap: 1rem; align-items: center; padding: .85rem 1.1rem; border-top: 1px solid var(--line); }
+.board-row:first-child { border-top: 0; }
+.board-no { font-weight: 800; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.15rem; }
+.board-title { font-weight: 600; }
+.board-sub { color: var(--muted); font-size: .85rem; }
+.board-due.late { color: var(--oxide); font-weight: 700; }
+.board-sub .prio { font-weight: 700; }
+.board-row.is-urgent { box-shadow: inset 4px 0 0 var(--arc); }
+/* stacked task counts per department */
+.dept-row { display: grid; grid-template-columns: 8.5rem 1fr; gap: .8rem; align-items: center; padding: .45rem 0; border-top: 1px solid var(--line); }
+.dept-row:first-child { border-top: 0; }
+.stack { display: flex; height: 1.7rem; gap: 2px; }
+.stack b { display: flex; align-items: center; justify-content: center; color: #fff; font-size: .85rem; min-width: 1.6rem; }
+.stack .s-pending { background: var(--steel); } .stack .s-in_progress { background: var(--bronze); } .stack .s-blocked { background: var(--oxide); }
+.legend { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .6rem; }
+@media (max-width: 760px) {
+  .board-row { grid-template-columns: 1fr 1fr; }
+}
+
+/* ---- operator work tickets ---------------------------------------------- */
+[class*="st-key-ticket-"] { background: var(--sheet); border: 1px solid var(--line); border-left-width: 8px;
+  border-radius: 3px; padding: 1rem 1.25rem; }
+[class*="st-key-ticket-pending"] { border-left-color: var(--steel); }
+[class*="st-key-ticket-in_progress"] { border-left-color: var(--bronze); }
+[class*="st-key-ticket-blocked"] { border-left-color: var(--oxide); }
+[class*="st-key-ticket-queue"] { border-left-color: var(--line); border-style: dashed; border-left-style: solid; }
+.t-head { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
+.t-job { font-weight: 800; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.05rem; }
+.t-job span { font-family: 'Archivo'; font-stretch: 100%; font-variation-settings: "wdth" 100; font-weight: 500; color: var(--muted); margin-left: .5rem; }
+.t-name { font-size: 1.65rem; font-weight: 700; font-stretch: 78%; font-variation-settings: "wdth" 78; line-height: 1.15; margin: .15rem 0 .35rem; }
+.t-meta { color: var(--muted); font-size: .92rem; }
+.t-meta .late { color: var(--oxide); font-weight: 700; }
+.t-urgent { background: var(--arc); color: #1A1F24; font-weight: 800; padding: 0 .5rem; border-radius: 2px; font-size: .8rem; }
+.t-mats { margin: .6rem 0 .8rem !important; padding: 0 !important; list-style: none !important; border-top: 1px solid var(--line); }
+.t-mats li { margin: 0 !important; padding-left: 0 !important; display: flex; justify-content: space-between; padding: .3rem 0; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.t-mats .short { color: var(--oxide); font-weight: 700; }
+
+/* ---- login -------------------------------------------------------------- */
+.brand-xl { font-family: 'Archivo'; font-weight: 800; font-stretch: 62%; font-variation-settings: "wdth" 62;
+  font-size: 4.5rem; line-height: 1; letter-spacing: .03em; border-left: 8px solid var(--arc); padding-left: 1rem; }
+.brand-sub { color: var(--muted); margin: .5rem 0 1.5rem; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+"""
+
+
+def inject() -> None:
+    st.markdown(f"<style>{CSS}</style>", unsafe_allow_html=True)
+
+
+def chip(status: str) -> str:
+    return f'<span class="chip chip-{escape(status)}">{escape(STATUS_LABEL.get(status, status))}</span>'
+
+
+def temper_bar(done: int, total: int) -> str:
+    pct = 0 if not total else round(100 * done / total)
+    size = 100 * 100 // max(pct, 1)  # keep the gradient anchored to the full track
+    fill = f'<i style="width:{pct}%;background-size:{size}% 100%"></i>' if pct else ""
+    return (f'<div class="temper" role="progressbar" aria-valuenow="{pct}" aria-valuemin="0" '
+            f'aria-valuemax="100" aria-label="{done} of {total} tasks done">{fill}</div>')
+
+
+def e(value) -> str:
+    """HTML-escape any user-entered text before placing it in markup."""
+    return escape("" if value is None else str(value))

@@ -30,51 +30,57 @@ def _no_employees() -> bool:
     return db.scalar("SELECT COUNT(*) = 0 FROM employees")
 
 
+def _brand(sub: str) -> None:
+    st.markdown(f'<div class="brand-xl">MERP</div><p class="brand-sub">{sub}</p>', unsafe_allow_html=True)
+
+
 def _setup_screen() -> None:
-    st.title("🏭 MERP – First-time setup")
-    st.info("No users exist yet. Create the administrator account.")
-    with st.form("setup"):
-        name = st.text_input("Full name")
-        username = st.text_input("Username")
-        pw = st.text_input("Password (min 8 chars)", type="password")
-        pw2 = st.text_input("Confirm password", type="password")
-        if st.form_submit_button("Create admin", type="primary"):
-            if not (name.strip() and username.strip()):
-                st.error("Name and username are required.")
-            elif len(pw) < 8 or pw != pw2:
-                st.error("Passwords must match and be at least 8 characters.")
-            else:
-                db.run(
-                    "INSERT INTO employees (full_name, username, password_hash, role) "
-                    "VALUES (:n, :u, :p, 'admin')",
-                    n=name.strip(), u=username.strip().lower(), p=hash_password(pw),
-                )
-                st.success("Admin created. You can now log in.")
-                st.rerun()
+    _, mid, _ = st.columns([1, 1.4, 1])
+    with mid:
+        _brand("No accounts exist yet. Create the administrator account to get started.")
+        with st.form("setup"):
+            name = st.text_input("Full name")
+            username = st.text_input("Username")
+            pw = st.text_input("Password (at least 8 characters)", type="password")
+            pw2 = st.text_input("Confirm password", type="password")
+            if st.form_submit_button("Create administrator", type="primary", width="stretch"):
+                if not (name.strip() and username.strip()):
+                    st.error("Enter your full name and a username.")
+                elif len(pw) < 8 or pw != pw2:
+                    st.error("Passwords must match and be at least 8 characters.")
+                else:
+                    db.run(
+                        "INSERT INTO employees (full_name, username, password_hash, role) "
+                        "VALUES (:n, :u, :p, 'admin')",
+                        n=name.strip(), u=username.strip().lower(), p=hash_password(pw),
+                    )
+                    st.rerun()
 
 
 def _login_screen() -> None:
-    st.title("🏭 MERP")
-    with st.form("login"):
-        username = st.text_input("Username")
-        pw = st.text_input("Password", type="password")
-        if st.form_submit_button("Log in", type="primary"):
-            row = db.df(
-                "SELECT id, full_name, username, password_hash, role, department_id "
-                "FROM employees WHERE username = :u AND active",
-                u=username.strip().lower(),
-            )
-            if row.empty or not verify_password(pw, row.iloc[0]["password_hash"]):
-                st.error("Invalid username or password.")
-            else:
-                r = row.iloc[0]
-                dept = util.nn(r["department_id"])
-                dept = None if dept is None else int(dept)
-                st.session_state["user"] = {
-                    "id": int(r["id"]), "full_name": r["full_name"],
-                    "username": r["username"], "role": r["role"], "department_id": dept,
-                }
-                st.rerun()
+    _, mid, _ = st.columns([1, 1.4, 1])
+    with mid:
+        _brand("Sign in to see your jobs and tasks.")
+        with st.form("login"):
+            username = st.text_input("Username or employee number")
+            pw = st.text_input("Password", type="password")
+            if st.form_submit_button("Sign in", type="primary", width="stretch"):
+                row = db.df(
+                    "SELECT id, full_name, username, password_hash, role, department_id "
+                    "FROM employees WHERE username = :u AND active",
+                    u=username.strip().lower(),
+                )
+                if row.empty or not verify_password(pw, row.iloc[0]["password_hash"]):
+                    st.error("Username or password is incorrect. Check both and try again.")
+                else:
+                    r = row.iloc[0]
+                    dept = util.nn(r["department_id"])
+                    dept = None if dept is None else int(dept)
+                    st.session_state["user"] = {
+                        "id": int(r["id"]), "full_name": r["full_name"],
+                        "username": r["username"], "role": r["role"], "department_id": dept,
+                    }
+                    st.rerun()
 
 
 def require_login() -> dict:
