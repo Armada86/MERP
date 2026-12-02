@@ -15,8 +15,8 @@ PAGES = {
     "departments": st.Page("views/departments.py", title="Departments", icon="🏢"),
 }
 ACCESS = {
-    "admin": ["overview", "jobs", "my_tasks", "materials", "employees", "departments"],
-    "supervisor": ["overview", "jobs", "my_tasks", "materials"],
+    "admin": ["overview", "employees", "departments", "materials", "jobs", "my_tasks"],
+    "supervisor": ["overview", "materials", "jobs", "my_tasks"],
     "operator": ["my_tasks"],
 }
 
