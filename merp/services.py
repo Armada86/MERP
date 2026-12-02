@@ -108,3 +108,25 @@ def complete_task(task_id: int, usage: dict[int, float]) -> bool:
                              {"q": qty, "m": mid})
         refresh_job_status(conn, job_id)
     return True
+
+
+def import_employees(rows: list[tuple[str, str]]) -> tuple[int, list[str]]:
+    """rows: (employee_no, full_name). Username = employee number, role = operator.
+    Existing employee numbers / usernames are skipped. Imported accounts get a random
+    password nobody knows; an admin sets a real one via Employees -> Edit."""
+    import secrets
+    from . import auth
+    added, skipped = 0, []
+    with db.get_engine().begin() as conn:
+        for no, name in rows:
+            exists = conn.execute(text(
+                "SELECT 1 FROM employees WHERE employee_no = :n OR username = :n"), {"n": no}).scalar()
+            if exists:
+                skipped.append(f"{no} {name}")
+                continue
+            conn.execute(text(
+                "INSERT INTO employees (full_name, username, employee_no, password_hash, role) "
+                "VALUES (:f, :n, :n, :p, 'operator')"),
+                {"f": name, "n": no, "p": auth.hash_password(secrets.token_urlsafe(16))})
+            added += 1
+    return added, skipped

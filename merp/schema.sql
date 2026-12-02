@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS employees (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS employee_no TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_employee_no ON employees(employee_no);
+
 CREATE TABLE IF NOT EXISTS raw_materials (
     id            SERIAL PRIMARY KEY,
     sku           TEXT NOT NULL UNIQUE,

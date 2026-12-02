@@ -1,19 +1,36 @@
+import pandas as pd
 import streamlit as st
 
-from merp import auth, db, util
+from merp import auth, db, services, util
 
 st.title("👷 Employees")
 
 emps = db.df("""
-    SELECT e.id, e.full_name, e.username, e.role, e.department_id, d.name AS department, e.active
+    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id, d.name AS department, e.active
     FROM employees e LEFT JOIN departments d ON d.id = e.department_id
     ORDER BY e.active DESC, e.full_name""")
 depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
 dept_ids = [None] + depts["id"].tolist()
 dept_name = dict(zip(depts["id"], depts["name"])) | {None: "— none —"}
 
-st.dataframe(emps[["full_name", "username", "role", "department", "active"]],
+st.dataframe(emps[["employee_no", "full_name", "username", "role", "department", "active"]],
              hide_index=True, width="stretch")
+
+with st.expander("📥 Import employees from Excel"):
+    st.caption("Reads only column A (employee number) and column B (name). A header row is skipped. "
+               "Employees are added as operators, username = employee number; existing numbers are skipped. "
+               "Set each person's password afterwards with **Edit employee**.")
+    up = st.file_uploader("Excel file (.xlsx)", type="xlsx")
+    if up:
+        raw = pd.read_excel(up, header=None, usecols=[0, 1], dtype=str).dropna(how="all")
+        raw.columns = ["employee_no", "full_name"]
+        raw = raw.dropna().apply(lambda c: c.str.strip())
+        raw = raw[(raw["employee_no"] != "") & (raw["full_name"] != "")
+                  & (raw["full_name"].str.lower() != "name")].drop_duplicates("employee_no")
+        st.dataframe(raw, hide_index=True, width="stretch")
+        if st.button(f"Import {len(raw)} employees", type="primary"):
+            added, skipped = services.import_employees(list(raw.itertuples(index=False, name=None)))
+            st.success(f"Added {added}." + (f" Skipped {len(skipped)} already present: {', '.join(skipped)}" if skipped else ""))
 
 c1, c2 = st.columns(2)
 with c1:
