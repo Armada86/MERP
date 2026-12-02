@@ -104,7 +104,10 @@ elif job_id is not None:
                 f"Due {util.nn(job['due_date']) or 'not set'}" + (f" · {ui.e(extra)}" if extra else ""),
                 unsafe_allow_html=True)
     with h2:
-        if job["status"] == "cancelled":
+        if user["role"] != "admin":
+            if job["status"] == "cancelled":
+                st.caption("Cancelled. Only an administrator can reopen it.")
+        elif job["status"] == "cancelled":
             if st.button("Reopen job", width="stretch"):
                 with db.get_engine().begin() as conn:
                     conn.execute(text("UPDATE jobs SET status='pending' WHERE id=:j"), {"j": job_id})
@@ -241,7 +244,17 @@ elif job_id is not None:
                             st.rerun()
 
     # ------------------------------------------------------------ add task
-    st.subheader("Add a task")
+    open_key = f"addtask_open_{job_id}"
+    if not st.session_state.get(open_key):
+        if st.button("Add a task", icon=":material/add:", key=f"addtask_btn_{job_id}"):
+            st.session_state[open_key] = True
+            st.rerun()
+        st.stop()
+    t1, t2 = st.columns([5, 1], vertical_alignment="center")
+    t1.subheader("Add a task")
+    if t2.button("Close", icon=":material/close:", key=f"addtask_close_{job_id}", width="stretch"):
+        st.session_state[open_key] = False
+        st.rerun()
     n = st.session_state.setdefault("task_form_n", 0)
     if depts.empty:
         st.warning("Add a department on the Departments page before adding tasks.")
@@ -285,4 +298,6 @@ elif job_id is not None:
                 services.add_task(job_id, name.strip(), desc.strip(), int(dept_id), start, due_t,
                                   hours, [int(o) for o in ops], list(need.items()))
                 st.session_state["task_form_n"] = n + 1
+                st.session_state[open_key] = False
+                st.toast("Task added.")
                 st.rerun()
