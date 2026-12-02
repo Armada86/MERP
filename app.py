@@ -24,7 +24,7 @@ PAGES = {
 }
 ACCESS = {
     "admin": ["overview", "employees", "departments", "materials", "jobs", "setups", "my_tasks"],
-    "supervisor": ["overview", "materials", "jobs", "my_tasks"],
+    "supervisor": ["overview", "employees", "departments", "materials", "jobs", "my_tasks"],
     "operator": ["my_tasks"],
 }
 

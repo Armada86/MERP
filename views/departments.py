@@ -3,7 +3,7 @@ import streamlit as st
 from merp import db, services, ui, util
 
 st.title("Departments")
-st.caption("What is running in each department. Select one to see its tasks. Add or rename departments in Setups.")
+st.caption("What is running in each department. Select one to see its tasks. Administrators add and rename departments in Setups.")
 
 depts = db.df("""
     SELECT d.id, d.name, d.description, d.active,
@@ -45,7 +45,7 @@ if dept_id is not None:
             SELECT e.id, e.full_name, e.role FROM employees e
             WHERE e.department_id = :d AND e.active ORDER BY e.full_name""", d=dept_id)
         if people.empty:
-            st.info("Nobody is in this department yet. Set departments in Setups.")
+            st.info("Nobody is in this department yet. An administrator can assign people in Setups.")
         mine_all = services.task_rows(
             "t.status <> 'completed' AND EXISTS (SELECT 1 FROM task_assignments a JOIN employees e ON e.id = a.employee_id "
             "WHERE a.task_id = t.id AND e.department_id = :d)", d=dept_id)

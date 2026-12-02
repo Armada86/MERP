@@ -4,7 +4,7 @@ import streamlit as st
 from merp import auth, db, services, ui, util
 
 st.title("Employees")
-st.caption("Who is working on what. Select an employee to see their tasks. Add or change people in Setups.")
+st.caption("Who is working on what. Select an employee to see their tasks. Administrators add and change people in Setups.")
 
 emps = db.df("""
     SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id,
