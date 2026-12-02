@@ -19,7 +19,7 @@ dept_name = dict(zip(depts["id"], depts["name"]))
 mat_label = {r.id: f"{r.sku} – {r.name} ({r.unit})" for r in mats.itertuples()}
 
 jobs = db.df("""
-    SELECT j.id, j.job_number, j.title, j.status, j.priority, j.due_date,
+    SELECT j.id, j.job_number, j.title, j.project, j.customer, j.status, j.priority, j.due_date,
            COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
     FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
     GROUP BY j.id ORDER BY (j.status IN ('completed', 'cancelled')), j.created_at DESC""")
@@ -28,10 +28,10 @@ view = jobs.assign(
     percent=(100 * jobs["done"] / jobs["tasks"].where(jobs["tasks"] > 0, 1)).round(),
     progress=jobs["done"].astype(str) + "/" + jobs["tasks"].astype(str))
 job_id, mode = ui.master_detail(
-    "job", view[["job_number", "title", "status", "priority", "due_date", "percent", "progress"]], jobs["id"],
+    "job", view[["job_number", "title", "project", "customer", "status", "priority", "due_date", "percent", "progress"]], jobs["id"],
     {"new": "New job"}, empty="No jobs yet. Create the first one.",
     column_config={
-        "job_number": "Job", "title": "Title", "status": "Status", "priority": "Priority",
+        "job_number": "Job number", "title": "Title", "project": "Project", "customer": "Customer", "status": "Status", "priority": "Priority",
         "due_date": st.column_config.DateColumn("Due", format="MMM DD, YYYY"),
         "percent": st.column_config.ProgressColumn("Progress", min_value=0, max_value=100, format="%d%%"),
         "progress": "Tasks done"})
@@ -40,16 +40,24 @@ job_id, mode = ui.master_detail(
 if mode == "new":
     ui.detail_header("job", "New job")
     with st.form("new_job", clear_on_submit=True):
-        title = st.text_input("Job title")
         c1, c2 = st.columns(2)
+        number = c1.text_input("Job number", help="Your own job number. It must be unique.")
+        title = c2.text_input("Title")
+        project = c1.text_input("Project")
+        customer = c2.text_input("Customer")
         priority = c1.selectbox("Priority", PRIORITIES, index=1, format_func=ui.PRIORITY_LABEL.get)
         due = c2.date_input("Due date", value=None)
         desc = st.text_area("Description / drawing refs")
         if st.form_submit_button("Create job", type="primary"):
-            if not title.strip():
+            if not number.strip():
+                st.error("Enter a job number.")
+            elif not title.strip():
                 st.error("Enter a job title.")
+            elif number.strip().lower() in jobs["job_number"].astype(str).str.lower().tolist():
+                st.error("That job number is already used.")
             else:
-                ui.open_item("job", services.create_job(title.strip(), desc.strip(), priority, due, user["id"]))
+                ui.open_item("job", services.create_job(number.strip(), title.strip(), project.strip(), customer.strip(),
+                                                        desc.strip(), priority, due, user["id"]))
                 st.toast("Job created. Add its tasks below.")
                 st.rerun()
 
@@ -58,8 +66,10 @@ elif job_id is not None:
     job = jobs.set_index("id").loc[job_id]
     ui.detail_header("job", f"{job['job_number']}  {job['title']}")
     h1, h2 = st.columns([4, 1], vertical_alignment="center")
+    extra = " · ".join(x for x in [util.nn(job["project"]), util.nn(job["customer"])] if x)
     h1.markdown(f"{ui.chip(job['status'])} &nbsp; {ui.PRIORITY_LABEL[job['priority']]} priority · "
-                f"Due {util.nn(job['due_date']) or 'not set'}", unsafe_allow_html=True)
+                f"Due {util.nn(job['due_date']) or 'not set'}" + (f" · {ui.e(extra)}" if extra else ""),
+                unsafe_allow_html=True)
     with h2:
         if job["status"] == "cancelled":
             if st.button("Reopen job", width="stretch"):
@@ -74,17 +84,30 @@ elif job_id is not None:
 
     with st.expander("Edit job details"):
         with st.form(f"edit_job_{job_id}"):
-            full = db.df("SELECT title, description, priority, due_date FROM jobs WHERE id=:j", j=int(job_id)).iloc[0]
-            title = st.text_input("Title", full["title"])
+            full = db.df("SELECT job_number, title, project, customer, description, priority, due_date "
+                         "FROM jobs WHERE id=:j", j=int(job_id)).iloc[0]
             c1, c2 = st.columns(2)
+            number = c1.text_input("Job number", full["job_number"])
+            title = c2.text_input("Title", full["title"])
+            project = c1.text_input("Project", util.nn(full["project"]) or "")
+            customer = c2.text_input("Customer", util.nn(full["customer"]) or "")
             priority = c1.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(full["priority"]),
                                     format_func=ui.PRIORITY_LABEL.get)
             due = c2.date_input("Due date", value=None if pd.isna(full["due_date"]) else full["due_date"])
             desc = st.text_area("Description", util.nn(full["description"]) or "")
-            if st.form_submit_button("Save changes", type="primary") and title.strip():
-                db.run("UPDATE jobs SET title=:t, priority=:p, due_date=:d, description=:x WHERE id=:j",
-                       t=title.strip(), p=priority, d=due, x=desc.strip() or None, j=int(job_id))
-                st.rerun()
+            if st.form_submit_button("Save changes", type="primary"):
+                taken = db.scalar("SELECT 1 FROM jobs WHERE lower(job_number)=lower(:n) AND id<>:j",
+                                  n=number.strip(), j=int(job_id))
+                if not number.strip() or not title.strip():
+                    st.error("Enter a job number and a title.")
+                elif taken:
+                    st.error("That job number is already used.")
+                else:
+                    db.run("UPDATE jobs SET job_number=:n, title=:t, project=:pr, customer=:c, priority=:p, "
+                           "due_date=:d, description=:x WHERE id=:j", n=number.strip(), t=title.strip(),
+                           pr=project.strip() or None, c=customer.strip() or None, p=priority, d=due,
+                           x=desc.strip() or None, j=int(job_id))
+                    st.rerun()
         if user["role"] == "admin":
             if st.button("Delete this job", icon=":material/delete:", key=f"deljob_{job_id}"):
                 def _delete():
