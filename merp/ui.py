@@ -53,10 +53,19 @@ h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-t
 }
 [data-testid="stSidebarHeader"] { align-items: center; padding-top: 1.4rem; }
 [data-testid="stSidebarLogo"] { height: 2.6rem; }
-[data-testid="stSidebarHeader"] > div:first-child { display: flex; align-items: center; gap: .75rem; }
+[data-testid="stSidebarHeader"] > div:first-child {
+  display: grid; grid-template-columns: auto 1fr; column-gap: .75rem; align-items: start; width: 100%;
+}
+[data-testid="stSidebarHeader"] > div:first-child > * { grid-column: 1; grid-row: 1 / span 2; }
 [data-testid="stSidebarHeader"] > div:first-child::after {
-  content: "MERP"; font-family: 'Archivo', sans-serif; font-stretch: 62%; font-variation-settings: "wdth" 62;
+  content: "MERP"; grid-column: 2; grid-row: 1; align-self: start; margin-top: 0;
+  font-family: 'Archivo', sans-serif; font-stretch: 62%; font-variation-settings: "wdth" 62;
   font-weight: 800; font-size: 1.9rem; letter-spacing: .04em; color: #fff; line-height: 1;
+}
+[data-testid="stSidebarHeader"] > div:first-child::before {
+  content: "Mariani Metal Fabricators Ltd."; grid-column: 2; grid-row: 2; align-self: start; order: 3;
+  font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: #A9B7C1; line-height: 1.25; margin-top: .35rem;
 }
 [data-testid="stSidebarNavLink"] { border-radius: 3px; font-weight: 500; }
 [data-testid="stSidebarNavLink"][aria-current="page"] {
@@ -332,9 +341,8 @@ def close_detail(key: str) -> None:
 
 
 # Which Setups sections each role may open, and the table key each section uses.
-SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials", "Jobs & tasks"],
-               "supervisor": ["Materials", "Jobs & tasks"]}
-SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat", "Jobs & tasks": "su_job"}
+SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials"]}
+SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat"}
 
 
 def detail_header(key: str, title: str, subtitle: str | None = None,

@@ -3,7 +3,7 @@ import streamlit as st
 from merp import db, ui
 
 st.title("Materials")
-st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Select a material to see where it is used or adjust its stock. Add or edit materials in Setups.")
+st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Select a material to see where it is used or adjust its stock. Administrators add and edit materials in Setups.")
 
 mats = db.df("""
     SELECT id, sku, name, unit, stock_qty, reorder_level, active,

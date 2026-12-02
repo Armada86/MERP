@@ -1,10 +1,11 @@
 import time
 
 import streamlit as st
+from PIL import Image
 
 from merp import auth, live, ui
 
-st.set_page_config(page_title="MERP", page_icon="assets/favicon.png", layout="wide")
+st.set_page_config(page_title="MERP", page_icon=Image.open("assets/favicon.png"), layout="wide")
 ui.inject()
 
 user = auth.require_login()
@@ -23,7 +24,7 @@ PAGES = {
 }
 ACCESS = {
     "admin": ["overview", "employees", "departments", "materials", "jobs", "setups", "my_tasks"],
-    "supervisor": ["overview", "materials", "jobs", "setups", "my_tasks"],
+    "supervisor": ["overview", "materials", "jobs", "my_tasks"],
     "operator": ["my_tasks"],
 }
 
