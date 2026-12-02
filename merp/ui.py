@@ -52,9 +52,9 @@ h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-t
               linear-gradient(170deg, #26455C 0%, #1D2C37 60%, #161B1F 100%);
 }
 [data-testid="stSidebarHeader"] { align-items: center; padding-top: 1.4rem; }
-[data-testid="stSidebarLogo"] { height: 2.6rem; }
+[data-testid="stSidebarLogo"] { height: 2.6rem !important; width: 1.77rem !important; max-width: none !important; min-width: 1.77rem; flex-shrink: 0; }
 [data-testid="stSidebarHeader"] > div:first-child {
-  display: grid; grid-template-columns: auto 1fr; column-gap: .75rem; align-items: start; width: 100%;
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: .75rem; align-items: start; width: 100%;
 }
 [data-testid="stSidebarHeader"] > div:first-child > * { grid-column: 1; grid-row: 1 / span 2; }
 [data-testid="stSidebarHeader"] > div:first-child::after {
@@ -63,11 +63,15 @@ h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-t
   font-weight: 800; font-size: 1.9rem; letter-spacing: .04em; color: #fff; line-height: 1;
 }
 [data-testid="stSidebarHeader"] > div:first-child::before {
-  content: "Mariani Metal Fabricators Ltd."; grid-column: 2; grid-row: 2; align-self: start; order: 3;
-  font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
-  color: #A9B7C1; line-height: 1.25; margin-top: .35rem;
+  content: "Mariani Metal Fabricators Ltd."; grid-column: 2; grid-row: 2; align-self: end; order: 3;
+  font-size: clamp(.5rem, 2.6vw, .6rem); font-weight: 700; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap;
+  color: #A9B7C1; line-height: 1;
 }
-[data-testid="stSidebarNavLink"] { border-radius: 3px; font-weight: 500; }
+[data-testid="stSidebarNav"] ul, [data-testid="stSidebarNavItems"] { gap: .45rem; }
+[data-testid="stSidebarNavLink"] {
+  border-radius: 4px; font-weight: 500; min-height: 3rem; margin-bottom: .1rem;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14);
+}
 [data-testid="stSidebarNavLink"][aria-current="page"] {
   background: rgba(255,255,255,.12); box-shadow: inset 3px 0 0 #fff; font-weight: 700;
 }
