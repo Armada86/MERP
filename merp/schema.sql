@@ -117,8 +117,42 @@ CREATE TABLE IF NOT EXISTS app_state (
     id      INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     version BIGINT NOT NULL DEFAULT 0
 );
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS project  TEXT;
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS customer TEXT;
+CREATE TABLE IF NOT EXISTS customers (
+    id   SERIAL PRIMARY KEY,
+    name TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_customer_name ON customers (lower(name));
+
+-- a project belongs to exactly one customer; a customer can have many projects
+CREATE TABLE IF NOT EXISTS projects (
+    id          SERIAL PRIMARY KEY,
+    name        TEXT NOT NULL,
+    customer_id INT NOT NULL REFERENCES customers(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_project_name ON projects (lower(name));
+
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS project_id INT REFERENCES projects(id);
+
+-- carry over the free-text project/customer columns from the first version, then drop them
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'jobs' AND column_name = 'project') THEN
+        INSERT INTO customers (name)
+            SELECT DISTINCT ON (lower(customer)) customer FROM jobs
+            WHERE NULLIF(trim(customer), '') IS NOT NULL ON CONFLICT DO NOTHING;
+        INSERT INTO customers (name) SELECT 'Unspecified' WHERE EXISTS (
+            SELECT 1 FROM jobs WHERE NULLIF(trim(project), '') IS NOT NULL AND NULLIF(trim(customer), '') IS NULL)
+            ON CONFLICT DO NOTHING;
+        INSERT INTO projects (name, customer_id)
+            SELECT DISTINCT ON (lower(j.project)) j.project,
+                   (SELECT c.id FROM customers c WHERE lower(c.name) = lower(COALESCE(NULLIF(trim(j.customer), ''), 'Unspecified')))
+            FROM jobs j WHERE NULLIF(trim(j.project), '') IS NOT NULL ON CONFLICT DO NOTHING;
+        UPDATE jobs j SET project_id = p.id FROM projects p WHERE lower(p.name) = lower(j.project);
+        ALTER TABLE jobs DROP COLUMN project;
+        ALTER TABLE jobs DROP COLUMN customer;
+    END IF;
+END $$;
 
 INSERT INTO app_state (id) VALUES (1) ON CONFLICT DO NOTHING;
 
@@ -131,7 +165,7 @@ END $$ LANGUAGE plpgsql;
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['departments', 'employees', 'raw_materials', 'jobs', 'tasks',
+    FOREACH t IN ARRAY ARRAY['departments', 'employees', 'raw_materials', 'customers', 'projects', 'jobs', 'tasks',
                              'task_assignments', 'task_materials']
     LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_bump_version' AND tgrelid = t::regclass) THEN

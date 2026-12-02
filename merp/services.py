@@ -20,14 +20,41 @@ def refresh_job_status(conn, job_id: int) -> None:
     """), {"j": job_id})
 
 
-def create_job(job_number, title, project, customer, description, priority, due_date, created_by) -> int:
-    """Raises sqlalchemy IntegrityError if the job number is already used."""
+def resolve_project(conn, project: str, customer: str) -> int:
+    """Find or create the project and its customer. A project has exactly one customer:
+    naming an existing project with a different customer raises ValueError."""
+    project, customer = project.strip(), customer.strip()
+    row = conn.execute(text("SELECT p.id, c.name FROM projects p JOIN customers c ON c.id = p.customer_id "
+                            "WHERE lower(p.name) = lower(:p)"), {"p": project}).first()
+    if row:
+        if customer and customer.lower() != row[1].lower():
+            raise ValueError(f"Project “{project}” already belongs to {row[1]}, so it cannot have another customer.")
+        return row[0]
+    cid = conn.execute(text("SELECT id FROM customers WHERE lower(name) = lower(:c)"), {"c": customer}).scalar()
+    if cid is None:
+        cid = conn.execute(text("INSERT INTO customers (name) VALUES (:c) RETURNING id"), {"c": customer}).scalar()
+    return conn.execute(text("INSERT INTO projects (name, customer_id) VALUES (:p, :c) RETURNING id"),
+                        {"p": project, "c": cid}).scalar()
+
+
+def create_job(job_number, project, customer, title, description, priority, due_date, created_by) -> int:
+    """Raises ValueError for a project/customer mismatch, IntegrityError for a duplicate job number."""
     with db.get_engine().begin() as conn:
+        pid = resolve_project(conn, project, customer)
         return conn.execute(text(
-            "INSERT INTO jobs (job_number, title, project, customer, description, priority, due_date, created_by) "
-            "VALUES (:n, :t, :pr, :c, :d, :p, :due, :by) RETURNING id"),
-            dict(n=job_number, t=title, pr=project or None, c=customer or None, d=description or None,
+            "INSERT INTO jobs (job_number, project_id, title, description, priority, due_date, created_by) "
+            "VALUES (:n, :pr, :t, :d, :p, :due, :by) RETURNING id"),
+            dict(n=job_number, pr=pid, t=title, d=description or None,
                  p=priority, due=due_date, by=created_by)).scalar()
+
+
+def update_job(job_id, job_number, project, customer, title, description, priority, due_date) -> None:
+    with db.get_engine().begin() as conn:
+        pid = resolve_project(conn, project, customer)
+        conn.execute(text(
+            "UPDATE jobs SET job_number=:n, project_id=:pr, title=:t, description=:d, priority=:p, due_date=:due "
+            "WHERE id=:j"), dict(n=job_number, pr=pid, t=title, d=description or None, p=priority,
+                                 due=due_date, j=job_id))
 
 
 def add_task(job_id, name, description, department_id, start_date, due_date,

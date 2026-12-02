@@ -19,47 +19,80 @@ dept_name = dict(zip(depts["id"], depts["name"]))
 mat_label = {r.id: f"{r.sku} – {r.name} ({r.unit})" for r in mats.itertuples()}
 
 jobs = db.df("""
-    SELECT j.id, j.job_number, j.title, j.project, j.customer, j.status, j.priority, j.due_date,
+    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.title, j.status, j.priority, j.due_date,
            COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
     FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
-    GROUP BY j.id ORDER BY (j.status IN ('completed', 'cancelled')), j.created_at DESC""")
+    LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
+    GROUP BY j.id, p.name, c.name ORDER BY (j.status IN ('completed', 'cancelled')), j.created_at DESC""")
 view = jobs.assign(
     status=jobs["status"].map(ui.STATUS_LABEL), priority=jobs["priority"].map(ui.PRIORITY_LABEL),
     percent=(100 * jobs["done"] / jobs["tasks"].where(jobs["tasks"] > 0, 1)).round(),
     progress=jobs["done"].astype(str) + "/" + jobs["tasks"].astype(str))
 job_id, mode = ui.master_detail(
-    "job", view[["job_number", "title", "project", "customer", "status", "priority", "due_date", "percent", "progress"]], jobs["id"],
+    "job", view[["job_number", "project", "customer", "title", "status", "priority", "due_date", "percent", "progress"]], jobs["id"],
     {"new": "New job"}, empty="No jobs yet. Create the first one.",
     column_config={
-        "job_number": "Job number", "title": "Title", "project": "Project", "customer": "Customer", "status": "Status", "priority": "Priority",
+        "job_number": "Job number", "project": "Project", "customer": "Customer", "title": "Title (scope)", "status": "Status", "priority": "Priority",
         "due_date": st.column_config.DateColumn("Due", format="MMM DD, YYYY"),
         "percent": st.column_config.ProgressColumn("Progress", min_value=0, max_value=100, format="%d%%"),
         "progress": "Tasks done"})
+
+all_customers = db.df("SELECT name FROM customers ORDER BY name")["name"].tolist()
+all_projects = db.df("SELECT p.name, c.name AS customer FROM projects p JOIN customers c ON c.id = p.customer_id "
+                     "ORDER BY p.name")
+project_customer = dict(zip(all_projects["name"], all_projects["customer"]))
+
+
+def job_fields(d: dict | None = None):
+    """Job number first; project and customer side by side (a project has one customer); then the scope."""
+    d = d or {}
+    number = st.text_input("Job number", d.get("job_number", ""), help="Your own job number. It must be unique.")
+    c1, c2 = st.columns(2)
+    names = all_projects["name"].tolist()
+    project = c1.selectbox("Project", names, accept_new_options=True, placeholder="Pick one or type a new project",
+                           index=names.index(d["project"]) if d.get("project") in names else None,
+                           key=f"jf_project_{d.get('id', 'new')}")
+    customer = c2.selectbox("Customer", all_customers, accept_new_options=True, placeholder="Pick one or type a new customer",
+                            index=all_customers.index(d["customer"]) if d.get("customer") in all_customers else None,
+                            key=f"jf_customer_{d.get('id', 'new')}",
+                            help="A customer can have many projects, but a project belongs to one customer. "
+                                 "Leave this empty to use the existing project's customer.")
+    title = st.text_input("Title", d.get("title", ""), help="The scope of work within the project.")
+    return number.strip(), (project or "").strip(), (customer or "").strip(), title.strip()
+
+
+def check_project(project: str, customer: str) -> str | None:
+    if not project:
+        return "Choose or enter a project."
+    if project not in project_customer and not customer:
+        return "Enter the customer for this new project."
+    return None
+
 
 # ---------------------------------------------------------------- new job
 if mode == "new":
     ui.detail_header("job", "New job")
     with st.form("new_job", clear_on_submit=True):
+        number, project, customer, title = job_fields()
         c1, c2 = st.columns(2)
-        number = c1.text_input("Job number", help="Your own job number. It must be unique.")
-        title = c2.text_input("Title")
-        project = c1.text_input("Project")
-        customer = c2.text_input("Customer")
         priority = c1.selectbox("Priority", PRIORITIES, index=1, format_func=ui.PRIORITY_LABEL.get)
         due = c2.date_input("Due date", value=None)
         desc = st.text_area("Description / drawing refs")
         if st.form_submit_button("Create job", type="primary"):
-            if not number.strip():
-                st.error("Enter a job number.")
-            elif not title.strip():
-                st.error("Enter a job title.")
-            elif number.strip().lower() in jobs["job_number"].astype(str).str.lower().tolist():
-                st.error("That job number is already used.")
+            err = ("Enter a job number." if not number else "Enter a title (the scope of work)." if not title
+                   else check_project(project, customer))
+            if not err and number.lower() in jobs["job_number"].astype(str).str.lower().tolist():
+                err = "That job number is already used."
+            if err:
+                st.error(err)
             else:
-                ui.open_item("job", services.create_job(number.strip(), title.strip(), project.strip(), customer.strip(),
-                                                        desc.strip(), priority, due, user["id"]))
-                st.toast("Job created. Add its tasks below.")
-                st.rerun()
+                try:
+                    ui.open_item("job", services.create_job(number, project, customer, title, desc.strip(),
+                                                            priority, due, user["id"]))
+                    st.toast("Job created. Add its tasks below.")
+                    st.rerun()
+                except ValueError as ex:
+                    st.error(str(ex))
 
 # ---------------------------------------------------------------- one job
 elif job_id is not None:
@@ -84,30 +117,30 @@ elif job_id is not None:
 
     with st.expander("Edit job details"):
         with st.form(f"edit_job_{job_id}"):
-            full = db.df("SELECT job_number, title, project, customer, description, priority, due_date "
-                         "FROM jobs WHERE id=:j", j=int(job_id)).iloc[0]
+            full = db.df("SELECT description, due_date FROM jobs WHERE id=:j", j=int(job_id)).iloc[0]
+            number, project, customer, title = job_fields(
+                {"id": int(job_id), "job_number": job["job_number"], "project": util.nn(job["project"]),
+                 "customer": util.nn(job["customer"]), "title": job["title"]})
             c1, c2 = st.columns(2)
-            number = c1.text_input("Job number", full["job_number"])
-            title = c2.text_input("Title", full["title"])
-            project = c1.text_input("Project", util.nn(full["project"]) or "")
-            customer = c2.text_input("Customer", util.nn(full["customer"]) or "")
-            priority = c1.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(full["priority"]),
+            priority = c1.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(job["priority"]),
                                     format_func=ui.PRIORITY_LABEL.get)
             due = c2.date_input("Due date", value=None if pd.isna(full["due_date"]) else full["due_date"])
             desc = st.text_area("Description", util.nn(full["description"]) or "")
             if st.form_submit_button("Save changes", type="primary"):
                 taken = db.scalar("SELECT 1 FROM jobs WHERE lower(job_number)=lower(:n) AND id<>:j",
-                                  n=number.strip(), j=int(job_id))
-                if not number.strip() or not title.strip():
-                    st.error("Enter a job number and a title.")
-                elif taken:
-                    st.error("That job number is already used.")
+                                  n=number, j=int(job_id))
+                err = ("Enter a job number." if not number else "Enter a title (the scope of work)." if not title
+                       else check_project(project, customer))
+                if not err and taken:
+                    err = "That job number is already used."
+                if err:
+                    st.error(err)
                 else:
-                    db.run("UPDATE jobs SET job_number=:n, title=:t, project=:pr, customer=:c, priority=:p, "
-                           "due_date=:d, description=:x WHERE id=:j", n=number.strip(), t=title.strip(),
-                           pr=project.strip() or None, c=customer.strip() or None, p=priority, d=due,
-                           x=desc.strip() or None, j=int(job_id))
-                    st.rerun()
+                    try:
+                        services.update_job(int(job_id), number, project, customer, title, desc.strip(), priority, due)
+                        st.rerun()
+                    except ValueError as ex:
+                        st.error(str(ex))
         if user["role"] == "admin":
             if st.button("Delete this job", icon=":material/delete:", key=f"deljob_{job_id}"):
                 def _delete():
