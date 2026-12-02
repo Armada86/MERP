@@ -107,6 +107,18 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
 }
 [data-testid="stMetricLabel"] { color: var(--muted); }
 
+/* ---- gauge row: rings side by side, also on a phone ----------------------- */
+.gauges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin: .25rem 0 1rem; }
+.gauge { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: .6rem .3rem .5rem;
+  text-align: center; }
+.gauge .ring { width: 100%; max-width: 84px; aspect-ratio: 1; margin: 0 auto; border-radius: 50%; display: grid;
+  place-items: center; background: conic-gradient(var(--c) calc(var(--p) * 1%), #E1E5E8 0); }
+.gauge .ring > span { width: 74%; aspect-ratio: 1; border-radius: 50%; background: var(--sheet); display: grid;
+  place-items: center; font-family: 'Archivo', sans-serif; font-stretch: 72%; font-variation-settings: "wdth" 72;
+  font-weight: 800; font-size: clamp(1.1rem, 6vw, 1.6rem); color: var(--ink); line-height: 1; }
+.gauge .g-label { margin-top: .35rem; font-size: clamp(.64rem, 2.9vw, .85rem); font-weight: 600; color: var(--muted);
+  line-height: 1.15; }
+
 /* ---- status chip -------------------------------------------------------- */
 .chip { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem .1rem .45rem;
   border-radius: 2px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
@@ -365,6 +377,16 @@ def detail_header(key: str, title: str, subtitle: str | None = None,
         close_detail(key)
     if subtitle:
         st.caption(subtitle)
+
+
+def gauge_row(items: list[tuple[str, int, int, str]]) -> None:
+    """Ring gauges side by side. items: (label, value, out_of, css colour). The ring shows value / out_of."""
+    cells = []
+    for label, value, total, color in items:
+        pct = 0 if total <= 0 else round(100 * min(1, value / total))
+        cells.append(f'<div class="gauge"><div class="ring" style="--p:{pct};--c:{color}"><span>{value}</span></div>'
+                     f'<div class="g-label">{e(label)}</div></div>')
+    st.html(f'<div class="gauges">{"".join(cells)}</div>')
 
 
 def e(value) -> str:

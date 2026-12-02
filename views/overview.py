@@ -27,12 +27,15 @@ overdue = db.df("""
 low = db.df("SELECT name, stock_qty, unit FROM raw_materials WHERE active AND stock_qty <= reorder_level ORDER BY name")
 
 count = lambda s: int((jobs["status"] == s).sum())
-c = st.columns(5)
-c[0].metric("Not started", count("pending"))
-c[1].metric("In progress", count("in_progress"))
-c[2].metric("Done", count("completed"))
-c[3].metric("Late tasks", len(overdue))
-c[4].metric("Low stock", len(low))
+open_jobs = count("pending") + count("in_progress")
+open_tasks = int(tasks.loc[tasks["status"] != "completed", "n"].sum()) if not tasks.empty else 0
+n_materials = int(db.scalar("SELECT COUNT(*) FROM raw_materials WHERE active") or 0)
+ui.gauge_row([
+    ("Not started", count("pending"), open_jobs, "var(--steel)"),       # share of open jobs
+    ("In progress", count("in_progress"), open_jobs, "var(--bronze)"),  # share of open jobs
+    ("Late tasks", len(overdue), open_tasks, "var(--oxide)"),           # share of open tasks
+    ("Low stock", len(low), n_materials, "var(--purple)"),              # share of active materials
+])
 
 st.subheader("On the floor now")
 floor = services.task_rows("t.status IN ('in_progress', 'paused')")
