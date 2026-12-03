@@ -189,37 +189,47 @@ def departments_area():
 
 # =============================================================================== Materials
 def materials_area():
-    mats = db.df("SELECT id, sku, name, unit, stock_qty, reorder_level, active, level, category, substrate FROM raw_materials "
-                 "ORDER BY active DESC, name")
+    mats = db.df(f"""SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.stock_qty, m.reorder_level, m.active,
+                            m.type_id, m.category_id, m.substrate_id, {catalog.NAMES}
+                     FROM raw_materials m {catalog.JOIN} ORDER BY m.active DESC, m.name""")
+
+    def dim_inputs(box, row=None, tag="new"):
+        get = (lambda k: None) if row is None else (lambda k: util.nn(row[k]))
+        out = []
+        for col, (label, k) in zip(box, [ ("Thickness (mm)", "thickness"), ("Length (mm)", "length"), ("Width (mm)", "width")]):
+            v = get(k)
+            out.append(col.number_input(label, min_value=0.0, value=None if v is None else float(v), step=0.1,
+                                        format="%.3f", key=f"dim_{k}_{tag}"))
+        return out
 
     @st.dialog("Add material")
     def add_dialog():
-        lvl, cat, sub, _ = catalog.pick("add_mat")
+        tid, cid, sid = catalog.pick("add_mat")
+        catalog.manage("add_mat")
         with st.form("add_mat"):
+            name = st.text_input("Name", placeholder="Mild steel plate 10 mm")
+            unit = st.text_input("Unit", "pcs", help="For example kg, m, sheet or pcs.")
+            th, ln, wd = dim_inputs([st, st, st])
             a, b = st.columns(2)
-            sku = a.text_input("SKU")
-            name = b.text_input("Name", placeholder="Mild steel plate 10 mm")
-            unit = a.text_input("Unit", "pcs", help="For example kg, m, sheet or pcs.")
-            stock = b.number_input("Opening stock", min_value=0.0, step=1.0, format="%.3f")
-            reorder = a.number_input("Reorder level", min_value=0.0, step=1.0, format="%.3f",
+            stock = a.number_input("Opening stock", min_value=0.0, step=1.0, format="%.3f")
+            reorder = b.number_input("Reorder level", min_value=0.0, step=1.0, format="%.3f",
                                      help="You get a low-stock warning at or below this amount.")
             if st.form_submit_button("Add material", type="primary"):
-                if not (sku.strip() and name.strip()):
-                    st.error("Enter a SKU and a name.")
-                elif sku.strip().lower() in mats["sku"].str.lower().tolist():
-                    st.error("That SKU already exists.")
+                if not name.strip():
+                    st.error("Enter a name.")
                 else:
                     ui.open_item("su_mat", db.scalar(
-                        "INSERT INTO raw_materials (sku, name, unit, stock_qty, reorder_level, level, category, substrate) "
-                        "VALUES (:s, :n, :u, :q, :r, :l, :c, :b) RETURNING id",
-                        s=sku.strip(), n=name.strip(), u=unit.strip() or "pcs", q=stock, r=reorder, l=lvl, c=cat, b=sub))
+                        "INSERT INTO raw_materials (name, unit, stock_qty, reorder_level, type_id, category_id, substrate_id, "
+                        "thickness, length, width) VALUES (:n, :u, :q, :r, :t, :c, :s, :th, :ln, :wd) RETURNING id",
+                        n=name.strip(), u=unit.strip() or "pcs", q=stock, r=reorder, t=tid, c=cid, s=sid, th=th, ln=ln, wd=wd))
                     live.release()
                     st.rerun()
 
     mat_id, mode = ui.master_detail(
         "su_mat", mats.assign(state=mats["active"].map(yes_no)), mats["id"],
-        [ui.Col("Material", "name", width="1.6fr"), ui.Col("SKU", "sku", width=".9fr"),
-         ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["level"], r["category"], r["substrate"])), width="1.4fr"),
+        [ui.Col("Material", "name", width="1.6fr"),
+         ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["type_name"], r["category_name"], r["substrate_name"])), width="1.5fr"),
+         ui.Col("Size", kind="html", fmt=lambda r: ui.e(catalog.dims(r) or "-"), width="1.1fr", mobile=False),
          ui.Col("Unit", "unit", width=".6fr", mobile=False),
          ui.Col("Reorder at", "reorder_level", kind="num", fmt="{:g}", width=".9fr"),
          ui.Col("Status", "state", width=".7fr")],
@@ -227,18 +237,24 @@ def materials_area():
         empty=("No materials yet", "Use Add material to create the first one."), back="All materials")
     if mat_id is not None:
         row = mats.set_index("id").loc[mat_id]
-        ui.detail_header("su_mat", row["name"], f"{row['sku']}. Receive or issue stock on the Materials page.")
-        lvl, cat, sub, _ = catalog.pick(f"edit_mat_{mat_id}", row["level"], util.nn(row["category"]), util.nn(row["substrate"]))
+        ui.detail_header("su_mat", row["name"], "Receive or issue stock on the Materials page.")
+        tid, cid, sid = catalog.pick(f"edit_mat_{mat_id}", util.nn(row["type_id"]) and int(row["type_id"]),
+                                     util.nn(row["category_id"]) and int(row["category_id"]),
+                                     util.nn(row["substrate_id"]) and int(row["substrate_id"]))
+        catalog.manage(f"edit_mat_{mat_id}", fragment_rerun=False)
         with st.form(f"edit_mat_{mat_id}"):
+            name = st.text_input("Name", row["name"])
+            unit = st.text_input("Unit", row["unit"])
+            th, ln, wd = dim_inputs([st, st, st], row, mat_id)
             a, b = st.columns(2)
-            name = a.text_input("Name", row["name"])
-            unit = b.text_input("Unit", row["unit"])
             reorder = a.number_input("Reorder level", min_value=0.0, value=float(row["reorder_level"]),
                                      step=1.0, format="%.3f")
             active = b.checkbox("Active", bool(row["active"]))
             if st.form_submit_button("Save changes", type="primary"):
-                db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, level=:l, category=:c, substrate=:b "
-                       "WHERE id=:i", n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, l=lvl, c=cat, b=sub, i=int(mat_id))
+                db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, type_id=:t, category_id=:c, "
+                       "substrate_id=:s, thickness=:th, length=:ln, width=:wd WHERE id=:i",
+                       n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, t=tid, c=cid, s=sid,
+                       th=th, ln=ln, wd=wd, i=int(mat_id))
                 st.rerun()
 
 

@@ -31,10 +31,53 @@ CREATE TABLE IF NOT EXISTS raw_materials (
     active        BOOLEAN NOT NULL DEFAULT TRUE
 );
 
--- ---- material levels and categories ---------------------------------------------
-ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS level TEXT NOT NULL DEFAULT 'raw';
-ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS category TEXT;
-ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS substrate TEXT;
+-- ---- material types, categories and substrates (editable lists) ------------------
+CREATE TABLE IF NOT EXISTS material_types (
+    id SERIAL PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_material_types_name ON material_types (lower(name));
+CREATE TABLE IF NOT EXISTS material_categories (
+    id SERIAL PRIMARY KEY, type_id INTEGER NOT NULL REFERENCES material_types(id) ON DELETE CASCADE, name TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_material_categories_name ON material_categories (type_id, lower(name));
+CREATE TABLE IF NOT EXISTS material_substrates (
+    id SERIAL PRIMARY KEY, category_id INTEGER NOT NULL REFERENCES material_categories(id) ON DELETE CASCADE, name TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_material_substrates_name ON material_substrates (category_id, lower(name));
+
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS type_id INTEGER REFERENCES material_types(id);
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES material_categories(id);
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS substrate_id INTEGER REFERENCES material_substrates(id);
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS thickness NUMERIC(10,3);
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS length NUMERIC(10,3);
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS width NUMERIC(10,3);
+ALTER TABLE raw_materials ALTER COLUMN sku DROP NOT NULL;
+
+INSERT INTO material_types (name, position) VALUES ('Raw material', 1), ('Part', 2), ('Sub-assembly', 3), ('Assembly', 4)
+ON CONFLICT DO NOTHING;
+INSERT INTO material_categories (type_id, name)
+SELECT id, 'Sheet' FROM material_types WHERE name = 'Raw material' ON CONFLICT DO NOTHING;
+INSERT INTO material_substrates (category_id, name)
+SELECT c.id, s.n FROM material_categories c JOIN material_types t ON t.id = c.type_id AND t.name = 'Raw material'
+CROSS JOIN (VALUES ('Steel'), ('Aluminum honeycomb'), ('Bronze'), ('Brass'), ('Stainless steel')) AS s(n)
+WHERE c.name = 'Sheet' ON CONFLICT DO NOTHING;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'raw_materials' AND column_name = 'level') THEN
+        UPDATE raw_materials m SET type_id = t.id FROM material_types t
+        WHERE m.type_id IS NULL AND t.name = CASE m.level WHEN 'part' THEN 'Part' WHEN 'sub_assembly' THEN 'Sub-assembly'
+                                                        WHEN 'assembly' THEN 'Assembly' ELSE 'Raw material' END;
+        UPDATE raw_materials m SET category_id = c.id FROM material_categories c
+        WHERE m.category = 'Sheet' AND c.name = 'Sheet' AND c.type_id = m.type_id;
+        UPDATE raw_materials m SET substrate_id = su.id FROM material_substrates su
+        WHERE m.category_id = su.category_id AND su.name = m.substrate;
+        ALTER TABLE raw_materials DROP COLUMN level;
+        ALTER TABLE raw_materials DROP COLUMN category;
+        ALTER TABLE raw_materials DROP COLUMN substrate;
+    END IF;
+    UPDATE raw_materials SET type_id = (SELECT id FROM material_types WHERE name = 'Raw material') WHERE type_id IS NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS jobs (
     id          SERIAL PRIMARY KEY,

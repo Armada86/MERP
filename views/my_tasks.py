@@ -27,7 +27,7 @@ tasks = db.df("""
              CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
              t.due_date NULLS LAST, j.id, t.sequence""",
     uid=user["id"], dept=user["department_id"])
-catalog = db.df("SELECT id, sku, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
+catalog = db.df("SELECT id, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
 
 is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
 mine = tasks[is_mine]

@@ -8,9 +8,12 @@ st.caption("Stock levels. Finishing a task takes the materials it used out of st
            "or adjust its stock." + (" Add or edit materials in Setups." if user["role"] == "admin" else ""))
 
 mats = db.df("""
-    SELECT id, sku, name, unit, stock_qty, reorder_level, active, level, category, substrate,
-           stock_qty <= reorder_level AS low_stock
-    FROM raw_materials ORDER BY active DESC, name""")
+    SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.stock_qty, m.reorder_level, m.active, m.type_id,
+           m.stock_qty <= m.reorder_level AS low_stock, mt.name AS type_name, mc.name AS category_name, ms.name AS substrate_name
+    FROM raw_materials m LEFT JOIN material_types mt ON mt.id = m.type_id
+         LEFT JOIN material_categories mc ON mc.id = m.category_id
+         LEFT JOIN material_substrates ms ON ms.id = m.substrate_id
+    ORDER BY m.active DESC, m.name""")
 
 
 def stock(r):
@@ -24,16 +27,19 @@ def level(r):
 
 shown = mats
 if st.session_state.get("mat_forced") is None:
-    counts = mats["level"].value_counts()
-    pick = st.pills("Type", ["all", *catalog.LEVELS], default="all", key="mat_level", label_visibility="collapsed",
-                    format_func=lambda k: "All" if k == "all" else f"{catalog.LEVELS[k]} ({int(counts.get(k, 0))})")
+    types = db.df("SELECT id, name FROM material_types ORDER BY position, name")
+    names = dict(zip(types["id"].astype(int), types["name"]))
+    counts = mats["type_id"].value_counts()
+    pick = st.pills("Type", ["all", *names], default="all", key="mat_level", label_visibility="collapsed",
+                    format_func=lambda k: "All" if k == "all" else f"{names[k]} ({int(counts.get(k, 0))})")
     if pick and pick != "all":
-        shown = mats[mats["level"] == pick]
+        shown = mats[mats["type_id"] == pick]
 
 mat_id, mode = ui.master_detail(
     "mat", shown, shown["id"],
-    [ui.Col("Material", "name", width="1.6fr"), ui.Col("SKU", "sku", width=".9fr", mobile=False),
-     ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["level"], r["category"], r["substrate"])), width="1.4fr"),
+    [ui.Col("Material", "name", width="1.6fr"),
+     ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["type_name"], r["category_name"], r["substrate_name"])), width="1.5fr"),
+     ui.Col("Size", kind="html", fmt=lambda r: ui.e(catalog.dims(r) or "-"), width="1.1fr", mobile=False),
      ui.Col("In stock", kind="html", fmt=stock, width="1fr"),
      ui.Col("Reorder at", kind="html", fmt=lambda r: f'{float(r["reorder_level"]):g} {ui.e(r["unit"])}', width="1fr", mobile=False),
      ui.Col("Level", kind="html", fmt=level, width=".9fr")],
@@ -41,8 +47,8 @@ mat_id, mode = ui.master_detail(
 
 if mat_id is not None:
     row = mats.set_index("id").loc[mat_id]
-    ui.detail_header("mat", f"{row['name']}", f"{row['sku']} · {catalog.describe(row['level'], util.nn(row['category']), util.nn(row['substrate']))} · "
-                     f"{float(row['stock_qty']):g} {row['unit']} in stock",
+    ui.detail_header("mat", f"{row['name']}", f"{catalog.describe(row['type_name'], util.nn(row['category_name']), util.nn(row['substrate_name']))}"
+                     f"{(' · ' + catalog.dims(row)) if catalog.dims(row) else ''} · {float(row['stock_qty']):g} {row['unit']} in stock",
                      edit_area="Materials", item_id=mat_id)
     tab_used, tab_adj = st.tabs(["Used by tasks", "Adjust stock"])
 
