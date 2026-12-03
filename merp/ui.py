@@ -267,10 +267,13 @@ a:focus-visible, [role="tab"]:focus-visible, [data-testid="stPageLink-NavLink"]:
               linear-gradient(160deg, #26455C 0%, #1D2C37 55%, #161B1F 100%);
 }
 .stApp:has(.brand-xl) [data-testid="stHeader"] { background: transparent; }
-.brand-lockup { display: flex; align-items: center; gap: 1.1rem; margin-top: 3rem; }
-.brand-lockup img { height: 5.2rem; }
+.brand-lockup { display: flex; align-items: stretch; gap: 1.1rem; margin-top: 3rem; }
+.brand-lockup img { height: 5.2rem; flex: none; }
+.brand-text { display: flex; flex-direction: column; justify-content: space-between; height: 5.2rem; min-width: 0; }
+.brand-co { color: #C5D4DF; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap;
+  font-size: clamp(.55rem, 3.3vw, .95rem); line-height: 1; }
 .brand-xl { font-family: 'Archivo'; font-weight: 800; font-stretch: 62%; font-variation-settings: "wdth" 62;
-  font-size: 4.5rem; line-height: 1; letter-spacing: .03em; color: #fff; }
+  font-size: 4.5rem; line-height: .8; letter-spacing: .03em; color: #fff; }
 .brand-sub { color: #C5D4DF; margin: .75rem 0 1.5rem; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
@@ -438,9 +441,9 @@ def item_list(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], empty
             f'<div class="il-cell{" il-primary" if n == 0 else ""}{"" if c.mobile or n == 0 else " il-m0"}'
             f'{" il-wide" if c.wide else ""}" data-label="{e(c.label)}">{cells[i][n]}</div>'
             for n, c in enumerate(cols))
-        with st.container(key=f"il-{key}-{idl[i]}"):
+        with st.container(key=f"il-{key}-{i}"):
             st.html(f'<div class="il-row{" p-" + p if p else ""}" style="--cols:{" ".join(c.width for c in cols)}">{html}</div>')
-            if st.button(f"Open {strip_tags(cells[i][0])}", key=f"{key}_open_{idl[i]}"):
+            if st.button(f"Open {strip_tags(cells[i][0])}", key=f"{key}_open_{i}"):
                 clicked = idl[i]
     if len(keep) > shown:
         st.html(f'<div class="il-more">Showing {shown} of {len(keep)}.</div>')
