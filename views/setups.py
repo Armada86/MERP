@@ -228,7 +228,7 @@ def materials_area():
     mat_id, mode = ui.master_detail(
         "su_mat", mats.assign(state=mats["active"].map(yes_no)), mats["id"],
         [ui.Col("Material", "name", width="1.6fr"),
-         ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["type_name"], r["category_name"], r["substrate_name"])), width="1.5fr"),
+         ui.Col("Level", kind="html", fmt=lambda r: ui.e(catalog.describe(r["type_name"], r["category_name"], r["substrate_name"])), width="1.5fr"),
          ui.Col("Size", kind="html", fmt=lambda r: ui.e(catalog.dims(r) or "-"), width="1.1fr", mobile=False),
          ui.Col("Unit", "unit", width=".6fr", mobile=False),
          ui.Col("Reorder at", "reorder_level", kind="num", fmt="{:g}", width=".9fr"),

@@ -30,7 +30,7 @@ if st.session_state.get("mat_forced") is None:
     types = db.df("SELECT id, name FROM material_types ORDER BY position, name")
     names = dict(zip(types["id"].astype(int), types["name"]))
     counts = mats["type_id"].value_counts()
-    pick = st.pills("Type", ["all", *names], default="all", key="mat_level", label_visibility="collapsed",
+    pick = st.pills("Level", ["all", *names], default="all", key="mat_level", label_visibility="collapsed",
                     format_func=lambda k: "All" if k == "all" else f"{names[k]} ({int(counts.get(k, 0))})")
     if pick and pick != "all":
         shown = mats[mats["type_id"] == pick]
@@ -38,11 +38,11 @@ if st.session_state.get("mat_forced") is None:
 mat_id, mode = ui.master_detail(
     "mat", shown, shown["id"],
     [ui.Col("Material", "name", width="1.6fr"),
-     ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["type_name"], r["category_name"], r["substrate_name"])), width="1.5fr"),
+     ui.Col("Level", kind="html", fmt=lambda r: ui.e(catalog.describe(r["type_name"], r["category_name"], r["substrate_name"])), width="1.5fr"),
      ui.Col("Size", kind="html", fmt=lambda r: ui.e(catalog.dims(r) or "-"), width="1.1fr", mobile=False),
      ui.Col("In stock", kind="html", fmt=stock, width="1fr"),
      ui.Col("Reorder at", kind="html", fmt=lambda r: f'{float(r["reorder_level"]):g} {ui.e(r["unit"])}', width="1fr", mobile=False),
-     ui.Col("Level", kind="html", fmt=level, width=".9fr")],
+     ui.Col("Status", kind="html", fmt=level, width=".9fr")],
     empty=("No materials yet", "An administrator adds materials in Setups."), back="All materials")
 
 if mat_id is not None:

@@ -1,4 +1,4 @@
-"""Material types, categories and substrates. Each type is normally made from the one before it:
+"""Material levels, categories and substrates. Each level is normally made from the one before it:
 raw material -> part -> sub-assembly -> assembly. The lists live in the database so more can be added."""
 import streamlit as st
 
@@ -29,12 +29,12 @@ def _options(sql: str, **p):
 
 
 def pick(key: str, type_id=None, category_id=None, substrate_id=None):
-    """Type / category / substrate selectors that depend on each other. Call them outside a form so they
+    """Level / category / substrate selectors that depend on each other. Call them outside a form so they
     update as you choose. Returns (type_id, category_id, substrate_id); a level with no options gives None."""
     types = _options("SELECT id, name FROM material_types ORDER BY position, name")
     tids = [i for i, _ in types]
     names = dict(types)
-    t = st.selectbox("Type", tids, index=tids.index(type_id) if type_id in tids else 0, key=f"{key}_t",
+    t = st.selectbox("Level", tids, index=tids.index(type_id) if type_id in tids else 0, key=f"{key}_t",
                      format_func=names.get, help="Raw material comes in from suppliers. Parts are made from raw material, "
                      "sub-assemblies from parts, and assemblies from sub-assemblies.")
     c = s = None
@@ -54,13 +54,13 @@ def pick(key: str, type_id=None, category_id=None, substrate_id=None):
 
 
 def manage(key: str, fragment_rerun: bool = True) -> None:
-    """Advanced: add a type, a category under a type, or a substrate under a category."""
-    with st.expander("Advanced: add a type, category or substrate"):
-        kind = st.radio("Add a new", ["Type", "Category", "Substrate"], horizontal=True, key=f"{key}_kind")
+    """Advanced: add a level, a category under a level, or a substrate under a category."""
+    with st.expander("Advanced: add a level, category or substrate"):
+        kind = st.radio("Add a new", ["Level", "Category", "Substrate"], horizontal=True, key=f"{key}_kind")
         parent = None
         if kind == "Category":
             opts = _options("SELECT id, name FROM material_types ORDER BY position, name")
-            label = "Under type"
+            label = "Under level"
         elif kind == "Substrate":
             d = db.df("SELECT c.id, t.name || ' · ' || c.name AS name FROM material_categories c "
                       "JOIN material_types t ON t.id = c.type_id ORDER BY t.position, c.name")
@@ -68,9 +68,9 @@ def manage(key: str, fragment_rerun: bool = True) -> None:
             label = "Under category"
         else:
             opts, label = [], ""
-        if kind != "Type":
+        if kind != "Level":
             if not opts:
-                st.info("Add a type first." if kind == "Category" else "Add a category first.")
+                st.info("Add a level first." if kind == "Category" else "Add a category first.")
                 return
             nm = dict(opts)
             parent = st.selectbox(label, list(nm), format_func=nm.get, key=f"{key}_parent_{kind}")
@@ -81,7 +81,7 @@ def manage(key: str, fragment_rerun: bool = True) -> None:
                 st.error("Enter a name.")
                 return
             try:
-                if kind == "Type":
+                if kind == "Level":
                     db.run("INSERT INTO material_types (name, position) VALUES (:n, "
                            "(SELECT COALESCE(MAX(position), 0) + 1 FROM material_types))", n=name)
                 elif kind == "Category":
