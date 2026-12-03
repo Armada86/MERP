@@ -274,6 +274,7 @@ a:focus-visible, [role="tab"]:focus-visible, [data-testid="stPageLink-NavLink"]:
   font-size: clamp(.55rem, 3.3vw, .95rem); line-height: 1; }
 .brand-xl { font-family: 'Archivo'; font-weight: 800; font-stretch: 62%; font-variation-settings: "wdth" 62;
   font-size: 4.5rem; line-height: .8; letter-spacing: .03em; color: #fff; }
+.brand-lockup { margin-bottom: 1.75rem; }
 .brand-sub { color: #C5D4DF; margin: .75rem 0 1.5rem; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

@@ -29,6 +29,7 @@ def current_user() -> dict | None:
 
 
 COOKIE = "merp_session"
+QPARAM = "s"
 SESSION_DAYS = 30
 
 
@@ -43,11 +44,14 @@ def _start_session(employee_id: int) -> None:
     db.run("INSERT INTO login_sessions (token_hash, employee_id, expires_at) "
            "VALUES (:h, :e, now() + make_interval(days => :d))", h=_hash(token), e=employee_id, d=SESSION_DAYS)
     st.session_state["_set_cookie"] = token
+    st.session_state["_token"] = token
 
 
 def _restore_session() -> dict | None:
     """After a page refresh the Streamlit session is new, but the browser still sends its cookie."""
     token = st.context.cookies.get(COOKIE)
+    if not isinstance(token, str) or not token:
+        token = st.query_params.get(QPARAM)  # fallback when the host blocks cookies
     if not isinstance(token, str) or not token:
         return None
     row = db.df("""SELECT e.id, e.full_name, e.username, e.role, e.department_id
@@ -57,6 +61,7 @@ def _restore_session() -> dict | None:
         return None
     r = row.iloc[0]
     dept = util.nn(r["department_id"])
+    st.session_state["_token"] = token
     return {"id": int(r["id"]), "full_name": r["full_name"], "username": r["username"], "role": r["role"],
             "department_id": None if dept is None else int(dept)}
 
@@ -67,9 +72,10 @@ def revoke_sessions(employee_id: int) -> None:
 
 
 def logout() -> None:
-    token = st.context.cookies.get(COOKIE)
-    if isinstance(token, str) and token:
-        db.run("DELETE FROM login_sessions WHERE token_hash = :h", h=_hash(token))
+    for token in (st.context.cookies.get(COOKIE), st.session_state.pop("_token", None), st.query_params.get(QPARAM)):
+        if isinstance(token, str) and token:
+            db.run("DELETE FROM login_sessions WHERE token_hash = :h", h=_hash(token))
+    st.query_params.pop(QPARAM, None)
     st.session_state.pop("user", None)
     st.session_state["_clear_cookie"] = True
 
@@ -94,14 +100,16 @@ def _brand(sub: str) -> None:
     logo = base64.b64encode((Path(__file__).parent.parent / "assets" / "logo-mark-white.png").read_bytes()).decode()
     st.markdown(f'<div class="brand-lockup"><img alt="Mariani Metal" src="data:image/png;base64,{logo}">'
                 f'<div class="brand-text"><div class="brand-xl">MERP</div>'
-                f'<div class="brand-co">Mariani Metal Fabricators Ltd.</div></div></div><p class="brand-sub">{sub}</p>', unsafe_allow_html=True)
+                f'<div class="brand-co">Mariani Metal Fabricators Ltd.</div></div></div>', unsafe_allow_html=True)
 
 
 def _setup_screen() -> None:
     _, mid, _ = st.columns([1, 1.4, 1])
     with mid:
-        _brand("No accounts exist yet. Create the administrator account to get started.")
+        sub = "No accounts exist yet. Create the administrator account to get started."
+        _brand(sub)
         with st.form("setup"):
+            st.markdown(f"**{sub}**")
             name = st.text_input("Full name")
             username = st.text_input("Username")
             pw = st.text_input("Password (at least 8 characters)", type="password")
@@ -123,8 +131,9 @@ def _setup_screen() -> None:
 def _login_screen() -> None:
     _, mid, _ = st.columns([1, 1.4, 1])
     with mid:
-        _brand("Sign in to see your jobs and tasks.")
+        _brand("")
         with st.form("login"):
+            st.markdown("**Sign in to see your jobs and tasks.**")
             username = st.text_input("Username or employee number")
             pw = st.text_input("Password", type="password")
             if st.form_submit_button("Sign in", type="primary", width="stretch"):
@@ -151,11 +160,14 @@ def require_login() -> dict:
     """Show login / setup if needed (and stop); otherwise return the user."""
     _cookie_scripts()
     user = current_user()
+    if not user:
+        user = _restore_session()
+        if user:
+            st.session_state["user"] = user
     if user:
-        return user
-    user = _restore_session()
-    if user:
-        st.session_state["user"] = user
+        tok = st.session_state.get("_token")
+        if tok and st.query_params.get(QPARAM) != tok:
+            st.query_params[QPARAM] = tok  # survives a refresh even where cookies do not
         return user
     if _no_employees():
         _setup_screen()
