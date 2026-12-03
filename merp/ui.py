@@ -58,9 +58,9 @@ h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-t
 }
 [data-testid="stSidebarHeader"] > div:first-child > * { grid-column: 1; grid-row: 1 / span 2; }
 [data-testid="stSidebarHeader"] > div:first-child::after {
-  content: "MERP"; grid-column: 2; grid-row: 1; align-self: start; margin-top: 0;
+  content: "MERP"; grid-column: 2; grid-row: 1; align-self: start; margin-top: .3rem;
   font-family: 'Archivo', sans-serif; font-stretch: 62%; font-variation-settings: "wdth" 62;
-  font-weight: 800; font-size: 1.9rem; letter-spacing: .04em; color: #fff; line-height: 1;
+  font-weight: 800; font-size: 2.75rem; letter-spacing: .04em; color: #fff; line-height: .72;
 }
 [data-testid="stSidebarHeader"] > div:first-child::before {
   content: "Mariani Metal Fabricators Ltd."; grid-column: 2; grid-row: 2; align-self: end; order: 3;
