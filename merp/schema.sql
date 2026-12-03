@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS raw_materials (
     active        BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+-- ---- material levels and categories ---------------------------------------------
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS level TEXT NOT NULL DEFAULT 'raw';
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS category TEXT;
+ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS substrate TEXT;
+
 CREATE TABLE IF NOT EXISTS jobs (
     id          SERIAL PRIMARY KEY,
     job_number  TEXT UNIQUE,

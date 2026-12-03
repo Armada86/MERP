@@ -3,7 +3,7 @@ The other pages show status; jobs and tasks are managed on the Jobs & tasks page
 import pandas as pd
 import streamlit as st
 
-from merp import auth, db, live, services, ui, util
+from merp import auth, catalog, db, live, services, ui, util
 
 user = auth.current_user()
 if user["role"] not in ui.SETUP_AREAS:
@@ -189,11 +189,12 @@ def departments_area():
 
 # =============================================================================== Materials
 def materials_area():
-    mats = db.df("SELECT id, sku, name, unit, stock_qty, reorder_level, active FROM raw_materials "
+    mats = db.df("SELECT id, sku, name, unit, stock_qty, reorder_level, active, level, category, substrate FROM raw_materials "
                  "ORDER BY active DESC, name")
 
     @st.dialog("Add material")
     def add_dialog():
+        lvl, cat, sub, _ = catalog.pick("add_mat")
         with st.form("add_mat"):
             a, b = st.columns(2)
             sku = a.text_input("SKU")
@@ -209,16 +210,17 @@ def materials_area():
                     st.error("That SKU already exists.")
                 else:
                     ui.open_item("su_mat", db.scalar(
-                        "INSERT INTO raw_materials (sku, name, unit, stock_qty, reorder_level) "
-                        "VALUES (:s, :n, :u, :q, :r) RETURNING id",
-                        s=sku.strip(), n=name.strip(), u=unit.strip() or "pcs", q=stock, r=reorder))
+                        "INSERT INTO raw_materials (sku, name, unit, stock_qty, reorder_level, level, category, substrate) "
+                        "VALUES (:s, :n, :u, :q, :r, :l, :c, :b) RETURNING id",
+                        s=sku.strip(), n=name.strip(), u=unit.strip() or "pcs", q=stock, r=reorder, l=lvl, c=cat, b=sub))
                     live.release()
                     st.rerun()
 
     mat_id, mode = ui.master_detail(
         "su_mat", mats.assign(state=mats["active"].map(yes_no)), mats["id"],
         [ui.Col("Material", "name", width="1.6fr"), ui.Col("SKU", "sku", width=".9fr"),
-         ui.Col("Unit", "unit", width=".6fr"),
+         ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["level"], r["category"], r["substrate"])), width="1.4fr"),
+         ui.Col("Unit", "unit", width=".6fr", mobile=False),
          ui.Col("Reorder at", "reorder_level", kind="num", fmt="{:g}", width=".9fr"),
          ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add material", lambda: ui.show_dialog(add_dialog))},
@@ -226,6 +228,7 @@ def materials_area():
     if mat_id is not None:
         row = mats.set_index("id").loc[mat_id]
         ui.detail_header("su_mat", row["name"], f"{row['sku']}. Receive or issue stock on the Materials page.")
+        lvl, cat, sub, _ = catalog.pick(f"edit_mat_{mat_id}", row["level"], util.nn(row["category"]), util.nn(row["substrate"]))
         with st.form(f"edit_mat_{mat_id}"):
             a, b = st.columns(2)
             name = a.text_input("Name", row["name"])
@@ -234,8 +237,8 @@ def materials_area():
                                      step=1.0, format="%.3f")
             active = b.checkbox("Active", bool(row["active"]))
             if st.form_submit_button("Save changes", type="primary"):
-                db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a WHERE id=:i",
-                       n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, i=int(mat_id))
+                db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, level=:l, category=:c, substrate=:b "
+                       "WHERE id=:i", n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, l=lvl, c=cat, b=sub, i=int(mat_id))
                 st.rerun()
 
 

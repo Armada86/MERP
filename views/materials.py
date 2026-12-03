@@ -1,6 +1,6 @@
 import streamlit as st
 
-from merp import auth, db, ui
+from merp import auth, catalog, db, ui, util
 
 user = auth.current_user()
 st.title("Materials")
@@ -8,7 +8,7 @@ st.caption("Stock levels. Finishing a task takes the materials it used out of st
            "or adjust its stock." + (" Add or edit materials in Setups." if user["role"] == "admin" else ""))
 
 mats = db.df("""
-    SELECT id, sku, name, unit, stock_qty, reorder_level, active,
+    SELECT id, sku, name, unit, stock_qty, reorder_level, active, level, category, substrate,
            stock_qty <= reorder_level AS low_stock
     FROM raw_materials ORDER BY active DESC, name""")
 
@@ -22,9 +22,18 @@ def level(r):
             else '<span class="chip chip-completed">OK</span>')
 
 
+shown = mats
+if st.session_state.get("mat_forced") is None:
+    counts = mats["level"].value_counts()
+    pick = st.pills("Type", ["all", *catalog.LEVELS], default="all", key="mat_level", label_visibility="collapsed",
+                    format_func=lambda k: "All" if k == "all" else f"{catalog.LEVELS[k]} ({int(counts.get(k, 0))})")
+    if pick and pick != "all":
+        shown = mats[mats["level"] == pick]
+
 mat_id, mode = ui.master_detail(
-    "mat", mats, mats["id"],
+    "mat", shown, shown["id"],
     [ui.Col("Material", "name", width="1.6fr"), ui.Col("SKU", "sku", width=".9fr", mobile=False),
+     ui.Col("Type", kind="html", fmt=lambda r: ui.e(catalog.describe(r["level"], r["category"], r["substrate"])), width="1.4fr"),
      ui.Col("In stock", kind="html", fmt=stock, width="1fr"),
      ui.Col("Reorder at", kind="html", fmt=lambda r: f'{float(r["reorder_level"]):g} {ui.e(r["unit"])}', width="1fr", mobile=False),
      ui.Col("Level", kind="html", fmt=level, width=".9fr")],
@@ -32,7 +41,8 @@ mat_id, mode = ui.master_detail(
 
 if mat_id is not None:
     row = mats.set_index("id").loc[mat_id]
-    ui.detail_header("mat", f"{row['name']}", f"{row['sku']} · {float(row['stock_qty']):g} {row['unit']} in stock",
+    ui.detail_header("mat", f"{row['name']}", f"{row['sku']} · {catalog.describe(row['level'], util.nn(row['category']), util.nn(row['substrate']))} · "
+                     f"{float(row['stock_qty']):g} {row['unit']} in stock",
                      edit_area="Materials", item_id=mat_id)
     tab_used, tab_adj = st.tabs(["Used by tasks", "Adjust stock"])
 
