@@ -177,11 +177,11 @@ a:focus-visible, [role="tab"]:focus-visible, [data-testid="stPageLink-NavLink"]:
 /* ---- bottom navigation (phones only) ------------------------------------------------ */
 .st-key-bottomnav { display: none; }
 @media (max-width: 760px) {
-  [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 6.5rem !important; }
+  [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 9.5rem !important; }
   h1, [data-testid="stHeading"] h1 { font-size: 2.1rem !important; margin-bottom: .1rem; }
   .st-key-bottomnav { display: flex !important; flex-direction: row !important; position: fixed; left: 0; right: 0; bottom: 0;
     z-index: 999; gap: 0 !important; background: var(--slate); border-top: 1px solid rgba(255,255,255,.2);
-    padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); }
+    padding: .25rem .25rem calc(2.9rem + env(safe-area-inset-bottom)); }   /* the bottom strip stays clear for Streamlit's own "Manage app" button */
   .st-key-bottomnav > [data-testid="stElementContainer"] { flex: 1 1 0; min-width: 0; width: auto !important; }
   .st-key-bottomnav a, .st-key-bottomnav .bn-menu { display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: .1rem; min-height: 3.4rem; padding: .3rem .1rem; border-radius: 4px; color: #D9E1E7; text-decoration: none;
