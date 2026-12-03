@@ -5,7 +5,7 @@ import streamlit as st
 from merp import auth, db, services, ui, util
 
 user = auth.current_user()
-st.title("My tasks")
+st.title("My work")
 
 PRIO_LABEL = ui.PRIORITY_LABEL
 tasks = db.df("""
@@ -140,15 +140,23 @@ def card(t, is_queue: bool):
 
 
 if mine.empty:
-    st.info("Nothing is assigned to you right now. Check the department queue below or ask your supervisor.")
-for t in mine.itertuples():
-    card(t, is_queue=False)
+    ui.empty_state("Nothing is assigned to you", "Claim a task from the department queue below, or ask your supervisor.")
+active_now = mine[mine["status"].isin(["in_progress", "paused"])]
+up_next = mine[~mine["status"].isin(["in_progress", "paused"])]
+if not active_now.empty:
+    st.html(f'<p class="sec">Working now ({len(active_now)})</p>')
+    for t in active_now.itertuples():
+        card(t, is_queue=False)
+if not up_next.empty:
+    st.html(f'<p class="sec">Up next ({len(up_next)})</p>')
+    for t in up_next.itertuples():
+        card(t, is_queue=False)
 
 if user["department_id"] is not None:
-    st.subheader(f"Department queue ({len(queue)})")
-    st.caption("Unassigned tasks in your department. Claim one to add it to your list.")
+    st.html(f'<p class="sec">Department queue ({len(queue)})</p>'
+            '<p class="section-note">Unassigned tasks in your department. Claim one to add it to your list.</p>')
     if queue.empty:
-        st.caption("The queue is empty.")
+        ui.empty_state("The queue is empty", "New unassigned tasks for your department appear here.")
     for t in queue.itertuples():
         card(t, is_queue=True)
 elif user["role"] == "operator":

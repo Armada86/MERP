@@ -1,17 +1,19 @@
 from datetime import date
 
+import pandas as pd
 import streamlit as st
 
-from merp import db, services, ui
+from merp import db, services, ui, util
 
 st.title("Overview")
-st.caption("Where every open job stands today.")
+st.caption("What needs attention and where every open job stands.")
 
 jobs = db.df("""
-    SELECT j.id, j.job_number, j.title, j.status, j.priority, j.due_date,
+    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.title, j.status, j.priority, j.due_date,
            COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
     FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
-    GROUP BY j.id
+    LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
+    GROUP BY j.id, p.name, c.name
     ORDER BY CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
              j.due_date NULLS LAST, j.id""")
 tasks = db.df("""
@@ -20,78 +22,99 @@ tasks = db.df("""
     JOIN jobs j ON j.id = t.job_id
     WHERE j.status <> 'cancelled' GROUP BY d.name, t.status""")
 overdue = db.df("""
-    SELECT j.job_number AS job, t.name AS task, d.name AS department, t.due_date AS due, t.status
+    SELECT t.id, j.id AS job_id, j.job_number, t.name AS task, d.name AS department, t.due_date, t.status
     FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
     WHERE t.status <> 'completed' AND j.status <> 'cancelled' AND t.due_date < CURRENT_DATE
     ORDER BY t.due_date""")
-low = db.df("SELECT name, stock_qty, unit FROM raw_materials WHERE active AND stock_qty <= reorder_level ORDER BY name")
+unassigned = db.df("""
+    SELECT t.id, j.id AS job_id, j.job_number, t.name AS task, d.name AS department, t.due_date, t.status
+    FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
+    WHERE t.status <> 'completed' AND j.status <> 'cancelled'
+      AND NOT EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id)
+    ORDER BY t.due_date NULLS LAST, j.id, t.sequence""")
+low = db.df("SELECT id, name, stock_qty, reorder_level, unit FROM raw_materials "
+            "WHERE active AND stock_qty <= reorder_level ORDER BY name")
 
-count = lambda s: int((jobs["status"] == s).sum())
-open_jobs = count("pending") + count("in_progress")
-open_tasks = int(tasks.loc[tasks["status"] != "completed", "n"].sum()) if not tasks.empty else 0
-n_materials = int(db.scalar("SELECT COUNT(*) FROM raw_materials WHERE active") or 0)
-ui.gauge_row([
-    ("Not started", count("pending"), open_jobs, "var(--steel)"),       # share of open jobs
-    ("In progress", count("in_progress"), open_jobs, "var(--bronze)"),  # share of open jobs
-    ("Late tasks", len(overdue), open_tasks, "var(--oxide)"),           # share of open tasks
-    ("Low stock", len(low), n_materials, "var(--purple)"),              # share of active materials
+has_tasks = jobs["tasks"] > 0
+count = lambda s: int(((jobs["status"] == s) & has_tasks).sum())   # a job with no tasks yet is not "not started"
+open_jobs = int(jobs["status"].isin(["pending", "in_progress"]).sum())
+ui.tile_row([
+    ("Not started", count("pending"), f"of {open_jobs} open", "var(--steel)", "var(--muted)"),
+    ("In progress", count("in_progress"), f"of {open_jobs} open", "var(--bronze)", "var(--muted)"),
+    ("Late tasks", len(overdue), "Check" if len(overdue) else "None", "var(--oxide)" if len(overdue) else "var(--line)",
+     "var(--oxide)" if len(overdue) else "var(--muted)"),
+    ("Low stock", len(low), "Reorder" if len(low) else "OK", "var(--purple)" if len(low) else "var(--line)",
+     "var(--purple)" if len(low) else "var(--muted)"),
 ])
 
-st.subheader("On the floor now")
+
+def go_job(job_id: int) -> None:
+    ui.open_item("job", int(job_id))
+    st.switch_page("views/jobs.py")
+
+
+# ------------------------------------------------------------------ needs attention
+if len(overdue) or len(unassigned) or len(low):
+    st.html('<p class="sec">Needs attention</p>')
+    task_cols = [ui.Col("Job", "job_number", width="0.8fr"), ui.Col("Task", "task", width="1.6fr"),
+                 ui.Col("Department", "department", width="1fr"),
+                 ui.Col("Due", "due_date", kind="html", width="0.9fr",
+                        fmt=lambda r: "" if pd.isna(r["due_date"]) else
+                        f'<span class="{"late" if r["due_date"] < date.today() else ""}">{r["due_date"]:%b %d}</span>')]
+    for title, df, key, why in [
+            ("Late tasks", overdue, "ov_late", "Past their due date and not finished."),
+            ("Not assigned to anyone", unassigned, "ov_free", "Nobody is on these yet. Open the job to assign someone.")]:
+        if df.empty:
+            continue
+        st.html(f'<p class="section-note"><b>{title} ({len(df)})</b> · {why}</p>')
+        hit = ui.item_list(key, df.head(5), df["job_id"].head(5), task_cols, ("", ""), search=False)
+        if len(df) > 5:
+            st.caption(f"and {len(df) - 5} more. Open Jobs & tasks to see them all.")
+        if hit is not None:
+            go_job(hit)
+    if not low.empty:
+        st.html(f'<p class="section-note"><b>Low stock ({len(low)})</b> · At or below the reorder level.</p>')
+        hit = ui.item_list("ov_low", low.head(5), low["id"].head(5), [
+            ui.Col("Material", "name", width="2fr"),
+            ui.Col("In stock", kind="html", width="1fr",
+                   fmt=lambda r: f'{float(r["stock_qty"]):g} {ui.e(r["unit"])}'),
+            ui.Col("Reorder at", kind="html", width="1fr", fmt=lambda r: f'{float(r["reorder_level"]):g} {ui.e(r["unit"])}')],
+            ("", ""), search=False)
+        if hit is not None:
+            ui.open_item("mat", int(hit))
+            st.switch_page("views/materials.py")
+
+# ------------------------------------------------------------------ floor
+st.html('<p class="sec">On the floor now</p>')
 floor = services.task_rows("t.status IN ('in_progress', 'paused')")
 if floor.empty:
-    st.caption("No task is running or paused right now.")
+    ui.empty_state("Nothing is running", "Tasks appear here while an operator has them started or paused.")
 else:
     ui.task_list(floor)
 
-st.subheader("Open jobs")
+# ------------------------------------------------------------------ open jobs
+st.html('<p class="sec">Open jobs</p>')
 active = jobs[jobs["status"].isin(["pending", "in_progress"])]
-if active.empty:
-    st.info("No open jobs. Create one on the Jobs & tasks page.")
-else:
-    today = date.today()
-    rows = []
-    for j in active.itertuples():
-        late = j.due_date is not None and str(j.due_date) != "NaT" and j.due_date < today
-        due = "No due date" if j.due_date is None or str(j.due_date) == "NaT" else f"Due {j.due_date:%b %d}"
-        prio = f' <span class="prio">· {ui.PRIORITY_LABEL[j.priority]}</span>' if j.priority in ("high", "urgent") else ""
-        rows.append(
-            f'<div class="board-row{" is-urgent" if j.priority == "urgent" else ""}">'
-            f'<div class="board-no">{ui.e(j.job_number)}</div>'
-            f'<div><div class="board-title">{ui.e(j.title)}</div>'
-            f'<div class="board-sub"><span class="board-due{" late" if late else ""}">{due}</span>{prio}</div></div>'
-            f'<div>{ui.chip(j.status)}</div>'
-            f'<div>{ui.temper_bar(int(j.done), int(j.tasks))}'
-            f'<div class="board-sub">{int(j.done)} of {int(j.tasks)} task{"" if int(j.tasks) == 1 else "s"} done</div></div>'
-            f'</div>')
-    st.markdown(f'<div class="board">{"".join(rows)}</div>', unsafe_allow_html=True)
 
-left, right = st.columns(2, gap="large")
-with left:
-    st.subheader("Open tasks by department")
-    open_tasks = tasks[tasks["status"] != "completed"]
-    if open_tasks.empty:
-        st.caption("No open tasks.")
-    else:
-        biggest = open_tasks.groupby("department")["n"].sum().max()
-        rows = []
-        for dept, g in open_tasks.groupby("department"):
-            segs = "".join(
-                f'<b class="s-{s}" style="flex:{int(n)} 0 0" title="{ui.STATUS_LABEL[s]}: {int(n)}">{int(n)}</b>'
-                for s in ("blocked", "in_progress", "paused", "pending") for n in g.loc[g["status"] == s, "n"])
-            width = round(100 * g["n"].sum() / biggest)
-            rows.append(f'<div class="dept-row"><div>{ui.e(dept)}</div><div class="stack" style="width:{width}%">{segs}</div></div>')
-        st.markdown("".join(rows) + '<div class="legend">' + "".join(ui.chip(s) for s in ("pending", "in_progress", "paused", "blocked")) + "</div>",
-                    unsafe_allow_html=True)
-with right:
-    st.subheader("Late tasks")
-    if overdue.empty:
-        st.caption("Nothing is past its due date.")
-    else:
-        st.dataframe(overdue.assign(status=overdue["status"].map(ui.STATUS_LABEL)), hide_index=True, width="stretch",
-                     column_config={"job": "Job", "task": "Task", "department": "Department", "status": "Status",
-                                    "due": st.column_config.DateColumn("Due", format="MMM DD")})
-    if not low.empty:
-        st.subheader("Low stock")
-        st.dataframe(low, hide_index=True, width="stretch",
-                     column_config={"name": "Material", "stock_qty": "In stock", "unit": "Unit"})
+
+job_cols = ui.job_columns()
+hit = ui.item_list("ov_jobs", active, active["id"], job_cols,
+                   ("No open jobs", "Add a job on the Jobs & tasks page to see it here."), priority=active["priority"])
+if hit is not None:
+    go_job(hit)
+
+# ------------------------------------------------------------------ departments
+st.html('<p class="sec">Open tasks by department</p>')
+open_tasks = tasks[tasks["status"] != "completed"]
+if open_tasks.empty:
+    ui.empty_state("No open tasks", "Tasks you add to jobs show up here by department.")
+else:
+    biggest = open_tasks.groupby("department")["n"].sum().max()
+    rows = []
+    for dept, g in open_tasks.groupby("department"):
+        segs = "".join(
+            f'<b class="s-{s}" style="flex:{int(n)} 0 0" title="{ui.STATUS_LABEL[s]}: {int(n)}">{int(n)}</b>'
+            for s in ("blocked", "in_progress", "paused", "pending") for n in g.loc[g["status"] == s, "n"])
+        width = round(100 * g["n"].sum() / biggest)
+        rows.append(f'<div class="dept-row"><div>{ui.e(dept)}</div><div class="stack" style="width:{width}%">{segs}</div></div>')
+    st.html("".join(rows) + '<div class="legend">' + "".join(ui.chip(s) for s in ("pending", "in_progress", "paused", "blocked")) + "</div>")

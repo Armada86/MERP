@@ -14,7 +14,7 @@ from . import live
 
 STATUS_LABEL = {
     "pending": "Not started", "in_progress": "In progress", "paused": "Paused", "blocked": "Blocked",
-    "completed": "Done", "cancelled": "Cancelled",
+    "completed": "Done", "cancelled": "Cancelled", "empty": "No tasks yet",
 }
 PRIORITY_LABEL = {"low": "Low", "normal": "Normal", "high": "High", "urgent": "Urgent"}
 
@@ -99,25 +99,96 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
 [class*="st-key-finish-primary"] button { background: var(--brand); color: #fff; border: 1px solid #234A67; }
 [class*="st-key-finish-primary"] button:hover { background: var(--brand-hi); border-color: #234A67; color: #fff; }
 
-/* ---- metrics: plain numbers, no tile ------------------------------------ */
-[data-testid="stMetric"] { border-left: 3px solid var(--line); padding-left: .9rem; }
-[data-testid="stMetricValue"] {
-  font-family: 'Archivo', sans-serif; font-stretch: 72%; font-variation-settings: "wdth" 72;
-  font-weight: 700; font-size: 2.6rem; line-height: 1.1;
-}
-[data-testid="stMetricLabel"] { color: var(--muted); }
+/* ---- one look for every page ---------------------------------------------- */
+[data-testid="stElementToolbar"] { display: none !important; }
+[data-testid="stCaptionContainer"], .stCaption { color: var(--muted) !important; opacity: 1 !important; }
+a:focus-visible, [role="tab"]:focus-visible, [data-testid="stPageLink-NavLink"]:focus-visible {
+  outline: 3px solid var(--blue); outline-offset: 2px; }
+[data-testid="stSidebar"] a:focus-visible, [data-testid="stSidebar"] button:focus-visible { outline-color: #fff; }
+[data-testid="stSidebarNavLink"] { color: #D9E1E7; }
+[data-testid="stSidebarNav"] [data-testid="stNavSectionHeader"], [data-testid="stSidebarNav"] span[data-testid="stHeader"] { color: #A9B7C1; }
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] button,
+[data-testid="stSidebarCollapsedControl"] button { min-width: 2.75rem; min-height: 2.75rem; }
+/* destructive actions look different from everything else */
+[class*="st-key-danger-"] button { border-color: var(--oxide); color: var(--oxide); background: transparent; }
+[class*="st-key-danger-"] button:hover { background: #F7E4E1; border-color: var(--oxide); color: #8A2A20; }
+/* "Back" link at the top of an opened item */
+[class*="st-key-back-"] button { padding-left: 0; font-weight: 700; color: var(--brand); min-height: 2.75rem; }
 
-/* ---- gauge row: rings side by side, also on a phone ----------------------- */
-.gauges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin: .25rem 0 1rem; }
-.gauge { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: .6rem .3rem .5rem;
-  text-align: center; }
-.gauge .ring { width: 100%; max-width: 84px; aspect-ratio: 1; margin: 0 auto; border-radius: 50%; display: grid;
-  place-items: center; background: conic-gradient(var(--c) calc(var(--p) * 1%), #E1E5E8 0); }
-.gauge .ring > span { width: 74%; aspect-ratio: 1; border-radius: 50%; background: var(--sheet); display: grid;
-  place-items: center; font-family: 'Archivo', sans-serif; font-stretch: 72%; font-variation-settings: "wdth" 72;
-  font-weight: 800; font-size: clamp(1.1rem, 6vw, 1.6rem); color: var(--ink); line-height: 1; }
-.gauge .g-label { margin-top: .35rem; font-size: clamp(.64rem, 2.9vw, .85rem); font-weight: 600; color: var(--muted);
-  line-height: 1.15; }
+/* ---- lists: a table on a desktop, a stack of cards on a phone ---------------- */
+.il-head, .il-row { display: grid; grid-template-columns: var(--cols); gap: .75rem; align-items: center; padding: .7rem 1rem; }
+.il-head { font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700;
+  padding-bottom: .15rem; padding-top: .2rem; }
+.il-cell { min-width: 0; overflow-wrap: anywhere; font-size: .95rem; }
+.il-primary { font-weight: 800; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.15rem; }
+.il-sub { color: var(--muted); }
+.il-row.p-urgent { box-shadow: inset 5px 0 0 var(--arc); }
+.il-row.p-high { box-shadow: inset 5px 0 0 var(--bronze); }
+.prio { font-weight: 700; } .prio.p-urgent::before, .prio.p-high::before { content: "●"; margin-right: .3rem; }
+.prio.p-urgent::before { color: #B88A00; } .prio.p-high::before { color: var(--bronze); }
+.prio.p-normal, .prio.p-low { font-weight: 500; color: var(--muted); }
+.late { color: var(--oxide); font-weight: 700; }
+[class*="st-key-il-"] { position: relative; gap: 0 !important; background: var(--sheet); border: 1px solid var(--line);
+  border-radius: 4px; margin-bottom: .4rem; }
+[class*="st-key-il-"]:hover { background: #F7F9FA; border-color: var(--brand); }
+[class*="st-key-il-"]:has(button:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
+[class*="st-key-il-"] > [data-testid="stElementContainer"]:has(button) { position: absolute; inset: 0; z-index: 2; width: 100% !important; height: 100% !important; }
+[class*="st-key-il-"] [data-testid="stButton"], [class*="st-key-il-"] button { width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
+.il-more { color: var(--muted); font-size: .9rem; margin: .25rem 0 .5rem; }
+@media (max-width: 760px) {
+  .il-head { display: none; }
+  .il-row { grid-template-columns: 1fr 1fr; row-gap: .4rem; padding: .85rem 1rem; }
+  .il-primary { grid-column: 1 / -1; font-size: 1.25rem; }
+  .il-cell:not(.il-primary)::before { content: attr(data-label); display: block; font-size: .68rem; text-transform: uppercase;
+    letter-spacing: .05em; color: var(--muted); font-weight: 700; }
+  .il-cell.il-m0, .il-cell:empty, .il-cell:has(.p-normal, .p-low) { display: none; }
+  .il-cell.il-wide { grid-column: 1 / -1; }
+}
+
+/* ---- summary tiles: four across, also on a phone --------------------------------- */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin: .25rem 0 1.25rem; }
+.tile { background: var(--sheet); border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: 4px;
+  padding: .5rem .65rem .55rem; min-width: 0; }
+.tile b { display: block; font-family: 'Archivo', sans-serif; font-stretch: 72%; font-variation-settings: "wdth" 72;
+  font-weight: 800; font-size: 2rem; line-height: 1.05; color: var(--ink); }
+.tile span { display: block; font-size: clamp(.68rem, 3vw, .85rem); font-weight: 600; color: var(--muted); line-height: 1.2; }
+.tile em { display: block; font-style: normal; font-size: .72rem; font-weight: 700; color: var(--ct); margin-top: .15rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- empty states, task cards, action rows ---------------------------------------- */
+.empty { background: var(--sheet); border: 1px dashed var(--line); border-radius: 4px; padding: 1.4rem 1.2rem; text-align: center; }
+.empty b { display: block; font-size: 1.1rem; margin-bottom: .2rem; }
+.empty span { color: var(--muted); }
+.section-note { color: var(--muted); font-size: .9rem; margin: -.25rem 0 .6rem; }
+[class*="st-key-jt-"] { background: var(--sheet); border: 1px solid var(--line); border-left-width: 6px; border-radius: 4px;
+  padding: .8rem 1rem .9rem; margin-bottom: .6rem; }
+[class*="st-key-jt-pending"] { border-left-color: var(--steel); }
+[class*="st-key-jt-in_progress"] { border-left-color: var(--bronze); }
+[class*="st-key-jt-paused"] { border-left-color: var(--purple); }
+[class*="st-key-jt-blocked"] { border-left-color: var(--oxide); }
+[class*="st-key-jt-completed"] { border-left-color: var(--blue); }
+.jt-head { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; flex-wrap: wrap; }
+.jt-name { font-weight: 700; font-size: 1.1rem; }
+.jt-meta { color: var(--muted); font-size: .88rem; margin: .1rem 0 .4rem; }
+.detail-title { font-weight: 800; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.6rem; line-height: 1.15; margin: 0; }
+.detail-sub { color: var(--muted); margin: .1rem 0 .3rem; }
+.sec { font-weight: 700; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.25rem; margin: 1.1rem 0 .4rem; }
+
+/* ---- bottom navigation (phones only) ------------------------------------------------ */
+.st-key-bottomnav { display: none; }
+@media (max-width: 760px) {
+  [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 6.5rem !important; }
+  h1, [data-testid="stHeading"] h1 { font-size: 2.1rem !important; margin-bottom: .1rem; }
+  .st-key-bottomnav { display: flex !important; flex-direction: row !important; position: fixed; left: 0; right: 0; bottom: 0;
+    z-index: 999; gap: 0 !important; background: var(--slate); border-top: 1px solid rgba(255,255,255,.2);
+    padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); }
+  .st-key-bottomnav > [data-testid="stElementContainer"] { flex: 1 1 0; min-width: 0; width: auto !important; }
+  .st-key-bottomnav a, .st-key-bottomnav .bn-menu { display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: .1rem; min-height: 3.4rem; padding: .3rem .1rem; border-radius: 4px; color: #D9E1E7; text-decoration: none;
+    font-size: .72rem; font-weight: 600; background: transparent; border: 0; width: 100%; cursor: pointer; line-height: 1.1; }
+  .st-key-bottomnav a[aria-current="page"] { background: rgba(255,255,255,.16); color: #fff; box-shadow: inset 0 3px 0 #fff; }
+  .st-key-bottomnav a p, .st-key-bottomnav a span { color: inherit; font-size: .72rem; margin: 0; text-align: center; }
+}
 
 /* ---- status chip -------------------------------------------------------- */
 .chip { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem .1rem .45rem;
@@ -129,6 +200,7 @@ button[data-testid^="stBaseButton"]:focus-visible { outline: 3px solid var(--blu
 .chip-blocked { background: #F3D9D5; color: #8A2A20; }
 .chip-completed { background: #D6E2F1; color: #1E4673; }
 .chip-cancelled { background: #DDE1E4; color: #5F6B75; text-decoration: line-through; }
+.chip-empty { background: transparent; color: #4A5560; border: 1px solid #AEB7BE; }
 
 /* ---- temper bar: gradient is anchored to the full track ------------------ */
 .temper { height: .55rem; background: #D5DADE; border-radius: 1px; overflow: hidden; }
@@ -308,85 +380,199 @@ def confirm(title: str, body: str, confirm_label: str, action, keep_label: str =
     _dialog()
 
 
-# ---- list pages: pick a row to open it ------------------------------------------------------
-def master_detail(key: str, table: pd.DataFrame, ids: pd.Series, actions: dict[str, str],
-                  column_config: dict | None = None, empty: str = "Nothing here yet."):
-    """Show a table; nothing opens until a row is selected or an action button is pressed.
-    Returns (selected_id, action_mode); at most one of them is set."""
+# ---- lists: tap a row to open it ---------------------------------------------------------------
+class Col:
+    """One column of a list. The first column is the row's title. On a phone every row becomes a card;
+    columns with mobile=False are left out of the card."""
+    def __init__(self, label, field=None, kind="text", fmt=None, mobile=True, width="1fr", wide=False):
+        self.label, self.field, self.kind, self.fmt, self.mobile, self.width, self.wide = \
+            label, field, kind, fmt, mobile, width, wide
+
+    def render(self, row) -> str:
+        v = row.get(self.field) if self.field else None
+        v = None if v is None or (not isinstance(v, (list, tuple)) and pd.isna(v)) else v
+        if self.kind == "chip":
+            return chip(v) if v else ""
+        if self.kind == "html":
+            return self.fmt(row)
+        if self.kind == "date":
+            return "" if v is None else f"{v:%b %d, %Y}"
+        if self.kind == "num":
+            return "" if v is None else e((self.fmt or "{:g}").format(float(v)))
+        return e(v) if v is not None else ""
+
+
+def prio_html(priority) -> str:
+    p = priority if priority in PRIORITY_LABEL else "normal"
+    return f'<span class="prio p-{p}">{PRIORITY_LABEL[p]}</span>'
+
+
+def item_list(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], empty: tuple[str, str],
+              priority: pd.Series | None = None, search: bool = True, limit: int = 30):
+    """Rows you can tap or press Enter on. Returns the id that was chosen this run, else None."""
     ss = st.session_state
-    n = ss.setdefault(f"{key}_n", 0)
-    cols = st.columns([1] * len(actions) + [max(1, 5 - len(actions))]) if actions else []
-    for col, (mode, label) in zip(cols, actions.items()):
-        if col.button(label, key=f"{key}_act_{mode}", icon=":material/add:", width="stretch"):
-            ss[f"{key}_mode"] = mode
-            ss.pop(f"{key}_forced", None)
-            ss[f"{key}_n"] = n + 1          # new table key clears the row selection
+    if df.empty:
+        empty_state(*empty)
+        return None
+    records = df.reset_index(drop=True).to_dict("records")
+    idl = [int(i) for i in ids.reset_index(drop=True)]
+    prios = [None] * len(records) if priority is None else list(priority.reset_index(drop=True))
+    cells = [[c.render(r) for c in cols] for r in records]
+    keep = list(range(len(records)))
+    if search and len(records) > 8:
+        q = st.text_input("Search", key=f"{key}_q", placeholder="Search", label_visibility="collapsed",
+                          icon=":material/search:").strip().lower()
+        if q:
+            keep = [i for i in keep if q in " ".join(cells[i]).lower() or q in " ".join(
+                str(v) for v in records[i].values()).lower()]
+            if not keep:
+                empty_state("Nothing matches", "Try a different word or clear the search box.")
+                return None
+    shown = min(len(keep), ss.get(f"{key}_limit", limit))
+    st.html(f'<div class="il-head" style="--cols:{" ".join(c.width for c in cols)}">'
+            + "".join(f'<div>{e(c.label)}</div>' for c in cols) + "</div>")
+    clicked = None
+    for i in keep[:shown]:
+        p = prios[i] if prios[i] in ("urgent", "high") else ""
+        html = "".join(
+            f'<div class="il-cell{" il-primary" if n == 0 else ""}{"" if c.mobile or n == 0 else " il-m0"}'
+            f'{" il-wide" if c.wide else ""}" data-label="{e(c.label)}">{cells[i][n]}</div>'
+            for n, c in enumerate(cols))
+        with st.container(key=f"il-{key}-{idl[i]}"):
+            st.html(f'<div class="il-row{" p-" + p if p else ""}" style="--cols:{" ".join(c.width for c in cols)}">{html}</div>')
+            if st.button(f"Open {strip_tags(cells[i][0])}", key=f"{key}_open_{idl[i]}"):
+                clicked = idl[i]
+    if len(keep) > shown:
+        st.html(f'<div class="il-more">Showing {shown} of {len(keep)}.</div>')
+        if st.button("Show more", key=f"{key}_more"):
+            ss[f"{key}_limit"] = shown + limit
             st.rerun()
-    if table.empty:
-        st.info(empty)
-    event = st.dataframe(table, key=f"{key}_tbl_{n}", on_select="rerun", selection_mode="single-row",
-                         hide_index=True, width="stretch", column_config=column_config)
-    rows = event.selection.rows
-    if rows and rows[0] < len(ids):
-        ss[f"{key}_mode"] = None
-        ss.pop(f"{key}_forced", None)
-        return int(ids.iloc[rows[0]]), None
+    return clicked
+
+
+def job_columns() -> list["Col"]:
+    """The same job list on the Overview and Jobs & tasks pages."""
+    def status(r):
+        return chip("empty" if r["tasks"] == 0 and r["status"] == "pending" else r["status"])
+
+    def due(r):
+        d = r["due_date"]
+        return "" if pd.isna(d) else f'<span class="{"late" if d < date.today() and r["status"] not in ("completed", "cancelled") else ""}">{d:%b %d, %Y}</span>'
+
+    def progress(r):
+        n = int(r["tasks"])
+        return temper_bar(int(r["done"]), n) + f'<div class="il-sub">{int(r["done"])} of {n} task{"" if n == 1 else "s"} done</div>'
+
+    return [Col("Job number", "job_number", width="0.9fr"), Col("Project", "project", width="1.2fr"),
+            Col("Customer", "customer", width="1fr"), Col("Title", "title", width="1.4fr"),
+            Col("Status", kind="html", fmt=status, width="0.95fr"),
+            Col("Due", kind="html", fmt=due, width="0.9fr"),
+            Col("Priority", kind="html", fmt=lambda r: prio_html(r["priority"]), width="0.8fr"),
+            Col("Progress", kind="html", fmt=progress, width="1.4fr", wide=True)]
+
+
+def strip_tags(html: str) -> str:
+    import re
+    return re.sub(r"<[^>]+>", "", html or "").strip() or "item"
+
+
+def empty_state(title: str, why: str) -> None:
+    st.html(f'<div class="empty"><b>{e(title)}</b><span>{e(why)}</span></div>')
+
+
+def in_detail(key: str) -> bool:
+    ss = st.session_state
+    return ss.get(f"{key}_forced") is not None or ss.get(f"{key}_mode") is not None
+
+
+def show_dialog(dialog_fn, *args) -> None:
+    """Open a modal. A background refresh would close it, so refreshing pauses while it is open."""
+    live.hold(600)
+    dialog_fn(*args)
+
+
+def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], actions: dict | None = None,
+                  empty: tuple[str, str] = ("Nothing here yet", "Add the first one."), back: str = "Back to list",
+                  priority: pd.Series | None = None):
+    """List view: add buttons, search and rows. Tapping a row (or a screen action) opens that item on its own
+    screen with a Back button. Returns (selected_id, screen_mode); both are None while the list is showing.
+    actions: {mode: (label, handler)}; a handler runs on click (for example opens a dialog), None opens a screen."""
+    ss = st.session_state
     forced = ss.get(f"{key}_forced")
-    if forced is not None:
-        if int(forced) in set(ids.astype(int)):
-            return int(forced), None
-        ss[f"{key}_forced"] = None      # the row was deleted elsewhere: fall back to the list
+    if forced is not None and int(forced) not in set(ids.astype(int)):
+        ss[f"{key}_forced"] = forced = None          # it was deleted elsewhere: fall back to the list
     mode = ss.get(f"{key}_mode")
-    if mode is None and not table.empty:
-        st.caption("Select a row to open it.")
-    return None, mode
+    if forced is not None or mode is not None:
+        if st.button(back, key=f"back-{key}", icon=":material/arrow_back:", type="tertiary"):
+            close_detail(key)
+        return (int(forced) if forced is not None else None), mode
+    if actions:
+        bar = st.columns([1] * len(actions) + [max(1, 5 - len(actions))])
+        for n, (col, (m, (label, handler))) in enumerate(zip(bar, actions.items())):
+            if col.button(label, key=f"{key}_act_{m}", icon=":material/add:", type="primary" if n == 0 else "secondary",
+                          width="stretch"):
+                if handler:
+                    handler()
+                else:
+                    ss[f"{key}_mode"] = m
+                    st.rerun()
+    hit = item_list(key, df, ids, cols, empty, priority=priority)
+    if hit is not None:
+        open_item(key, hit)
+        st.rerun()
+    return None, None
 
 
 def open_item(key: str, item_id: int) -> None:
     """Open a specific row's details (for example the job that was just created)."""
     st.session_state[f"{key}_forced"] = item_id
     st.session_state[f"{key}_mode"] = None
-    st.session_state[f"{key}_n"] = st.session_state.get(f"{key}_n", 0) + 1
 
 
 def close_detail(key: str) -> None:
     st.session_state[f"{key}_forced"] = None
     st.session_state[f"{key}_mode"] = None
-    st.session_state[f"{key}_n"] = st.session_state.get(f"{key}_n", 0) + 1
     st.rerun()
 
 
-# Which Setups sections each role may open, and the table key each section uses.
+# Which Setups sections each role may open, and the list key each section uses.
 SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials"]}
 SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat"}
 
 
 def detail_header(key: str, title: str, subtitle: str | None = None,
                   edit_area: str | None = None, item_id: int | None = None) -> None:
-    """Title row for an opened item, with Close and (on status pages) a shortcut to edit it in Setups."""
-    st.divider()
+    """Title of an opened item, with a shortcut to edit it in Setups (admins, status pages only)."""
     role = (st.session_state.get("user") or {}).get("role")
     can_edit = edit_area in SETUP_AREAS.get(role, []) and item_id is not None
-    cols = st.columns([4, 1.5, 1] if can_edit else [5, 1], vertical_alignment="center")
-    cols[0].subheader(title)
+    cols = st.columns([4, 1.6] if can_edit else [1], vertical_alignment="center")
+    cols[0].html(f'<p class="detail-title">{e(title)}</p>' + (f'<p class="detail-sub">{e(subtitle)}</p>' if subtitle else ""))
     if can_edit and cols[1].button("Edit in Setups", key=f"{key}_edit", icon=":material/edit:", width="stretch"):
         st.session_state["_setups_area_pref"] = edit_area
         open_item(SETUP_KEYS[edit_area], int(item_id))
         st.switch_page("views/setups.py")
-    if cols[-1].button("Close", key=f"{key}_close", icon=":material/close:", width="stretch"):
-        close_detail(key)
-    if subtitle:
-        st.caption(subtitle)
 
 
-def gauge_row(items: list[tuple[str, int, int, str]]) -> None:
-    """Ring gauges side by side. items: (label, value, out_of, css colour). The ring shows value / out_of."""
-    cells = []
-    for label, value, total, color in items:
-        pct = 0 if total <= 0 else round(100 * min(1, value / total))
-        cells.append(f'<div class="gauge"><div class="ring" style="--p:{pct};--c:{color}"><span>{value}</span></div>'
-                     f'<div class="g-label">{e(label)}</div></div>')
-    st.html(f'<div class="gauges">{"".join(cells)}</div>')
+def tile_row(items: list[tuple[str, int, str, str, str]]) -> None:
+    """Summary tiles, side by side on any screen. items: (label, value, note, bar colour, note colour)."""
+    cells = "".join(
+        f'<div class="tile" style="--c:{c};--ct:{ct}"><b>{v}</b><span>{e(label)}</span><em>{e(note)}</em></div>'
+        for label, v, note, c, ct in items)
+    st.html(f'<div class="tiles">{cells}</div>')
+
+
+def bottom_nav(pages: list) -> None:
+    """Phone-only tab bar: the main places plus a Menu button that opens the full sidebar."""
+    with st.container(key="bottomnav"):
+        for page in pages:
+            st.page_link(page, label=page.title.replace(" & tasks", " & tasks"), icon=page.icon)
+        st.html('<button type="button" class="bn-menu" aria-label="Open menu">'
+                '<span aria-hidden="true" style="font-size:1.35rem;line-height:1">&#9776;</span>Menu</button>'
+                "<script>if(!window.__bnMenu){window.__bnMenu=1;document.addEventListener('click',function(ev){"
+                "if(!ev.target.closest('.bn-menu'))return;"
+                "var b=document.querySelector('[data-testid=\"stExpandSidebarButton\"]')"
+                "||document.querySelector('[data-testid=\"stSidebarCollapsedControl\"] button');if(b)b.click();});}</script>",
+                unsafe_allow_javascript=True)
 
 
 def e(value) -> str:

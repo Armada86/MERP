@@ -1,27 +1,34 @@
 import streamlit as st
 
-from merp import db, ui
+from merp import auth, db, ui
 
+user = auth.current_user()
 st.title("Materials")
-st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Select a material to see where it is used or adjust its stock. Administrators add and edit materials in Setups.")
+st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Tap a material to see where it is used "
+           "or adjust its stock." + (" Add or edit materials in Setups." if user["role"] == "admin" else ""))
 
 mats = db.df("""
     SELECT id, sku, name, unit, stock_qty, reorder_level, active,
            stock_qty <= reorder_level AS low_stock
     FROM raw_materials ORDER BY active DESC, name""")
 
-low = mats[mats["active"] & mats["low_stock"]]
-if not low.empty:
-    st.warning(f"Low stock: {', '.join(low['name'])}. Reorder soon.")
 
-table = mats.assign(level=mats["low_stock"].map({True: "Low", False: "OK"})).drop(columns=["id", "low_stock"])
+def stock(r):
+    return f'{float(r["stock_qty"]):g} {ui.e(r["unit"])}'
+
+
+def level(r):
+    return ('<span class="chip chip-blocked">Low stock</span>' if r["low_stock"]
+            else '<span class="chip chip-completed">OK</span>')
+
+
 mat_id, mode = ui.master_detail(
-    "mat", table, mats["id"], {}, empty="No materials yet. Add the first one.",
-    column_config={
-        "sku": "SKU", "name": "Material", "unit": "Unit",
-        "stock_qty": st.column_config.NumberColumn("In stock", format="%.3f"),
-        "reorder_level": st.column_config.NumberColumn("Reorder at", format="%.3f"),
-        "active": st.column_config.CheckboxColumn("Active"), "level": "Level"})
+    "mat", mats, mats["id"],
+    [ui.Col("Material", "name", width="1.6fr"), ui.Col("SKU", "sku", width=".9fr", mobile=False),
+     ui.Col("In stock", kind="html", fmt=stock, width="1fr"),
+     ui.Col("Reorder at", kind="html", fmt=lambda r: f'{float(r["reorder_level"]):g} {ui.e(r["unit"])}', width="1fr", mobile=False),
+     ui.Col("Level", kind="html", fmt=level, width=".9fr")],
+    empty=("No materials yet", "An administrator adds materials in Setups."), back="All materials")
 
 if mat_id is not None:
     row = mats.set_index("id").loc[mat_id]
@@ -38,7 +45,7 @@ if mat_id is not None:
             WHERE tm.material_id = :m AND j.status <> 'cancelled' ORDER BY (t.status = 'completed'), j.id, t.sequence""",
                      m=int(mat_id))
         if used.empty:
-            st.info("No task uses this material yet.")
+            ui.empty_state("No task uses this material yet", "Add it to a task's planned materials on the Jobs & tasks page.")
         else:
             st.dataframe(used.assign(status=used["status"].map(ui.STATUS_LABEL),
                                      added_by_operator=used["added_by_operator"].map({True: "Operator", False: "Planned"})),

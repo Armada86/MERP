@@ -1,19 +1,18 @@
-"""Setups: where employees, departments, materials, jobs and tasks are created and changed.
-The other pages show status and handle day-to-day actions."""
+"""Setups: where employees, departments and materials are created and changed (administrators only).
+The other pages show status; jobs and tasks are managed on the Jobs & tasks page."""
 import pandas as pd
 import streamlit as st
 
-from merp import auth, db, services, ui, util
+from merp import auth, db, live, services, ui, util
 
 user = auth.current_user()
 if user["role"] not in ui.SETUP_AREAS:
     st.error("Setups is for administrators only.")
     st.stop()
-st.title("Setups")
-st.caption("Create and change employees, departments, materials, jobs and tasks. "
-           "Live status and day-to-day actions are on the other pages.")
 
-PRIORITIES = ["low", "normal", "high", "urgent"]
+st.title("Setups")
+st.caption("Add and change employees, departments and materials. Jobs, tasks and assignments are on the Jobs & tasks page.")
+
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
@@ -21,6 +20,10 @@ if pref in areas:
     ss["setups_area"] = pref
 area = st.segmented_control("Area", areas, default=None if "setups_area" in ss else areas[0],
                             key="setups_area", label_visibility="collapsed") or areas[0]
+
+
+def yes_no(v):
+    return "Active" if v else "Inactive"
 
 
 # =============================================================================== Employees
@@ -35,15 +38,9 @@ def employees_area():
     dept_name = dict(zip(depts["id"], depts["name"])) | {None: "No department"}
     dept_ids_by_name = dict(zip(depts["name"], depts["id"]))
 
-    emp_id, mode = ui.master_detail(
-        "su_emp", emps[["employee_no", "full_name", "username", "role", "department", "active"]], emps["id"],
-        {"add": "Add employee", "bulk": "Bulk tools"}, empty="No employees yet. Add the first one.",
-        column_config={"employee_no": "Emp. no.", "full_name": "Name", "username": "Username", "role": "Role",
-                       "department": "Department", "active": st.column_config.CheckboxColumn("Active")})
-
-    if mode == "add":
-        ui.detail_header("su_emp", "New employee")
-        with st.form("add_emp", clear_on_submit=True):
+    @st.dialog("Add employee")
+    def add_dialog():
+        with st.form("add_emp"):
             a, b = st.columns(2)
             name = a.text_input("Full name")
             username = b.text_input("Username")
@@ -64,16 +61,26 @@ def employees_area():
                         "VALUES (:n, :u, :p, :r, :d) RETURNING id",
                         n=name.strip(), u=u, p=auth.hash_password(pw), r=role, d=dept)
                     ui.open_item("su_emp", new_id)
+                    live.release()
                     st.rerun()
 
-    elif mode == "bulk":
+    table = emps.assign(role_label=emps["role"].str.capitalize(), state=emps["active"].map(yes_no))
+    emp_id, mode = ui.master_detail(
+        "su_emp", table, emps["id"],
+        [ui.Col("Name", "full_name", width="1.4fr"), ui.Col("Username", "username", width="1fr"),
+         ui.Col("Role", "role_label", width=".8fr"), ui.Col("Department", "department", width="1fr"),
+         ui.Col("Status", "state", width=".7fr")],
+        actions={"add": ("Add employee", lambda: ui.show_dialog(add_dialog)), "bulk": ("Bulk tools", None)},
+        empty=("No employees yet", "Use Add employee, or Bulk tools to import from Excel."), back="All employees")
+
+    if mode == "bulk":
         ui.detail_header("su_emp", "Bulk tools")
         tab_depts, tab_import = st.tabs(["Set departments", "Import from Excel"])
         with tab_depts:
             st.caption("Choose a department for each person, then save. Operators need a department to see "
                        "their department queue.")
             if depts.empty:
-                st.info("Add departments first (Departments section).")
+                ui.empty_state("No departments yet", "Add departments first (Departments area).")
             else:
                 current = pd.DataFrame({
                     "id": emps["id"], "Name": emps["full_name"], "Role": emps["role"].str.capitalize(),
@@ -94,7 +101,7 @@ def employees_area():
         with tab_import:
             st.caption("Reads only column A (employee number) and column B (name). A header row is skipped. "
                        "Employees are added as operators, username = employee number; existing numbers are skipped. "
-                       "Set each person's password afterwards by opening them in this list.")
+                       "Set each person's password afterwards by opening them in the list.")
             up = st.file_uploader("Excel file (.xlsx)", type="xlsx")
             if up:
                 raw = pd.read_excel(up, header=None, usecols=[0, 1], dtype=str).dropna(how="all")
@@ -139,14 +146,11 @@ def employees_area():
 
 # =============================================================================== Departments
 def departments_area():
-    depts = db.df("SELECT id, name, description, active FROM departments ORDER BY name")
-    dept_id, mode = ui.master_detail(
-        "su_dept", depts[["name", "description", "active"]], depts["id"], {"add": "Add department"},
-        empty="No departments yet. Add the first one.",
-        column_config={"name": "Department", "description": "Description", "active": st.column_config.CheckboxColumn("Active")})
-    if mode == "add":
-        ui.detail_header("su_dept", "New department")
-        with st.form("add_dept", clear_on_submit=True):
+    depts = db.df("SELECT id, name, description, active FROM departments ORDER BY active DESC, name")
+
+    @st.dialog("Add department")
+    def add_dialog():
+        with st.form("add_dept"):
             name = st.text_input("Name")
             desc = st.text_input("Description")
             if st.form_submit_button("Add department", type="primary"):
@@ -158,8 +162,16 @@ def departments_area():
                     ui.open_item("su_dept", db.scalar(
                         "INSERT INTO departments (name, description) VALUES (:n, :d) RETURNING id",
                         n=name.strip(), d=desc.strip() or None))
+                    live.release()
                     st.rerun()
-    elif dept_id is not None:
+
+    dept_id, mode = ui.master_detail(
+        "su_dept", depts.assign(state=depts["active"].map(yes_no)), depts["id"],
+        [ui.Col("Department", "name", width="1.2fr"), ui.Col("Description", "description", width="2fr"),
+         ui.Col("Status", "state", width=".7fr")],
+        actions={"add": ("Add department", lambda: ui.show_dialog(add_dialog))},
+        empty=("No departments yet", "Use Add department to create the first one."), back="All departments")
+    if dept_id is not None:
         row = depts.set_index("id").loc[dept_id]
         ui.detail_header("su_dept", row["name"])
         with st.form(f"edit_dept_{dept_id}"):
@@ -179,16 +191,10 @@ def departments_area():
 def materials_area():
     mats = db.df("SELECT id, sku, name, unit, stock_qty, reorder_level, active FROM raw_materials "
                  "ORDER BY active DESC, name")
-    mat_id, mode = ui.master_detail(
-        "su_mat", mats.drop(columns="id"), mats["id"], {"add": "Add material"},
-        empty="No materials yet. Add the first one.",
-        column_config={"sku": "SKU", "name": "Material", "unit": "Unit",
-                       "stock_qty": st.column_config.NumberColumn("In stock", format="%.3f"),
-                       "reorder_level": st.column_config.NumberColumn("Reorder at", format="%.3f"),
-                       "active": st.column_config.CheckboxColumn("Active")})
-    if mode == "add":
-        ui.detail_header("su_mat", "New material")
-        with st.form("add_mat", clear_on_submit=True):
+
+    @st.dialog("Add material")
+    def add_dialog():
+        with st.form("add_mat"):
             a, b = st.columns(2)
             sku = a.text_input("SKU")
             name = b.text_input("Name", placeholder="Mild steel plate 10 mm")
@@ -206,8 +212,18 @@ def materials_area():
                         "INSERT INTO raw_materials (sku, name, unit, stock_qty, reorder_level) "
                         "VALUES (:s, :n, :u, :q, :r) RETURNING id",
                         s=sku.strip(), n=name.strip(), u=unit.strip() or "pcs", q=stock, r=reorder))
+                    live.release()
                     st.rerun()
-    elif mat_id is not None:
+
+    mat_id, mode = ui.master_detail(
+        "su_mat", mats.assign(state=mats["active"].map(yes_no)), mats["id"],
+        [ui.Col("Material", "name", width="1.6fr"), ui.Col("SKU", "sku", width=".9fr"),
+         ui.Col("Unit", "unit", width=".6fr"),
+         ui.Col("Reorder at", "reorder_level", kind="num", fmt="{:g}", width=".9fr"),
+         ui.Col("Status", "state", width=".7fr")],
+        actions={"add": ("Add material", lambda: ui.show_dialog(add_dialog))},
+        empty=("No materials yet", "Use Add material to create the first one."), back="All materials")
+    if mat_id is not None:
         row = mats.set_index("id").loc[mat_id]
         ui.detail_header("su_mat", row["name"], f"{row['sku']}. Receive or issue stock on the Materials page.")
         with st.form(f"edit_mat_{mat_id}"):
@@ -223,5 +239,4 @@ def materials_area():
                 st.rerun()
 
 
-{"Employees": employees_area, "Departments": departments_area,
- "Materials": materials_area}[area]()
+{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area}[area]()
