@@ -96,11 +96,19 @@ def _no_employees() -> bool:
     return db.scalar("SELECT COUNT(*) = 0 FROM employees")
 
 
+# Set to True to bring the logo and the company name back on the sign-in page. They return in their original place.
+SHOW_LOGIN_LOGO = False
+SHOW_LOGIN_COMPANY = False
+
+
 def _brand(sub: str) -> None:
-    logo = base64.b64encode((Path(__file__).parent.parent / "assets" / "logo-mark-white.png").read_bytes()).decode()
-    st.markdown(f'<div class="brand-lockup"><img alt="Mariani Metal" src="data:image/png;base64,{logo}">'
-                f'<div class="brand-text"><div class="brand-xl">MERP</div>'
-                f'<div class="brand-co">Mariani Metal Fabricators Ltd.</div></div></div>', unsafe_allow_html=True)
+    logo = ""
+    if SHOW_LOGIN_LOGO:
+        data = base64.b64encode((Path(__file__).parent.parent / "assets" / "logo-mark-white.png").read_bytes()).decode()
+        logo = f'<img alt="Mariani Metal" src="data:image/png;base64,{data}">'
+    company = '<div class="brand-co">Mariani Metal Fabricators Ltd.</div>' if SHOW_LOGIN_COMPANY else ""
+    st.markdown(f'<div class="brand-lockup">{logo}'
+                f'<div class="brand-text"><div class="brand-xl">MERP</div>{company}</div></div>', unsafe_allow_html=True)
 
 
 def _setup_screen() -> None:
