@@ -97,8 +97,8 @@ def _no_employees() -> bool:
 
 
 # Set to True to bring the logo and the company name back on the sign-in page. They return in their original place.
-SHOW_LOGIN_LOGO = False
-SHOW_LOGIN_COMPANY = False
+SHOW_LOGIN_LOGO = True
+SHOW_LOGIN_COMPANY = True
 
 
 def _brand(sub: str) -> None:
