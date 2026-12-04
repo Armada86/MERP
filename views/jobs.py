@@ -249,7 +249,7 @@ tasks = db.df("""
     FROM tasks t JOIN departments d ON d.id = t.department_id
     WHERE t.job_id = :j ORDER BY t.sequence""", j=int(job_id))
 task_mats = db.df("""
-    SELECT tm.task_id, m.name, m.unit, tm.qty_required, tm.added_by IS NOT NULL AS by_operator
+    SELECT tm.id AS tm_id, tm.task_id, m.name, m.unit, tm.qty_required, tm.added_by IS NOT NULL AS by_operator
     FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
     WHERE tm.task_id IN (SELECT id FROM tasks WHERE job_id = :j) ORDER BY m.name""", j=int(job_id))
 
@@ -282,6 +282,27 @@ for t in tasks.to_dict("records"):
                 + (f'<div class="jt-meta"><b>Materials:</b> {mat_line}</div>' if mat_line else ""))
         if t["status"] != "pending" or t["elapsed_seconds"]:
             ui.timer(t["elapsed_seconds"], t["estimated_hours"], t["status"], bool(t["running"]))
+        if t["status"] != "completed" and not cancelled:
+            c1, c2 = st.columns(2)
+            if t["status"] == "in_progress":
+                if c1.button("Pause", key=f"jpause_{t['id']}", icon=":material/pause:", width="stretch"):
+                    services.set_task_status(int(t["id"]), "paused")
+                    st.rerun()
+            elif c1.button("Resume" if t["status"] == "paused" else "Start", key=f"jstart_{t['id']}", type="primary",
+                           icon=":material/play_arrow:", width="stretch"):
+                services.set_task_status(int(t["id"]), "in_progress")
+                st.rerun()
+            with c2.popover("Finish task", icon=":material/stop_circle:", width="stretch", key=f"jfin-pop-{t['id']}"):
+                st.caption("Stops the timer and marks the task done. Confirm the material actually used; it is taken out of stock.")
+                used = {}
+                for r in mine.itertuples():
+                    used[int(r.tm_id)] = st.number_input(f"{r.name} ({r.unit})", min_value=0.0, value=float(r.qty_required),
+                                                         step=1.0, format="%.3f", key=f"jused_{t['id']}_{r.tm_id}")
+                if mine.empty:
+                    st.caption("No materials recorded for this task.")
+                if st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch"):
+                    services.complete_task(int(t["id"]), used)
+                    st.rerun()
         b1, b2 = st.columns(2)
         with b1.popover("Assign operators", icon=":material/person_add:", width="stretch", key=f"asg-pop-{t['id']}"):
             everyone = st.toggle("Show everyone", key=f"anyd_{t['id']}", help="By default only people in the task's department are listed.")
