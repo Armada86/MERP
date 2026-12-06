@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from merp import auth, catalog, db, live, services, ui, util
+from merp.shop_layout_ui import shop_layout_area
 
 user = auth.current_user()
 if user["role"] not in ui.SETUP_AREAS:
@@ -11,7 +12,7 @@ if user["role"] not in ui.SETUP_AREAS:
     st.stop()
 
 st.title("Setups")
-st.caption("Add and change employees, departments and materials. Jobs, tasks and assignments are on the Jobs & tasks page.")
+st.caption("Add and change employees, departments, materials and the shop layout. Jobs, tasks and assignments are on the Jobs & tasks page.")
 
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
@@ -252,4 +253,4 @@ def materials_area():
                 st.rerun()
 
 
-{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area}[area]()
+{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area, "Shop layout": shop_layout_area}[area]()

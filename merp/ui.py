@@ -556,7 +556,7 @@ def close_detail(key: str) -> None:
 
 
 # Which Setups sections each role may open, and the list key each section uses.
-SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials"]}
+SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials", "Shop layout"]}
 SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat"}
 
 

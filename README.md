@@ -32,7 +32,7 @@ Sign-in now also records the last sign-in and locks an account for 10 minutes af
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
 
 ## Shop layout
-The **Shop layout** tab (menu: Work; every role can open it) is a diagram editor for the plan of the fabrication shop.
+**Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
 - **Starting point:** the old drawing MMF-SSL rev. A (2025-07-31, scale 1/16" = 1'-0"), without its sheet frame, ruler, title block, revisions table and compass.
   The 44 machines and storage areas of the drawing are shapes (rectangles, the two TEMPORARY STORAGE areas are L-shaped) with their names; the walls, doors,
   bay letters, paving, parking and the names of rooms stay as the fixed background drawing (not editable yet).
@@ -40,7 +40,8 @@ The **Shop layout** tab (menu: Work; every role can open it) is a diagram editor
   type its width / height / position in feet, turn its text 90 degrees, add a rectangle, duplicate, delete, undo and revert. **Save** keeps the plan for
   everybody (nothing is saved while you drag, so nothing reloads the page); the status next to it says *Unsaved changes* / *Saved*.
   *Back to the original drawing* (under the plan) throws the saved plan away.
-- **Everybody else** sees the saved plan and can only move and zoom (drag, scroll or pinch, the Fit button or a double-click on the background).
+- Zoom and move: drag the background, scroll or pinch, the Fit button or a double-click on the background. A view of the saved plan for everybody comes
+  later, with the material locations.
 - The feet are calculated from the drawing's scale (1/16" = 1 ft) and are **not checked against the real building yet**.
 - Stored in the table `shop_layout` (one row: the shapes as JSON; no row = the original shapes). The drawing is `assets/shop_layout_bg.svg`, the original
   shapes `assets/shop_layout_shapes.json`, both made from `assets/source/shop_station_layout_rev_A.pdf` by `python tools/build_shop_layout.py`
@@ -62,4 +63,4 @@ same `[database]` block in the app's Secrets.
 ## Layout
 - `app.py` – login + role-based navigation
 - `merp/` – `db.py` (connection), `auth.py`, `services.py` (business logic), `schema.sql`
-- `views/` – one file per page (`accounts.py`: the admin's account control; `shop_layout.py`: the shop plan editor)
+- `views/` – one file per page (`accounts.py`: the admin's account control; `merp/shop_layout_ui.py`: the shop plan editor, drawn by Setups)
