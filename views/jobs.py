@@ -155,7 +155,7 @@ def add_task_dialog(job_id: int):
                              format_func=lambda i: f"{emp_name[i]} ({util.nn(emp_dept.get(i)) or 'no department'})",
                              help="Optional. Unassigned tasks appear in the department queue.")
         existing = db.df("SELECT id, sequence, name FROM tasks WHERE job_id = :j ORDER BY sequence", j=int(job_id))
-        prereqs = st.multiselect("Must be finished first", existing["id"].tolist(),
+        prereqs = st.multiselect("Prerequisites", existing["id"].tolist(),
                                  format_func=dict(zip(existing["id"], existing["sequence"].astype(str) + ". " + existing["name"])).get,
                                  key=f"nt_pre_{job_id}", disabled=existing.empty,
                                  help="Optional. This task cannot be started until every task chosen here is completed.")
@@ -189,7 +189,7 @@ def edit_task_dialog(t):
         hours = c3.number_input("Time allocated (hours)", min_value=0.0, step=0.5, value=float(util.nn(t["estimated_hours"]) or 0))
         earlier = db.df("SELECT id, sequence, name FROM tasks WHERE job_id = :j AND sequence < :s ORDER BY sequence",
                         j=int(t["job_id"]), s=int(t["sequence"]))
-        prereqs = st.multiselect("Must be finished first", earlier["id"].tolist(),
+        prereqs = st.multiselect("Prerequisites", earlier["id"].tolist(),
                                  default=[int(i) for i in t["prereq_ids"] if int(i) in set(earlier["id"])],
                                  format_func=dict(zip(earlier["id"], earlier["sequence"].astype(str) + ". " + earlier["name"])).get,
                                  disabled=earlier.empty,
