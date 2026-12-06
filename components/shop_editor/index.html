@@ -80,7 +80,7 @@ function setHeight() {
   var ph = 800; try { ph = window.parent.innerHeight || ph; } catch (e) { ph = window.screen.availHeight || ph; }
   var narrow = window.innerWidth <= 720, h;
   if (narrow) h = Math.max(300, Math.round(ph * 0.55)) + 50 + (editable && byId(sel) ? 330 : 0);
-  else h = Math.max(420, ph - 260);
+  else h = Math.max(420, ph - 330);
   document.getElementById("main").style.minHeight = "0";
   send("streamlit:setFrameHeight", { height: h });
 }

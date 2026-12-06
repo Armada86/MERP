@@ -14,7 +14,6 @@ st.logo("assets/logo-mark-white.png", size="large")
 PAGES = {
     "overview": st.Page("views/overview.py", title="Overview", icon=":material/dashboard:",
                         default=user["role"] != "operator"),
-    "shop_layout": st.Page("views/shop_layout.py", title="Shop layout", icon=":material/map:"),
     "jobs": st.Page("views/jobs.py", title="Jobs & tasks", icon=":material/assignment:"),
     "my_tasks": st.Page("views/my_tasks.py", title="My work", icon=":material/construction:",
                         default=user["role"] == "operator"),
@@ -26,11 +25,11 @@ PAGES = {
 }
 # The menu has two groups: what you do all day, and the reference lists behind it.
 MENU = {
-    "admin": {"Work": ["overview", "jobs", "my_tasks", "shop_layout"],
+    "admin": {"Work": ["overview", "jobs", "my_tasks"],
               "Reference": ["employees", "departments", "materials", "setups", "accounts"]},
-    "supervisor": {"Work": ["overview", "jobs", "my_tasks", "shop_layout"],
+    "supervisor": {"Work": ["overview", "jobs", "my_tasks"],
                    "Reference": ["employees", "departments", "materials"]},
-    "operator": {"": ["my_tasks", "shop_layout"]},
+    "operator": {"": ["my_tasks"]},
 }
 
 st.session_state["_last_run"] = time.time()
