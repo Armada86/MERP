@@ -173,6 +173,19 @@ body:has([data-testid="stDialog"]) [data-testid="stPopoverBody"]:not([data-testi
 .jt-head { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; flex-wrap: wrap; }
 .jt-name { font-weight: 700; font-size: 1.1rem; }
 .jt-meta { color: var(--muted); font-size: .88rem; margin: .1rem 0 .4rem; }
+/* ---- tree view of jobs and tasks ------------------------------------------------ */
+ul.tree, ul.tree ul { list-style: none; margin: 0; padding: 0; }
+ul.tree ul { margin-left: 1.1rem; padding-left: 1rem; border-left: 2px solid var(--line, #C9D1D6); }
+ul.tree li { position: relative; margin: .35rem 0; }
+ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.05rem; width: .9rem; border-top: 2px solid var(--line, #C9D1D6); }
+.tr-node { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .6rem; padding: .35rem .6rem;
+  background: #fff; border: 1px solid var(--line, #C9D1D6); border-left: 4px solid var(--steel); border-radius: 4px; }
+.tr-node.s-in_progress { border-left-color: var(--bronze); } .tr-node.s-paused { border-left-color: var(--purple); }
+.tr-node.s-blocked { border-left-color: var(--oxide); } .tr-node.s-completed { border-left-color: var(--blue); background: #F3F6FA; }
+.tr-node.waits { border-style: dashed; border-left-style: solid; }
+.tr-name { font-weight: 700; } .tr-meta { color: var(--muted); font-size: .85rem; }
+.tr-wait { color: var(--oxide); font-size: .85rem; font-weight: 600; } .tr-also { color: var(--muted); font-size: .8rem; font-style: italic; }
+@media (max-width: 760px) { ul.tree ul { margin-left: .5rem; padding-left: .6rem; } ul.tree ul > li::before { left: -.6rem; width: .5rem; } }
 .detail-title { font-weight: 800; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.6rem; line-height: 1.15; margin: 0; }
 .detail-sub { color: var(--muted); margin: .1rem 0 .3rem; }
 .sec { font-weight: 700; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.25rem; margin: 1.1rem 0 .4rem; }

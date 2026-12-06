@@ -210,6 +210,72 @@ def edit_task_dialog(t):
 
 
 # ------------------------------------------------------------------------------ list
+def tree_node(t, kids, by_id) -> str:
+    """One task as a tree line, followed by the tasks that wait for it."""
+    people = ", ".join(emp_name.get(int(i), "inactive employee") for i in t["assignee_ids"]) or "Unassigned"
+    due_t = util.nn(t["due_date"])
+    meta = " · ".join([ui.e(t["department"]), ui.e(people)] + ([f"Due {due_t:%b %d}"] if due_t else []))
+    waiting = list(t["waiting_on"]) if t["status"] != "completed" else []
+    extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
+    html = (f'<li><div class="tr-node s-{t["status"]}{" waits" if waiting else ""}">'
+            f'<span class="tr-name">{t["sequence"]}. {ui.e(t["name"])}</span>{ui.chip(t["status"])}'
+            f'<span class="tr-meta">{meta}</span>'
+            + (f'<span class="tr-wait">Waiting for: {ui.e(", ".join(waiting))}</span>' if waiting else "")
+            + (f'<span class="tr-also">Also after: {ui.e(", ".join(extra))}</span>' if extra else "")
+            + "</div>")
+    if kids.get(t["id"]):
+        html += "<ul>" + "".join(tree_node(k, kids, by_id) for k in kids[t["id"]]) + "</ul>"
+    return html + "</li>"
+
+
+def tree_view():
+    """Every job as a collapsed title; open one to see its tasks, nested under the tasks they wait for."""
+    if st.button("Add job", key="tree_add_job", icon=":material/add:", type="primary"):
+        ui.show_dialog(new_job_dialog)
+    if jobs.empty:
+        ui.empty_state("No jobs yet", "Add the first job to get started.")
+        return
+    all_tasks = db.df("""
+        SELECT t.id, t.job_id, t.sequence, t.name, t.status, t.due_date, d.name AS department,
+               COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
+               COALESCE((SELECT array_agg(p.prerequisite_id) FROM task_prerequisites p WHERE p.task_id = t.id), '{}') AS prereq_ids,
+               COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
+                         JOIN tasks pt ON pt.id = p.prerequisite_id
+                         WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
+        FROM tasks t JOIN departments d ON d.id = t.department_id ORDER BY t.job_id, t.sequence""")
+    for j in jobs.to_dict("records"):
+        title = " · ".join(x for x in [j["job_number"], util.nn(j["title"])] if x)
+        with st.expander(title, icon=":material/account_tree:"):
+            jt = all_tasks[all_tasks["job_id"] == j["id"]].to_dict("records")
+            head = [ui.chip("empty" if not jt and j["status"] == "pending" else j["status"]), ui.prio_html(j["priority"]),
+                    f"{int(j['done'])} of {int(j['tasks'])} tasks done"]
+            st.html(" &nbsp; ".join(head))
+            if not jt:
+                st.caption("No tasks yet.")
+            else:
+                by_id = {t["id"]: t for t in jt}
+                kids: dict = {}
+                roots = []
+                for t in jt:
+                    pres = [i for i in t["prereq_ids"] if i in by_id]
+                    t["parent"] = max(pres, key=lambda i: by_id[i]["sequence"]) if pres else None
+                    (kids.setdefault(t["parent"], []) if t["parent"] else roots).append(t)
+                st.html('<ul class="tree">' + "".join(tree_node(t, kids, by_id) for t in roots) + "</ul>")
+            if st.button("Open job", key=f"tree_open_{j['id']}", icon=":material/open_in_new:"):
+                ui.open_item("job", int(j["id"]))
+                st.rerun()
+
+
+at_list = ss.get("job_forced") is None and ss.get("job_mode") is None
+if at_list:
+    # The widget disappears while a job is open, so the choice is remembered separately.
+    view = st.segmented_control("View", ["Blocks", "Tree"], default=ss.get("_job_view", "Blocks"), key="job_view",
+                                label_visibility="collapsed") or "Blocks"
+    ss["_job_view"] = view
+    if view == "Tree":
+        tree_view()
+        st.stop()
+
 job_id, mode = ui.master_detail(
     "job", jobs, jobs["id"], ui.job_columns(),
     actions={"add": ("Add job", lambda: ui.show_dialog(new_job_dialog))},
