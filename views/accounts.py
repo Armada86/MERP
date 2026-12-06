@@ -38,8 +38,9 @@ rows["status"] = rows.apply(status, axis=1)
 st.dataframe(pd.DataFrame({
     "Full name": rows["full_name"], "Username": rows["username"], "Role": rows["role"].str.capitalize(),
     "Department": rows["department"].fillna(""), "Status": rows["status"], "Assigned tasks": rows["tasks"].astype(int),
-    "Created": rows["created_at"].dt.strftime("%Y-%m-%d"),
-    "Last sign-in": rows["last_login"].dt.strftime("%Y-%m-%d %H:%M").fillna("never")}),
+    "Created": rows["created_at"].map(lambda t: "" if pd.isna(t) else t.strftime("%Y-%m-%d")),
+    # (map, not .dt: while nobody has signed in yet the column is all empty and pandas does not treat it as dates)
+    "Last sign-in": rows["last_login"].map(lambda t: "never" if pd.isna(t) else t.strftime("%Y-%m-%d %H:%M"))}),
     hide_index=True, width="stretch")
 
 labels = {int(r["id"]): f"{r['username']} ({r['full_name']})" for _, r in rows.iterrows()}
