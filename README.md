@@ -23,11 +23,12 @@ The **Accounts** page (menu: Reference > Accounts) gives the admin the same acco
 - **unlock** an account that was locked after 5 wrong passwords (it unlocks by itself after 10 minutes anyway);
 - **set a new password**: the person must choose their own at the next sign-in (passwords are stored only as bcrypt hashes, nobody can read them);
 - **change name, role and department** (not your own role, so there is always an admin);
+- **add an account** (button *Add account*): an **office account** for a manager or another administrator who signs in to monitor the app and is not a person of the shop floor. The admin types the full name, username, e-mail, designation (position), role (Administrator, or Supervisor: jobs, tasks and materials but no Setups or Accounts) and a password; by default the person has to choose their own password at the first sign-in. Office accounts have no department, are not assigned to tasks and are not listed under Employees (Setups > Employees, the Employees page and the task assignment lists show shop-floor people only). E-mail and designation can be changed later in the same page;
 - **delete an account** after a second question (task assignments go with it; not your own account).
 
 In Setups > Employees an employee has only the full name, role and department (plus the initial password when the person is added); every later password change, switching off, unlocking and deleting is on the Accounts page only.
 
-Unlike NestoCAM, nobody registers on their own in MERP (the admin adds people in Setups > Employees), so there is no approval step, e-mail or G-code switch.
+Unlike NestoCAM, nobody registers on their own in MERP: the sign-in page has no create-account button, and every account is added by an administrator (shop-floor people in Setups > Employees, office accounts on the Accounts page), so there is no approval step. The e-mail is only stored (MERP sends no e-mail) and there is no G-code switch.
 Sign-in now also records the last sign-in and locks an account for 10 minutes after 5 wrong passwords. New columns on `employees` (`must_change`,
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
 

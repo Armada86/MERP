@@ -10,6 +10,7 @@ emps = db.df("""
     SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id,
            d.name AS department, e.active
     FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+    WHERE e.shop_floor
     ORDER BY e.active DESC, e.full_name""")
 dept_name = dict(zip(*[db.df("SELECT id, name FROM departments")[c] for c in ("id", "name")])) | {None: "No department"}
 
