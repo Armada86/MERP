@@ -24,6 +24,10 @@ ALTER TABLE employees ADD COLUMN IF NOT EXISTS must_change BOOLEAN NOT NULL DEFA
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS last_login TIMESTAMPTZ;
+-- office accounts (managers, administrators who only monitor): not people of the shop floor, so they are not listed as employees or assigned to tasks
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS designation TEXT NOT NULL DEFAULT '';
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS shop_floor BOOLEAN NOT NULL DEFAULT TRUE;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_employee_no ON employees(employee_no);
 
 CREATE TABLE IF NOT EXISTS raw_materials (

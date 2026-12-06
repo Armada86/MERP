@@ -18,7 +18,7 @@ mats = db.df("SELECT id, name, unit FROM raw_materials ORDER BY name")
 dept_name = dict(zip(depts["id"], depts["name"]))
 mat_label = {r.id: f"{r.name} ({r.unit})" for r in mats.itertuples()}
 label_to_mat = {v: k for k, v in mat_label.items()}
-emps = db.df("SELECT id, full_name, role, department_id FROM employees WHERE active ORDER BY full_name")
+emps = db.df("SELECT id, full_name, role, department_id FROM employees WHERE active AND shop_floor ORDER BY full_name")
 emp_name = dict(zip(emps["id"], emps["full_name"]))
 emp_dept = dict(zip(emps["id"], emps["department_id"].map(dept_name)))
 

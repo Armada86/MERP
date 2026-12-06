@@ -33,6 +33,7 @@ def employees_area():
         SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id,
                d.name AS department, e.active
         FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+        WHERE e.shop_floor          -- office accounts are on the Accounts page
         ORDER BY e.active DESC, e.full_name""")
     depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
     dept_ids = [None] + depts["id"].tolist()

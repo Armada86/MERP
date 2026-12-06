@@ -1,8 +1,12 @@
-"""Accounts: the administrator's view of every sign-in account (same options as the Accounts window in NestoCAM).
+"""Accounts: the administrator's view of every sign-in account (same options as the Accounts window in NestoCAM) and the only place where an
+office account (a manager or another administrator who monitors the app, not a person of the shop floor) is added.
 
 Who can sign in, when they last did, switch an account off or on, unlock it after wrong passwords, set a temporary password
 (the person must choose their own at the next sign-in), change name / role / department, delete an account.
-New accounts are still added in Setups > Employees; nobody can register on their own, so there is no approval step."""
+Shop-floor people are still added in Setups > Employees. Nobody can register on their own: there is no create-account button on the sign-in page,
+so there is no approval step either."""
+import re
+
 import pandas as pd
 import streamlit as st
 
@@ -19,7 +23,7 @@ st.caption("Who can sign in. Switch accounts off, unlock them, set a new passwor
 
 ss = st.session_state
 rows = db.df("""
-    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id, d.name AS department, e.active,
+    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id, d.name AS department, e.active, e.email, e.designation, e.shop_floor,
            e.must_change, (e.locked_until > now()) AS locked, e.last_login, e.created_at,
            (SELECT count(*) FROM task_assignments a WHERE a.employee_id = e.id) AS tasks
     FROM employees e LEFT JOIN departments d ON d.id = e.department_id
@@ -35,8 +39,72 @@ def status(r) -> str:
 
 
 rows["status"] = rows.apply(status, axis=1)
+
+USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,31}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ROLE_LABEL = {"admin": "Administrator", "supervisor": "Supervisor", "operator": "Operator"}
+
+
+def account_problems(name, username, email, password=None, password2=None, exclude_id=None) -> list[str]:
+    """What is wrong with the details of an account (an empty list = fine). The password is only checked for a new account."""
+    out = []
+    if not name.strip():
+        out.append("Enter the full name.")
+    if username is not None:
+        if not USERNAME_RE.match(username):
+            out.append("The username must be 3 to 32 characters: letters, digits, dot, dash or underscore, no spaces, starting with a letter or digit.")
+        elif db.scalar("SELECT EXISTS (SELECT 1 FROM employees WHERE lower(username) = :u)", u=username):
+            out.append("This username is already taken.")
+    if email and not EMAIL_RE.match(email):
+        out.append("The e-mail address does not look right.")
+    elif email and db.scalar("SELECT EXISTS (SELECT 1 FROM employees WHERE lower(email) = :e AND id IS DISTINCT FROM :i)", e=email.lower(), i=exclude_id):
+        out.append("Another account already has this e-mail address.")
+    if password is not None:
+        out += auth.password_problems(password)
+        if password != password2:
+            out.append("The two passwords are not the same.")
+        if username and password.lower() == username:
+            out.append("The password cannot be the username.")
+    return out
+
+
+@st.dialog("Add an account")
+def add_dialog():
+    """An office account: a manager or another administrator who signs in to monitor the app. It has no department and is not assigned to tasks."""
+    st.caption("For people who are not on the shop floor. They sign in with the username and password you set here.")
+    with st.form("acc_add_form", border=False):
+        a, b = st.columns(2)
+        name = a.text_input("Full name", max_chars=80)
+        username = b.text_input("Username", max_chars=32, help="Letters, digits, dot, dash or underscore. They type it to sign in.")
+        email = a.text_input("E-mail", max_chars=120)
+        designation = b.text_input("Designation", max_chars=80, help="Their position, for example Plant Manager.")
+        role = a.selectbox("Role", ["admin", "supervisor"], format_func=ROLE_LABEL.get,
+                           help="Administrator: everything, including Setups and Accounts. Supervisor: jobs, tasks and materials, no Setups or Accounts.")
+        pw = b.text_input("Password (at least 8 characters)", type="password")
+        pw2 = a.text_input("Confirm password", type="password")
+        must = st.checkbox("They must choose their own password the first time they sign in", value=True)
+        go = st.form_submit_button("Add the account", type="primary", width="stretch")
+    if go:
+        name, username, email = name.strip(), username.strip().lower(), email.strip()
+        problems = account_problems(name, username, email, pw, pw2)
+        for p in problems:
+            st.error(p)
+        if not problems:
+            new_id = db.scalar(
+                "INSERT INTO employees (full_name, username, email, designation, password_hash, role, shop_floor, must_change) "
+                "VALUES (:n, :u, :e, :d, :p, :r, FALSE, :m) RETURNING id",
+                n=name, u=username, e=email, d=designation.strip(), p=auth.hash_password(pw), r=role, m=must)
+            ss["acc_pick_pending"] = int(new_id)
+            ss["acc_msg"] = f"The account {username} was added."
+            live.release()
+            st.rerun()
+
+
+if st.button("Add account", icon=":material/person_add:", type="primary", key="acc_add"):
+    ui.show_dialog(add_dialog)
 st.dataframe(pd.DataFrame({
-    "Full name": rows["full_name"], "Username": rows["username"], "Role": rows["role"].str.capitalize(),
+    "Full name": rows["full_name"], "Username": rows["username"], "Designation": rows["designation"], "E-mail": rows["email"],
+    "Type": rows["shop_floor"].map({True: "Shop floor", False: "Office"}), "Role": rows["role"].map(ROLE_LABEL),
     "Department": rows["department"].fillna(""), "Status": rows["status"], "Assigned tasks": rows["tasks"].astype(int),
     "Created": rows["created_at"].map(lambda t: "" if pd.isna(t) else t.strftime("%Y-%m-%d")),
     # (map, not .dt: while nobody has signed in yet the column is all empty and pandas does not treat it as dates)
@@ -100,17 +168,25 @@ with right:
         dept_name[cur_dept] = u["department"]
     with st.form(f"acc_edit_{pick}", border=False):
         name = st.text_input("Full name", value=u["full_name"], key=f"acc_name_{pick}", max_chars=80)
-        role = st.selectbox("Role", auth.ROLES, index=auth.ROLES.index(u["role"]), format_func=str.capitalize,
+        email = st.text_input("E-mail", value=u["email"], key=f"acc_email_{pick}", max_chars=120)
+        desig = st.text_input("Designation", value=u["designation"], key=f"acc_desig_{pick}", max_chars=80)
+        roles = auth.ROLES if u["shop_floor"] else ["admin", "supervisor"]          # an office account has no tasks, so no operator role
+        role = st.selectbox("Role", roles, index=roles.index(u["role"]) if u["role"] in roles else 0, format_func=ROLE_LABEL.get,
                             key=f"acc_role_{pick}", disabled=mine, help="You cannot change your own role." if mine else None)
-        dept = st.selectbox("Department", dept_ids, index=dept_ids.index(cur_dept), format_func=dept_name.get, key=f"acc_dept_{pick}")
+        if u["shop_floor"]:
+            dept = st.selectbox("Department", dept_ids, index=dept_ids.index(cur_dept), format_func=dept_name.get, key=f"acc_dept_{pick}")
+        else:
+            dept = None
+            st.caption("An office account: no department, not assigned to tasks.")
         save = st.form_submit_button("Save the changes", icon=":material/save:", width="stretch")
     if save:
-        if not name.strip():
-            st.error("Enter the full name.")
-        else:
-            db.run("UPDATE employees SET full_name = :n, role = :r, department_id = :d WHERE id = :i",
-                   n=name.strip(), r=u["role"] if mine else role, d=dept, i=int(pick))
-            ss["acc_pick_pending"] = f"{pick}"
+        problems = account_problems(name, None, email.strip(), exclude_id=int(pick))
+        for p in problems:
+            st.error(p)
+        if not problems:
+            db.run("UPDATE employees SET full_name = :n, role = :r, department_id = :d, email = :e, designation = :g WHERE id = :i",
+                   n=name.strip(), r=u["role"] if mine else role, d=dept, e=email.strip(), g=desig.strip(), i=int(pick))
+            ss["acc_pick_pending"] = int(pick)
             ss["acc_msg"] = f"The details of {u['username']} were saved."
             st.rerun()
 
