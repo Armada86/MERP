@@ -1,0 +1,471 @@
+{
+ "view": [
+  120,
+  148,
+  2395,
+  1203
+ ],
+ "ft_per_pt": 0.2222222222222222,
+ "shapes": [
+  {
+   "x": 700.1,
+   "y": 442.6,
+   "w": 115.1,
+   "h": 71.8,
+   "label": "PAINT BOOTH",
+   "rot": false,
+   "id": "m1"
+  },
+  {
+   "x": 826.4,
+   "y": 442.6,
+   "w": 70.1,
+   "h": 35.9,
+   "label": "ROLLING MACHINE",
+   "rot": false,
+   "id": "m2"
+  },
+  {
+   "x": 907.8,
+   "y": 442.6,
+   "w": 92.5,
+   "h": 35.9,
+   "label": "HAND SANDING MACHINE",
+   "rot": false,
+   "id": "m3"
+  },
+  {
+   "x": 1011.6,
+   "y": 442.6,
+   "w": 58.9,
+   "h": 35.9,
+   "label": "SANDING MACHINE",
+   "rot": false,
+   "id": "m4"
+  },
+  {
+   "x": 1081.8,
+   "y": 442.6,
+   "w": 320.2,
+   "h": 71.8,
+   "label": "WELDING / FITTING / ASSEMBLY STATION",
+   "rot": false,
+   "id": "m5"
+  },
+  {
+   "x": 1459.6,
+   "y": 442.6,
+   "w": 35.0,
+   "h": 30.2,
+   "label": "DRILL",
+   "rot": false,
+   "id": "m6"
+  },
+  {
+   "x": 1517.0,
+   "y": 453.7,
+   "w": 219.0,
+   "h": 94.4,
+   "label": "PAINT ENCLOSURE",
+   "rot": false,
+   "id": "m7"
+  },
+  {
+   "x": 1747.3,
+   "y": 453.7,
+   "w": 81.4,
+   "h": 47.3,
+   "label": "ROLLING MACHINE",
+   "rot": false,
+   "id": "m8"
+  },
+  {
+   "x": 700.0,
+   "y": 586.1,
+   "w": 115.2,
+   "h": 143.5,
+   "label": "ADDITIONAL STORAGE",
+   "rot": false,
+   "id": "m9"
+  },
+  {
+   "x": 1184.3,
+   "y": 616.3,
+   "w": 80.0,
+   "h": 30.2,
+   "label": "HORIZ. SAW MACHINE",
+   "rot": false,
+   "id": "m10"
+  },
+  {
+   "x": 951.5,
+   "y": 657.8,
+   "w": 47.6,
+   "h": 71.8,
+   "label": "CNC BRAKE PRESS",
+   "rot": true,
+   "id": "m11"
+  },
+  {
+   "x": 1079.2,
+   "y": 657.8,
+   "w": 47.6,
+   "h": 71.8,
+   "label": "BRAKE PRESS",
+   "rot": true,
+   "id": "m12"
+  },
+  {
+   "x": 1206.8,
+   "y": 657.8,
+   "w": 57.5,
+   "h": 30.2,
+   "label": "LATHE MACHINE",
+   "rot": false,
+   "id": "m13"
+  },
+  {
+   "x": 1368.2,
+   "y": 657.8,
+   "w": 160.1,
+   "h": 71.8,
+   "label": "CNC ROUTER MACHINE",
+   "rot": false,
+   "id": "m14"
+  },
+  {
+   "x": 1609.7,
+   "y": 657.8,
+   "w": 224.8,
+   "h": 71.8,
+   "label": "TEMPORARY STORAGE",
+   "rot": false,
+   "box": [
+    0,
+    0,
+    0.62,
+    1
+   ],
+   "pts": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0
+    ],
+    [
+     0.638,
+     1.0
+    ],
+    [
+     0.638,
+     0.3428
+    ],
+    [
+     1.0,
+     0.3428
+    ],
+    [
+     1.0,
+     0.0
+    ]
+   ],
+   "id": "m15"
+  },
+  {
+   "x": 906.5,
+   "y": 699.4,
+   "w": 35.0,
+   "h": 30.2,
+   "label": "SAW",
+   "rot": false,
+   "id": "m16"
+  },
+  {
+   "x": 1010.3,
+   "y": 699.4,
+   "w": 57.6,
+   "h": 30.2,
+   "label": "SHEAR MACHINE",
+   "rot": false,
+   "id": "m17"
+  },
+  {
+   "x": 1138.0,
+   "y": 699.4,
+   "w": 57.6,
+   "h": 30.2,
+   "label": "MILLING MACHINE",
+   "rot": false,
+   "id": "m18"
+  },
+  {
+   "x": 1206.8,
+   "y": 699.4,
+   "w": 57.5,
+   "h": 30.2,
+   "label": "MILLING MACHINE",
+   "rot": false,
+   "id": "m19"
+  },
+  {
+   "x": 1299.5,
+   "y": 699.4,
+   "w": 57.5,
+   "h": 30.2,
+   "label": "MILLING MACHINE",
+   "rot": false,
+   "id": "m20"
+  },
+  {
+   "x": 1764.4,
+   "y": 693.7,
+   "w": 70.1,
+   "h": 35.9,
+   "label": "ROLLING MACHINE",
+   "rot": false,
+   "id": "m21"
+  },
+  {
+   "x": 364.9,
+   "y": 797.2,
+   "w": 100.4,
+   "h": 143.5,
+   "label": "WATERJET MACHINE",
+   "rot": false,
+   "id": "m22"
+  },
+  {
+   "x": 476.6,
+   "y": 797.2,
+   "w": 338.5,
+   "h": 71.9,
+   "label": "BEAMLINE MACHINE",
+   "rot": false,
+   "id": "m23"
+  },
+  {
+   "x": 826.4,
+   "y": 797.2,
+   "w": 35.0,
+   "h": 30.2,
+   "label": "DRILL",
+   "rot": false,
+   "id": "m24"
+  },
+  {
+   "x": 883.9,
+   "y": 797.2,
+   "w": 35.0,
+   "h": 30.2,
+   "label": "DRILL",
+   "rot": false,
+   "id": "m25"
+  },
+  {
+   "x": 930.2,
+   "y": 797.2,
+   "w": 115.1,
+   "h": 35.9,
+   "label": "SAND BELT MACHINE",
+   "rot": false,
+   "id": "m26"
+  },
+  {
+   "x": 1056.6,
+   "y": 797.2,
+   "w": 483.0,
+   "h": 71.9,
+   "label": "WELDING / FITTING / ASSEMBLY STATIONS",
+   "rot": false,
+   "id": "m27"
+  },
+  {
+   "x": 1585.9,
+   "y": 797.2,
+   "w": 184.0,
+   "h": 71.9,
+   "label": "WELDING / FITTING / ASSEMBLY STATIONS",
+   "rot": false,
+   "id": "m28"
+  },
+  {
+   "x": 1779.4,
+   "y": 797.2,
+   "w": 92.5,
+   "h": 35.9,
+   "label": "SAW MACHINE",
+   "rot": false,
+   "id": "m29"
+  },
+  {
+   "x": 826.4,
+   "y": 838.7,
+   "w": 35.0,
+   "h": 30.4,
+   "label": "IRON WORK",
+   "rot": false,
+   "id": "m30"
+  },
+  {
+   "x": 476.6,
+   "y": 880.2,
+   "w": 112.4,
+   "h": 22.6,
+   "label": "SAW MACHINE",
+   "rot": false,
+   "id": "m31"
+  },
+  {
+   "x": 600.4,
+   "y": 880.2,
+   "w": 112.4,
+   "h": 22.6,
+   "label": "SAW MACHINE",
+   "rot": false,
+   "id": "m32"
+  },
+  {
+   "x": 364.9,
+   "y": 1012.4,
+   "w": 66.7,
+   "h": 71.8,
+   "label": "STOCK RACKS",
+   "rot": false,
+   "id": "m33"
+  },
+  {
+   "x": 442.8,
+   "y": 1012.4,
+   "w": 78.0,
+   "h": 71.8,
+   "label": "SHEAR MACHINE",
+   "rot": false,
+   "id": "m34"
+  },
+  {
+   "x": 532.1,
+   "y": 1012.4,
+   "w": 66.7,
+   "h": 71.8,
+   "label": "STOCK RACKS",
+   "rot": false,
+   "id": "m35"
+  },
+  {
+   "x": 610.1,
+   "y": 1012.4,
+   "w": 205.1,
+   "h": 71.8,
+   "label": "LASER MACHINE",
+   "rot": false,
+   "id": "m36"
+  },
+  {
+   "x": 826.4,
+   "y": 1012.4,
+   "w": 66.7,
+   "h": 71.8,
+   "label": "STOCK RACKS",
+   "rot": false,
+   "id": "m37"
+  },
+  {
+   "x": 904.3,
+   "y": 1012.4,
+   "w": 133.4,
+   "h": 71.8,
+   "label": "BEAM STORAGE",
+   "rot": false,
+   "id": "m38"
+  },
+  {
+   "x": 1049.0,
+   "y": 1012.4,
+   "w": 66.7,
+   "h": 71.8,
+   "label": "BENDING MACHINE",
+   "rot": false,
+   "id": "m39"
+  },
+  {
+   "x": 1127.0,
+   "y": 1012.4,
+   "w": 66.7,
+   "h": 71.8,
+   "label": "WELDING / FITTING / ASSEMBLY STATION",
+   "rot": false,
+   "id": "m40"
+  },
+  {
+   "x": 1241.9,
+   "y": 1012.4,
+   "w": 249.6,
+   "h": 71.8,
+   "label": "WELDING / FITTING / ASSEMBLY STATIONS",
+   "rot": false,
+   "id": "m41"
+  },
+  {
+   "x": 1620.6,
+   "y": 1001.2,
+   "w": 258.2,
+   "h": 83.0,
+   "label": "TEMPORARY STORAGE",
+   "rot": false,
+   "box": [
+    0,
+    0,
+    0.62,
+    1
+   ],
+   "pts": [
+    [
+     1.0,
+     0.4321
+    ],
+    [
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0
+    ],
+    [
+     0.5437,
+     1.0
+    ],
+    [
+     0.5437,
+     0.4321
+    ]
+   ],
+   "id": "m42"
+  },
+  {
+   "x": 1502.8,
+   "y": 1048.3,
+   "w": 66.7,
+   "h": 35.9,
+   "label": "ELECTRODE STORAGE",
+   "rot": false,
+   "id": "m43"
+  },
+  {
+   "x": 1812.1,
+   "y": 1048.3,
+   "w": 66.7,
+   "h": 35.9,
+   "label": "WELDING CONSUM.",
+   "rot": false,
+   "id": "m44"
+  }
+ ]
+}
