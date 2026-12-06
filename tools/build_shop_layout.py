@@ -4,7 +4,7 @@
 
 Writes  assets/shop_layout_bg.svg     the part of the drawing that is not edited (walls, doors, paving, text of rooms ...), cropped
         assets/shop_layout_shapes.json the machines / storage areas as shapes (x, y, w, h in drawing points, label, rotated text)
-The sheet frame with its ruler, the title block, the revisions table and the compass are left out on purpose. The labels of the machines are
+The sheet frame with its ruler, the title block, the revisions table and the compass are left out on purpose, and so is everything outside the building (see BUILDING). The labels of the machines are
 typed in LABELS below: the PDF has no text, only outlines of letters (which are removed from the background where a shape has its label)."""
 import json
 import re
@@ -33,6 +33,9 @@ LABELS = {
 }
 # parts of the old drawing that are left out: (x1, y1, x2, y2) in preview pixels; what lies inside is removed
 CUT = [(1580, 1080, 2000, 1330), (1690, 30, 2000, 90), (115, 135, 330, 222)]
+# the building: only what lies inside these rectangles (preview pixels) is kept, so the parking lot, the offices, the paving, the road and all the
+# writing outside the walls are left out. The two rectangles are the upper part and the main part of the shop, to the east wall at x = 1525.
+BUILDING = [(514, 316, 1532, 572), (255, 572, 1532, 866)]
 
 
 def to_page(x, y):
@@ -100,10 +103,16 @@ def main():
         s["id"] = f"m{n}"
     shapes.sort(key=lambda s: s["id"][1:].zfill(3))
 
+    def in_building(b, mx=0, my=0):
+        """Is the middle of this box inside the building? mx / my let it stick out a little (the swing of a door goes past the wall line,
+        a letter of BAY DOOR can lie on it)."""
+        cx, cy = (b[0] + b[2]) / 2 / PX, (b[1] + b[3]) / 2 / PX
+        return any(r[0] - mx <= cx <= r[2] + mx and r[1] - my <= cy <= r[3] + my for r in BUILDING)
+
     keep_strokes = []
     for i, s in enumerate(strokes):
         b = bbox(s["pts"])
-        if i in used or any(in_cut(b, c) for c in CUT):
+        if i in used or any(in_cut(b, c) for c in CUT) or not in_building(b, 0, 26):
             continue
         if b[2] < 44 * PX or b[3] < 44 * PX or b[0] > 1965 * PX or b[1] > 1298 * PX:       # the sheet frame with its ruler
             continue
@@ -116,7 +125,7 @@ def main():
             continue
         if any(in_cut(g["bb"], c) for c in CUT):
             continue
-        if g["bb"][2] < 44 * PX or g["bb"][3] < 44 * PX:
+        if g["bb"][2] < 44 * PX or g["bb"][3] < 44 * PX or not in_building(g["bb"], 14, 14) or (g["bb"][0] + g["bb"][2]) / 2 / PX > BUILDING[0][2]:
             continue
         keep_glyphs.append(g)
 

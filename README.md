@@ -49,7 +49,9 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
 **Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
 - **Starting point:** the old drawing MMF-SSL rev. A (2025-07-31, scale 1/16" = 1'-0"), without its sheet frame, ruler, title block, revisions table and compass.
   The 44 machines and storage areas of the drawing are shapes (rectangles, the two TEMPORARY STORAGE areas are L-shaped) with their names; the walls, doors,
-  bay letters, paving, parking and the names of rooms stay as the fixed background drawing (not editable yet).
+  bay letters, the BAY DOOR and RECESSED PIT labels stay as the fixed background drawing (not editable yet).
+  **Only the building is kept:** the parking lot, paving, road, the offices block (and the names of its rooms) and all writing outside the walls are
+  removed. What counts as the building is the list `BUILDING` (two rectangles) in `tools/build_shop_layout.py`.
 - **Administrators** can drag a shape to move it, drag one of its 8 dots to resize it, rename it (the panel on the right, or two quick taps on it),
   type its width / height / position in feet, turn its text 90 degrees, add a rectangle, duplicate, delete, undo and revert. **Save** keeps the plan for
   everybody (nothing is saved while you drag, so nothing reloads the page); the status next to it says *Unsaved changes* / *Saved*.
