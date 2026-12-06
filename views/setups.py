@@ -101,7 +101,7 @@ def employees_area():
         with tab_import:
             st.caption("Reads only column A (employee number) and column B (name). A header row is skipped. "
                        "Employees are added as operators, username = employee number; existing numbers are skipped. "
-                       "Set each person's password afterwards by opening them in the list.")
+                       "Set each person's password afterwards on the Accounts page.")
             up = st.file_uploader("Excel file (.xlsx)", type="xlsx")
             if up:
                 raw = pd.read_excel(up, header=None, usecols=[0, 1], dtype=str).dropna(how="all")
@@ -126,21 +126,15 @@ def employees_area():
             role = b.selectbox("Role", auth.ROLES, index=auth.ROLES.index(row["role"]), format_func=str.capitalize)
             dept = a.selectbox("Department", dept_ids, index=dept_ids.index(cur_dept) if cur_dept in dept_ids else 0,
                                format_func=dept_name.get)
-            new_pw = b.text_input("New password (leave blank to keep the current one)", type="password")
-            active = st.checkbox("Active", bool(row["active"]))
+            st.caption("Passwords, switching an account off, unlocking and deleting are on the Accounts page.")
             if st.form_submit_button("Save changes", type="primary"):
-                if emp_id == user["id"] and (role != "admin" or not active):
-                    st.error("You cannot change your own role or deactivate your own account.")
-                elif new_pw and len(new_pw) < 8:
-                    st.error("The password must be at least 8 characters.")
+                if emp_id == user["id"] and role != "admin":
+                    st.error("You cannot change your own role.")
+                elif not name.strip():
+                    st.error("Enter a full name.")
                 else:
-                    db.run("UPDATE employees SET full_name=:n, role=:r, department_id=:d, active=:a WHERE id=:i",
-                           n=name.strip(), r=role, d=dept, a=active, i=int(emp_id))
-                    if new_pw:
-                        db.run("UPDATE employees SET password_hash=:p WHERE id=:i",
-                               p=auth.hash_password(new_pw), i=int(emp_id))
-                    if new_pw or not active:
-                        auth.revoke_sessions(int(emp_id))      # sign them out on every device
+                    db.run("UPDATE employees SET full_name=:n, role=:r, department_id=:d WHERE id=:i",
+                           n=name.strip(), r=role, d=dept, i=int(emp_id))
                     st.rerun()
 
 

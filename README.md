@@ -25,6 +25,8 @@ The **Accounts** page (menu: Reference > Accounts) gives the admin the same acco
 - **change name, role and department** (not your own role, so there is always an admin);
 - **delete an account** after a second question (task assignments go with it; not your own account).
 
+In Setups > Employees an employee has only the full name, role and department (plus the initial password when the person is added); every later password change, switching off, unlocking and deleting is on the Accounts page only.
+
 Unlike NestoCAM, nobody registers on their own in MERP (the admin adds people in Setups > Employees), so there is no approval step, e-mail or G-code switch.
 Sign-in now also records the last sign-in and locks an account for 10 minutes after 5 wrong passwords. New columns on `employees` (`must_change`,
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
