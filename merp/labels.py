@@ -1,0 +1,55 @@
+"""The barcode label of a skid: one HTML page (the label at its real size, ready for the browser's print dialog and a label printer)."""
+from html import escape
+
+from .barcode import code128_svg
+
+# name -> (width in, height in, base font px, barcode height in)
+SIZES = {
+    "4 × 6 in (portrait)": (4, 6, 17, 1.3),
+    "6 × 4 in (landscape)": (6, 4, 15, 0.95),
+    "4 × 3 in": (4, 3, 12, 0.65),
+    "3 × 2 in": (3, 2, 9, 0.45),
+}
+DEFAULT_SIZE = "4 × 6 in (portrait)"
+PREVIEW_ZOOM = 0.8          # the label is shown smaller on the screen than it is on paper
+
+
+def _row(name: str, value: str) -> str:
+    return f'<div class="r"><span>{escape(name)}</span><b>{escape(value or "")}</b></div>'
+
+
+def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
+    """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, title, task, department, finished_by, date, parts."""
+    w, h, px, bh = SIZES.get(size, SIZES[DEFAULT_SIZE])
+    parts = [p.strip() for p in str(f.get("parts") or "").replace(",", "\n").splitlines() if p.strip()]
+    label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>
+<div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
+<div class="job"><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>
+{_row("PROJECT", f.get("project"))}{_row("TITLE", f.get("title"))}{_row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
+<div class="parts"><span>PART NUMBERS</span><div>{escape(" · ".join(parts))}</div></div></div>"""
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@page{{size:{w}in {h}in;margin:0}}
+*{{box-sizing:border-box}}
+body{{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000;background:#eceff3}}
+.bar{{display:flex;gap:10px;align-items:center;padding:8px 4px}}
+.bar button{{min-height:38px;padding:0 18px;border:0;border-radius:8px;background:#27567f;color:#fff;font:600 15px Arial;cursor:pointer}}
+.bar small{{color:#5b6675;font:13px Arial}}
+.sheet{{padding:4px}}
+.copy{{width:{w}in;height:{h}in;background:#fff;box-shadow:0 1px 6px #0003;zoom:{PREVIEW_ZOOM};page-break-after:always;break-after:page;overflow:hidden}}
+.copy:not(:first-child){{display:none}}
+.label{{width:100%;height:100%;padding:.18in;font-size:{px}px;display:flex;flex-direction:column;gap:.35em}}
+.top{{display:flex;justify-content:space-between;font-size:.62em;font-weight:700;letter-spacing:.05em}}
+.bc svg{{display:block;width:100%;height:100%}}
+.code{{text-align:center;font:700 1.3em "Courier New",monospace;letter-spacing:.18em;margin-top:-.15em}}
+.job{{display:flex;align-items:baseline;gap:.5em;border-top:2px solid #000;padding-top:.25em}}
+.job span{{font-size:.7em;font-weight:700}}.job b{{font-size:2.3em;line-height:1}}
+.r{{display:grid;grid-template-columns:23% 1fr;gap:.4em;align-items:baseline}}
+.r span,.parts span{{font-size:.62em;font-weight:700;color:#444;letter-spacing:.04em}}
+.r b{{font-size:1.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
+.parts{{flex:1;min-height:0;border-top:1px solid #000;padding-top:.25em;overflow:hidden}}
+.parts div{{font-size:1em;font-weight:700;margin-top:.15em;line-height:1.25}}
+@media print{{body{{background:#fff}}.bar{{display:none}}.sheet{{padding:0}}.copy{{zoom:1;box-shadow:none;display:block!important}}}}
+</style></head><body><div class="bar"><button onclick="window.print()">Print</button>
+<small>Choose your label printer and the paper size {w} × {h} in in the print window.{f" {copies} copies." if copies > 1 else ""}</small></div>
+<div class="sheet">{"".join(f'<div class="copy">{label}</div>' for _ in range(max(1, copies)))}</div></body></html>"""
+    return page, int(h * 96 * PREVIEW_ZOOM + 90)

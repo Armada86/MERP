@@ -174,6 +174,19 @@ CREATE TABLE IF NOT EXISTS login_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_login_sessions_employee ON login_sessions(employee_id);
 
+-- who finished a task (printed on the barcode label) and the skids (a pallet of finished parts) that carry a barcode
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_by INTEGER REFERENCES employees(id) ON DELETE SET NULL;
+CREATE TABLE IF NOT EXISTS skids (
+    id           SERIAL PRIMARY KEY,
+    code         TEXT NOT NULL UNIQUE,            -- what the barcode says: SK + 6 digits
+    job_id       INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    task_id      INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    part_numbers TEXT NOT NULL DEFAULT '',
+    created_by   INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_skids_task ON skids(task_id);
+
 -- the shop layout (Shop layout page): the machines / storage areas as shapes; no row = the original drawing
 CREATE TABLE IF NOT EXISTS shop_layout (
     id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
