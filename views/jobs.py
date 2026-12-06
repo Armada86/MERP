@@ -154,6 +154,11 @@ def add_task_dialog(job_id: int):
         ops = st.multiselect("Assign operators", pool["id"].tolist(),
                              format_func=lambda i: f"{emp_name[i]} ({util.nn(emp_dept.get(i)) or 'no department'})",
                              help="Optional. Unassigned tasks appear in the department queue.")
+        existing = db.df("SELECT id, sequence, name FROM tasks WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+        prereqs = st.multiselect("Must be finished first", existing["id"].tolist(),
+                                 format_func=dict(zip(existing["id"], existing["sequence"].astype(str) + ". " + existing["name"])).get,
+                                 key=f"nt_pre_{job_id}", disabled=existing.empty,
+                                 help="Optional. This task cannot be started until every task chosen here is completed.")
         st.caption("Materials needed")
         mat_rows = mat_editor(f"nt_mats_{job_id}", EMPTY_MATS())
         if st.form_submit_button("Add task", type="primary"):
@@ -163,7 +168,7 @@ def add_task_dialog(job_id: int):
                 st.error("The due date is before the start date.")
             else:
                 services.add_task(job_id, name.strip(), desc.strip(), int(dep), start, due_t, hours,
-                                  [int(o) for o in ops], need_from(mat_rows))
+                                  [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs)
                 live.release()
                 st.rerun()
 
@@ -182,6 +187,14 @@ def edit_task_dialog(t):
         start = c1.date_input("Start date", value=util.nn(t["start_date"]))
         due_t = c2.date_input("Due date", value=util.nn(t["due_date"]))
         hours = c3.number_input("Time allocated (hours)", min_value=0.0, step=0.5, value=float(util.nn(t["estimated_hours"]) or 0))
+        earlier = db.df("SELECT id, sequence, name FROM tasks WHERE job_id = :j AND sequence < :s ORDER BY sequence",
+                        j=int(t["job_id"]), s=int(t["sequence"]))
+        prereqs = st.multiselect("Must be finished first", earlier["id"].tolist(),
+                                 default=[int(i) for i in t["prereq_ids"] if int(i) in set(earlier["id"])],
+                                 format_func=dict(zip(earlier["id"], earlier["sequence"].astype(str) + ". " + earlier["name"])).get,
+                                 disabled=earlier.empty,
+                                 help="This task cannot be started until every task chosen here is completed. "
+                                      "Only tasks listed before this one can be chosen.")
         st.caption("Planned materials")
         mats_ed = mat_editor(f"edit_tm_{t['id']}", init)
         if st.form_submit_button("Save task", type="primary"):
@@ -190,7 +203,8 @@ def edit_task_dialog(t):
             elif start and due_t and due_t < start:
                 st.error("The due date is before the start date.")
             else:
-                services.update_task(int(t["id"]), name.strip(), desc.strip(), int(dep), start, due_t, hours, need_from(mats_ed))
+                services.update_task(int(t["id"]), name.strip(), desc.strip(), int(dep), start, due_t, hours, need_from(mats_ed),
+                                     prereq_ids=prereqs)
                 live.release()
                 st.rerun()
 
@@ -245,7 +259,11 @@ tasks = db.df("""
     SELECT t.*, d.name AS department,
            (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
            (t.run_started_at IS NOT NULL) AS running,
-           COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids
+           COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
+           COALESCE((SELECT array_agg(p.prerequisite_id) FROM task_prerequisites p WHERE p.task_id = t.id), '{}') AS prereq_ids,
+           COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
+                     JOIN tasks pt ON pt.id = p.prerequisite_id
+                     WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
     FROM tasks t JOIN departments d ON d.id = t.department_id
     WHERE t.job_id = :j ORDER BY t.sequence""", j=int(job_id))
 task_mats = db.df("""
@@ -271,6 +289,7 @@ for t in tasks.to_dict("records"):
     hrs = util.nn(t["estimated_hours"])
     if hrs:
         meta.append(f"{float(hrs):g} h allocated")
+    waiting = list(t["waiting_on"]) if t["status"] != "completed" else []
     mine = task_mats[task_mats["task_id"] == t["id"]]
     mat_line = "; ".join(f'{float(r.qty_required):g} {ui.e(r.unit)} {ui.e(r.name)}' + (" (operator)" if r.by_operator else "")
                          for r in mine.itertuples())
@@ -279,6 +298,7 @@ for t in tasks.to_dict("records"):
         st.html(f'<div class="jt-head"><span class="jt-name">{t["sequence"]}. {ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
+                + (f'<div class="jt-meta"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</div>' if waiting else "")
                 + (f'<div class="jt-meta"><b>Materials:</b> {mat_line}</div>' if mat_line else ""))
         if t["status"] != "pending" or t["elapsed_seconds"]:
             ui.timer(t["elapsed_seconds"], t["estimated_hours"], t["status"], bool(t["running"]))
@@ -289,10 +309,12 @@ for t in tasks.to_dict("records"):
                     services.set_task_status(int(t["id"]), "paused")
                     st.rerun()
             elif c1.button("Resume" if t["status"] == "paused" else "Start", key=f"jstart_{t['id']}", type="primary",
-                           icon=":material/play_arrow:", width="stretch"):
+                           icon=":material/play_arrow:", width="stretch", disabled=bool(waiting),
+                           help=f"Waiting for: {', '.join(waiting)}" if waiting else None):
                 services.set_task_status(int(t["id"]), "in_progress")
                 st.rerun()
-            with c2.popover("Finish task", icon=":material/stop_circle:", width="stretch", key=f"jfin-pop-{t['id']}"):
+            with c2.popover("Finish task", icon=":material/stop_circle:", width="stretch", key=f"jfin-pop-{t['id']}",
+                            disabled=bool(waiting) and t["status"] == "pending"):
                 st.caption("Stops the timer and marks the task done. Confirm the material actually used; it is taken out of stock.")
                 used = {}
                 for r in mine.itertuples():

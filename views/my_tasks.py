@@ -15,7 +15,10 @@ tasks = db.df("""
            (t.run_started_at IS NOT NULL) AS running,
            EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid) AS mine,
            (SELECT string_agg(e.full_name, ', ') FROM task_assignments a
-              JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id) AS team
+              JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id) AS team,
+           COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
+                     JOIN tasks pt ON pt.id = p.prerequisite_id
+                     WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
     FROM tasks t
     JOIN jobs j ON j.id = t.job_id
     JOIN departments d ON d.id = t.department_id
@@ -72,6 +75,7 @@ def card(t, is_queue: bool):
     team_txt, desc_txt = util.nn(t.team), util.nn(t.description)
     team = f" · With {ui.e(team_txt)}" if team_txt else ""
     kind = "queue" if is_queue else t.status
+    waiting = list(t.waiting_on)
     tm = db.df("""SELECT tm.id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
                   FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
                   WHERE tm.task_id = :t ORDER BY m.name""", t=t.id)
@@ -88,6 +92,7 @@ def card(t, is_queue: bool):
             f'<div>{urgent} {"" if is_queue else ui.chip(t.status)}</div></div>'
             f'<div class="t-name">{ui.e(t.name)}</div>'
             f'<div class="t-meta">{ui.e(t.department)} · {due}{prio}{team}</div>'
+            + (f'<p class="t-wait"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</p>' if waiting else "")
             + (f'<p>{ui.e(desc_txt)}</p>' if desc_txt else "")
             + (f'<ul class="t-mats">{mats}</ul>' if mats else ""),
             unsafe_allow_html=True)
@@ -105,15 +110,16 @@ def card(t, is_queue: bool):
         cols = st.columns(4)
         if t.status in ("pending", "paused", "blocked") and cols[0].button(
                 "Resume" if t.status == "paused" else "Start", key=f"start_{t.id}", type="primary",
-                icon=":material/play_arrow:", width="stretch"):
-            services.set_task_status(t.id, "in_progress")
-            st.rerun()
+                icon=":material/play_arrow:", width="stretch", disabled=bool(waiting)):
+            if services.set_task_status(t.id, "in_progress"):
+                st.rerun()
+            st.error("A task before this one is not finished yet.")
         if t.status == "in_progress" and cols[0].button(
                 "Pause", key=f"pause_{t.id}", icon=":material/pause:", width="stretch"):
             ui.confirm("Pause this task?", f"The timer for “{t.name}” will stop until you resume it.",
                        "Yes, pause", lambda: services.set_task_status(t.id, "paused"))
         with cols[1].popover("Finish task", icon=":material/check_circle:", width="stretch",
-                             key=f"finish-{'primary' if t.status == 'in_progress' else 'plain'}-{t.id}"):
+                             disabled=bool(waiting) and t.status == "pending", key=f"finish-{'primary' if t.status == 'in_progress' else 'plain'}-{t.id}"):
             st.caption("Confirm the material you actually used. It is taken out of stock.")
             for r in tm.itertuples():
                 usage_inputs[int(r.id)] = st.number_input(

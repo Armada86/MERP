@@ -57,9 +57,33 @@ def update_job(job_id, job_number, project, customer, title, description, priori
                                  due=due_date, j=job_id))
 
 
+# True while a prerequisite of the task (alias `tasks`) is not completed.
+_WAITING = ("EXISTS (SELECT 1 FROM task_prerequisites p JOIN tasks pt ON pt.id = p.prerequisite_id "
+            "WHERE p.task_id = tasks.id AND pt.status <> 'completed')")
+
+
+def _set_prerequisites(conn, task_id: int, prereq_ids) -> None:
+    """Replace a task's prerequisites. Only earlier tasks of the same job are accepted, which also rules out loops."""
+    conn.execute(text("DELETE FROM task_prerequisites WHERE task_id = :t"), {"t": task_id})
+    ids = sorted({int(i) for i in (prereq_ids or [])})
+    if ids:
+        conn.execute(text("""
+            INSERT INTO task_prerequisites (task_id, prerequisite_id)
+            SELECT :t, p.id FROM tasks p JOIN tasks me ON me.id = :t
+            WHERE p.id = ANY(:ids) AND p.job_id = me.job_id AND p.sequence < me.sequence"""),
+            {"t": task_id, "ids": ids})
+
+
+def waiting_on(task_id: int) -> list[str]:
+    """Names of the unfinished prerequisites that stop this task from starting."""
+    d = db.df("""SELECT pt.name FROM task_prerequisites p JOIN tasks pt ON pt.id = p.prerequisite_id
+                 WHERE p.task_id = :t AND pt.status <> 'completed' ORDER BY pt.sequence""", t=task_id)
+    return d["name"].tolist()
+
+
 def add_task(job_id, name, description, department_id, start_date, due_date,
-             est_hours, employee_ids, materials) -> int:
-    """materials: list of (material_id, qty_required)."""
+             est_hours, employee_ids, materials, prereq_ids=()) -> int:
+    """materials: list of (material_id, qty_required). prereq_ids: tasks of this job that must be completed first."""
     with db.get_engine().begin() as conn:
         task_id = conn.execute(text("""
             INSERT INTO tasks (job_id, sequence, name, description, department_id,
@@ -75,6 +99,7 @@ def add_task(job_id, name, description, department_id, start_date, due_date,
                               "VALUES (:t, :m, :q) ON CONFLICT (task_id, material_id, (COALESCE(added_by, 0))) "
                               "DO UPDATE SET qty_required = EXCLUDED.qty_required"),
                          {"t": task_id, "m": mid, "q": qty})
+        _set_prerequisites(conn, task_id, prereq_ids)
         refresh_job_status(conn, job_id)
     return task_id
 
@@ -99,8 +124,9 @@ _STOP_CLOCK = ("worked_seconds = worked_seconds + CASE WHEN run_started_at IS NO
                "THEN ROUND(EXTRACT(EPOCH FROM now() - run_started_at))::int ELSE 0 END")
 
 
-def set_task_status(task_id: int, status: str) -> None:
+def set_task_status(task_id: int, status: str) -> bool:
     """Start / resume (in_progress), pause, or flag as blocked. The clock runs only while in_progress.
+    Starting is refused (returns False) while a prerequisite task is unfinished.
     Use complete_task() for completion (handles stock) and reset_task() to cancel."""
     assert status in ("pending", "in_progress", "paused", "blocked")
     with db.get_engine().begin() as conn:
@@ -110,10 +136,12 @@ def set_task_status(task_id: int, status: str) -> None:
                 status = :s,
                 started_at = CASE WHEN :s = 'in_progress' THEN COALESCE(started_at, now()) ELSE started_at END,
                 completed_at = NULL
-            WHERE id = :t AND status NOT IN ('completed', :s) RETURNING job_id"""),
+            WHERE id = :t AND status NOT IN ('completed', :s)
+              AND (:s <> 'in_progress' OR NOT {_WAITING}) RETURNING job_id"""),
             {"s": status, "t": task_id}).scalar()
         if job_id:
             refresh_job_status(conn, job_id)
+    return job_id is not None
 
 
 def cancel_job(job_id: int) -> None:
@@ -208,7 +236,7 @@ def complete_task(task_id: int, usage: dict[int, float]) -> bool:
                              worked_seconds = worked_seconds + CASE WHEN run_started_at IS NOT NULL
                                  THEN ROUND(EXTRACT(EPOCH FROM now() - run_started_at))::int ELSE 0 END,
                              run_started_at = NULL
-            WHERE id = :t AND status <> 'completed' RETURNING job_id"""), {"t": task_id}).scalar()
+            WHERE id = :t AND status <> 'completed' AND (started_at IS NOT NULL OR NOT """ + _WAITING + """) RETURNING job_id"""), {"t": task_id}).scalar()
         if job_id is None:
             return False
         for tm_id, qty in usage.items():
@@ -252,7 +280,7 @@ def set_departments(assignments: dict[int, int | None]) -> None:
 
 
 def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,
-                est_hours, materials: list[tuple[int, float]]) -> bool:
+                est_hours, materials: list[tuple[int, float]], prereq_ids=None) -> bool:
     """Edit a task that is not finished yet. Replaces the *planned* materials; anything an operator
     added is left alone. Returns False if the task is already completed."""
     with db.get_engine().begin() as conn:
@@ -270,4 +298,6 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
                               "VALUES (:t, :m, :q) ON CONFLICT (task_id, material_id, (COALESCE(added_by, 0))) "
                               "DO UPDATE SET qty_required = EXCLUDED.qty_required"),
                          {"t": task_id, "m": mid, "q": qty})
+        if prereq_ids is not None:
+            _set_prerequisites(conn, task_id, prereq_ids)
     return True

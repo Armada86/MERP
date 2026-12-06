@@ -110,6 +110,7 @@ a:focus-visible, [role="tab"]:focus-visible, [data-testid="stPageLink-NavLink"]:
 [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] button,
 [data-testid="stSidebarCollapsedControl"] button { min-width: 2.75rem; min-height: 2.75rem; }
 /* destructive actions look different from everything else */
+.t-wait { color: var(--oxide); margin: .1rem 0 .4rem; }
 /* a menu left open must not float above the dialog it opened */
 body:has([data-testid="stDialog"]) [data-testid="stPopoverBody"]:not([data-testid="stDialog"] *) { display: none !important; }
 [class*="st-key-danger-"] button { border-color: var(--oxide); color: var(--oxide); background: transparent; }

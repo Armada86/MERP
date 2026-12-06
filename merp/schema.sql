@@ -113,6 +113,14 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE INDEX IF NOT EXISTS idx_tasks_job ON tasks(job_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_dept ON tasks(department_id);
 
+-- A task cannot start until every one of its prerequisite tasks (earlier in the same job) is completed.
+CREATE TABLE IF NOT EXISTS task_prerequisites (
+    task_id         INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    prerequisite_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    PRIMARY KEY (task_id, prerequisite_id),
+    CHECK (task_id <> prerequisite_id)
+);
+
 -- Operators assigned to a task (many per task).
 CREATE TABLE IF NOT EXISTS task_assignments (
     task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
