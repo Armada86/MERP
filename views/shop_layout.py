@@ -1,50 +1,83 @@
-"""Shop layout: the plan of the fabrication shop, zoom and pan. The machines and the material locations are added on top of it later.
-The drawing (assets/shop_layout.svg) is the vector plan MMF-SSL, rev. A (2025-07-31), scale 1/16" = 1'-0", on a 36" x 24" sheet."""
+"""Shop layout: the plan of the fabrication shop as a diagram editor. Administrators move, resize, rename, add and delete the machines and
+storage areas and save the plan; everybody else sees the saved plan (zoom and move only). The material locations come later, on this plan.
+The drawing is assets/shop_layout_bg.svg (walls, doors, paving ...) with the shapes in assets/shop_layout_shapes.json as the starting point
+(built from the old drawing MMF-SSL rev. A by tools/build_shop_layout.py); a saved plan is one row in the table shop_layout."""
+import json
+import math
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
-st.title("Shop layout")
-st.caption("Drag to move, scroll or pinch to zoom, double-click to fit the screen. "
-           "This is the old plan (rev. A, 2025-07-31): the machine sizes and places on it are not up to date yet.")
+from merp import auth, db, ui
+from merp.shop_editor import shop_editor
+
+ASSETS = Path(__file__).parent.parent / "assets"
+user = auth.current_user()
+admin = user["role"] == "admin"
+ss = st.session_state
 
 
 @st.cache_data
-def _svg() -> str:
-    return (Path(__file__).parent.parent / "assets" / "shop_layout.svg").read_text()
+def _base() -> tuple[str, dict]:
+    return (ASSETS / "shop_layout_bg.svg").read_text(), json.loads((ASSETS / "shop_layout_shapes.json").read_text())
 
 
-VIEWER = """<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;height:100%;overflow:hidden;background:#fff;font-family:system-ui,sans-serif}
-#v{position:absolute;inset:0;touch-action:none;cursor:grab;user-select:none}#v:active{cursor:grabbing}
-#v svg{position:absolute;left:0;top:0;transform-origin:0 0;width:2592px;height:1728px;pointer-events:none}
-#bar{position:absolute;right:10px;top:10px;display:flex;gap:6px}
-#bar button{width:40px;height:40px;border:1px solid #c5ccd6;border-radius:8px;background:#fffd;font-size:20px;cursor:pointer;color:#1d2733}
-</style></head><body><div id="v">__SVG__</div>
-<div id="bar"><button id="zi" title="Zoom in">+</button><button id="zo" title="Zoom out">&minus;</button><button id="fit" title="Fit to screen">&#9974;</button></div>
-<script>
-const v=document.getElementById('v'),s=v.querySelector('svg'),W=2592,H=1728;
-s.removeAttribute('width');s.removeAttribute('height');
-let k=1,x=0,y=0,minK=.1;
-function put(){s.style.transform=`translate(${x}px,${y}px) scale(${k})`}
-function fit(){const w=v.clientWidth,h=v.clientHeight;k=minK=Math.min(w/W,h/H);x=(w-W*k)/2;y=(h-H*k)/2;put()}
-function zoom(f,cx,cy){const n=Math.min(Math.max(k*f,minK*.9),minK*40);f=n/k;x=cx-(cx-x)*f;y=cy-(cy-y)*f;k=n;put()}
-v.addEventListener('wheel',e=>{e.preventDefault();const r=v.getBoundingClientRect();zoom(Math.exp(-e.deltaY*.0015),e.clientX-r.left,e.clientY-r.top)},{passive:false});
-const P=new Map();let d0=0;
-v.addEventListener('pointerdown',e=>{v.setPointerCapture(e.pointerId);P.set(e.pointerId,[e.clientX,e.clientY]);d0=0});
-v.addEventListener('pointermove',e=>{if(!P.has(e.pointerId))return;const o=P.get(e.pointerId),n=[e.clientX,e.clientY];
- if(P.size==1){x+=n[0]-o[0];y+=n[1]-o[1];put()}
- else if(P.size==2){P.set(e.pointerId,n);const [a,b]=[...P.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]),r=v.getBoundingClientRect();
-  if(d0)zoom(d/d0,(a[0]+b[0])/2-r.left,(a[1]+b[1])/2-r.top);d0=d;return}
- P.set(e.pointerId,n)});
-['pointerup','pointercancel'].forEach(t=>v.addEventListener(t,e=>{P.delete(e.pointerId);d0=0}));
-v.addEventListener('dblclick',fit);
-const c=()=>[v.clientWidth/2,v.clientHeight/2];
-document.getElementById('zi').onclick=()=>zoom(1.5,...c());document.getElementById('zo').onclick=()=>zoom(1/1.5,...c());document.getElementById('fit').onclick=fit;
-addEventListener('resize',fit);fit();
-</script></body></html>"""
+def _clean(raw) -> list[dict] | None:
+    """The shapes the browser sends, checked: None when they are not a list of shapes."""
+    if not isinstance(raw, list) or len(raw) > 500:
+        return None
+    out = []
+    for i, s in enumerate(raw):
+        try:
+            nums = {k: float(s[k]) for k in ("x", "y", "w", "h")}
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not all(math.isfinite(v) for v in nums.values()) or nums["w"] <= 0 or nums["h"] <= 0 or max(map(abs, nums.values())) > 1e5:
+            return None
+        item = {"id": str(s.get("id") or f"s{i}")[:20], **{k: round(v, 1) for k, v in nums.items()},
+                "label": str(s.get("label") or "")[:120], "rot": bool(s.get("rot"))}
+        if isinstance(s.get("box"), list) and len(s["box"]) == 4:
+            try:
+                item["box"] = [max(0.0, min(1.0, float(v))) for v in s["box"]]
+            except (TypeError, ValueError):
+                return None
+        if isinstance(s.get("pts"), list):
+            try:
+                item["pts"] = [[round(float(a), 4), round(float(b), 4)] for a, b in s["pts"]][:64]
+            except (TypeError, ValueError):
+                return None
+        out.append(item)
+    return out
 
-# the frame is as tall as the window allows (the sheet fits the screen height; the phone tab bar and the title take the rest)
-st.html("<style>iframe[data-testid='stIFrame']{height:calc(100dvh - 14rem)!important;min-height:360px}</style>")
-components.html(VIEWER.replace("__SVG__", _svg()), height=640)
+
+st.title("Shop layout")
+st.caption(("Drag a shape to move it, drag a dot to resize it, double-click it to rename it. Press Save to keep the plan for everybody. "
+            if admin else "Drag to move, scroll or pinch to zoom, double-click to fit the screen. Only an administrator can change the plan. ")
+           + "The machines on this plan come from the old drawing (rev. A, 2025-07-31): their sizes and places are not up to date yet.")
+
+bg, base = _base()
+row = db.df("SELECT shapes, rev FROM shop_layout WHERE id = 1")
+shapes, rev = (row.iloc[0]["shapes"], int(row.iloc[0]["rev"])) if not row.empty else (base["shapes"], 0)
+
+value = shop_editor(bg=bg, view=base["view"], shapes=shapes, ft_per_pt=base["ft_per_pt"], editable=admin, rev=rev,
+                saved=ss.get("shop_saved_id"), key="shop_editor", default=None)
+if admin and isinstance(value, dict) and value.get("id") and value["id"] != ss.get("shop_saved_id"):
+    clean = _clean(value.get("shapes"))
+    if clean is None:
+        st.error("The plan could not be saved: the shapes were not valid.")
+    else:
+        db.run("""INSERT INTO shop_layout (id, shapes, rev, updated_by) VALUES (1, CAST(:s AS jsonb), 1, :u)
+                  ON CONFLICT (id) DO UPDATE SET shapes = EXCLUDED.shapes, rev = shop_layout.rev + 1, updated_at = now(), updated_by = EXCLUDED.updated_by""",
+               s=json.dumps(clean), u=user["id"])
+        ss["shop_saved_id"] = value["id"]
+        st.rerun()                                    # the editor gets the new revision
+
+if admin and rev:
+    def _reset():
+        db.run("DELETE FROM shop_layout WHERE id = 1")
+        ss.pop("shop_saved_id", None)
+
+    if st.button("Back to the original drawing", icon=":material/history:",
+                 help="Throws the saved plan away and shows the machines of the old drawing again."):
+        ui.confirm("Back to the original drawing?", "Every change that was saved to the plan is lost for everybody.", "Yes, go back", _reset, keep_label="Keep the plan")
+

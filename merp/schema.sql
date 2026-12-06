@@ -174,6 +174,15 @@ CREATE TABLE IF NOT EXISTS login_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_login_sessions_employee ON login_sessions(employee_id);
 
+-- the shop layout (Shop layout page): the machines / storage areas as shapes; no row = the original drawing
+CREATE TABLE IF NOT EXISTS shop_layout (
+    id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    shapes     JSONB NOT NULL,
+    rev        INTEGER NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by INTEGER REFERENCES employees(id) ON DELETE SET NULL
+);
+
 CREATE TABLE IF NOT EXISTS app_state (
     id      INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     version BIGINT NOT NULL DEFAULT 0
@@ -227,7 +236,7 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['departments', 'employees', 'raw_materials', 'customers', 'projects', 'jobs', 'tasks',
-                             'task_assignments', 'task_materials']
+                             'task_assignments', 'task_materials', 'shop_layout']
     LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_bump_version' AND tgrelid = t::regclass) THEN
             EXECUTE 'CREATE TRIGGER trg_bump_version AFTER INSERT OR UPDATE OR DELETE ON ' || quote_ident(t)
