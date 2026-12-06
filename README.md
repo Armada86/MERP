@@ -31,6 +31,13 @@ Unlike NestoCAM, nobody registers on their own in MERP (the admin adds people in
 Sign-in now also records the last sign-in and locks an account for 10 minutes after 5 wrong passwords. New columns on `employees` (`must_change`,
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
 
+## Shop layout
+The **Shop layout** tab (menu: Work; every role can open it) shows the plan of the fabrication shop: drawing MMF-SSL rev. A (2025-07-31), scale 1/16" = 1'-0",
+36" x 24" sheet. It is the vector drawing (`assets/shop_layout.svg`, converted from the PDF with `pdftocairo` and slimmed down; text and lines are
+kept exactly), so it stays sharp at any zoom. Drag to move, scroll or pinch to zoom, the buttons or a double-click fit it to the screen.
+The machines on this plan are old and will be replaced; the plan to come is to put the real machines and the stored material on it, so that
+people can find where something is. Nothing is stored in the database for the layout yet.
+
 ## Setup
 ```bash
 pip install -r requirements.txt
@@ -45,4 +52,4 @@ same `[database]` block in the app's Secrets.
 ## Layout
 - `app.py` – login + role-based navigation
 - `merp/` – `db.py` (connection), `auth.py`, `services.py` (business logic), `schema.sql`
-- `views/` – one file per page (`accounts.py`: the admin's account control)
+- `views/` – one file per page (`accounts.py`: the admin's account control; `shop_layout.py`: the shop plan)
