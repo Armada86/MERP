@@ -16,6 +16,19 @@ within a `Time frame` (start / due date).
 Completing a task records the material actually used and deducts it from stock.
 A job's status is derived automatically from its tasks.
 
+## Accounts (admin only)
+The **Accounts** page (menu: Reference > Accounts) gives the admin the same account options as the admin in NestoCAM:
+- a table of every account: role, department, status (Active / Switched off / Locked / Must choose a new password), assigned tasks, created, last sign-in;
+- **switch an account off / activate it** (a switched-off account cannot sign in and is signed out on every device; you cannot switch yourself off);
+- **unlock** an account that was locked after 5 wrong passwords (it unlocks by itself after 10 minutes anyway);
+- **set a new password**: the person must choose their own at the next sign-in (passwords are stored only as bcrypt hashes, nobody can read them);
+- **change name, role and department** (not your own role, so there is always an admin);
+- **delete an account** after a second question (task assignments go with it; not your own account).
+
+Unlike NestoCAM, nobody registers on their own in MERP (the admin adds people in Setups > Employees), so there is no approval step, e-mail or G-code switch.
+Sign-in now also records the last sign-in and locks an account for 10 minutes after 5 wrong passwords. New columns on `employees` (`must_change`,
+`failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
+
 ## Setup
 ```bash
 pip install -r requirements.txt
@@ -30,4 +43,4 @@ same `[database]` block in the app's Secrets.
 ## Layout
 - `app.py` – login + role-based navigation
 - `merp/` – `db.py` (connection), `auth.py`, `services.py` (business logic), `schema.sql`
-- `views/` – one file per page
+- `views/` – one file per page (`accounts.py`: the admin's account control)

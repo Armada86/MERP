@@ -11,6 +11,9 @@ import streamlit as st
 from . import db, util
 
 ROLES = ["admin", "supervisor", "operator"]
+MAX_ATTEMPTS = 5       # wrong passwords before an account is locked
+LOCK_MINUTES = 10
+MIN_PASSWORD = 8
 
 
 def hash_password(password: str) -> str:
@@ -22,6 +25,28 @@ def verify_password(password: str, hashed: str) -> bool:
         return bcrypt.checkpw(password.encode(), hashed.encode())
     except ValueError:
         return False
+
+
+_DUMMY = None
+
+
+def _spend_the_time(password: str) -> None:
+    """An unknown username takes as long as a known one, so the answer time does not tell which usernames exist."""
+    global _DUMMY
+    if _DUMMY is None:
+        _DUMMY = hash_password("not a real password")
+    verify_password(password, _DUMMY)
+
+
+def password_problems(password: str) -> list[str]:
+    return [f"The password must be at least {MIN_PASSWORD} characters."] if len(password or "") < MIN_PASSWORD else []
+
+
+def set_password(employee_id: int, password: str, must_change: bool = False) -> None:
+    """A new password; a lock and the wrong-password count are cleared and every device is signed out."""
+    db.run("UPDATE employees SET password_hash = :p, must_change = :m, failed_attempts = 0, locked_until = NULL WHERE id = :i",
+           p=hash_password(password), m=must_change, i=employee_id)
+    revoke_sessions(employee_id)
 
 
 def current_user() -> dict | None:
@@ -54,7 +79,7 @@ def _restore_session() -> dict | None:
         token = st.query_params.get(QPARAM)  # fallback when the host blocks cookies
     if not isinstance(token, str) or not token:
         return None
-    row = db.df("""SELECT e.id, e.full_name, e.username, e.role, e.department_id
+    row = db.df("""SELECT e.id, e.full_name, e.username, e.role, e.department_id, e.must_change
                    FROM login_sessions s JOIN employees e ON e.id = s.employee_id
                    WHERE s.token_hash = :h AND s.expires_at > now() AND e.active""", h=_hash(token))
     if row.empty:
@@ -63,7 +88,7 @@ def _restore_session() -> dict | None:
     dept = util.nn(r["department_id"])
     st.session_state["_token"] = token
     return {"id": int(r["id"]), "full_name": r["full_name"], "username": r["username"], "role": r["role"],
-            "department_id": None if dept is None else int(dept)}
+            "department_id": None if dept is None else int(dept), "must_change": bool(r["must_change"])}
 
 
 def revoke_sessions(employee_id: int) -> None:
@@ -146,22 +171,61 @@ def _login_screen() -> None:
             pw = st.text_input("Password", type="password")
             if st.form_submit_button("Sign in", type="primary", width="stretch"):
                 row = db.df(
-                    "SELECT id, full_name, username, password_hash, role, department_id "
-                    "FROM employees WHERE username = :u AND active",
-                    u=username.strip().lower(),
-                )
-                if row.empty or not verify_password(pw, row.iloc[0]["password_hash"]):
+                    "SELECT id, full_name, username, password_hash, role, department_id, active, must_change, locked_until, "
+                    "(locked_until > now()) AS locked FROM employees WHERE username = :u",
+                    u=username.strip().lower())
+                if row.empty:
+                    _spend_the_time(pw)
                     st.error("Username or password is incorrect. Check both and try again.")
+                    return
+                r = row.iloc[0]
+                if bool(r["locked"]):
+                    st.error(f"Too many wrong passwords. Try again in {LOCK_MINUTES} minutes, or ask an administrator to unlock the account.")
+                elif not verify_password(pw, r["password_hash"]):
+                    db.run("UPDATE employees SET failed_attempts = failed_attempts + 1 WHERE id = :i", i=int(r["id"]))
+                    db.run("UPDATE employees SET locked_until = now() + make_interval(mins => :m), failed_attempts = 0 "
+                           "WHERE id = :i AND failed_attempts >= :a", m=LOCK_MINUTES, i=int(r["id"]), a=MAX_ATTEMPTS)
+                    st.error("Username or password is incorrect. Check both and try again.")
+                elif not r["active"]:
+                    st.error("This account is switched off. Ask an administrator to activate it.")
                 else:
-                    r = row.iloc[0]
+                    db.run("UPDATE employees SET failed_attempts = 0, locked_until = NULL, last_login = now() WHERE id = :i", i=int(r["id"]))
                     dept = util.nn(r["department_id"])
                     dept = None if dept is None else int(dept)
                     st.session_state["user"] = {
-                        "id": int(r["id"]), "full_name": r["full_name"],
-                        "username": r["username"], "role": r["role"], "department_id": dept,
+                        "id": int(r["id"]), "full_name": r["full_name"], "username": r["username"], "role": r["role"],
+                        "department_id": dept, "must_change": bool(r["must_change"]),
                     }
                     _start_session(int(r["id"]))
                     st.rerun()
+
+
+def _must_change_screen(user: dict) -> None:
+    """After an administrator set a password for this account: the person has to choose their own before anything else."""
+    _, mid, _ = st.columns([1, 1.4, 1])
+    with mid:
+        _brand("")
+        with st.form("must_change"):
+            st.markdown("**An administrator set a temporary password for you. Choose your own password to continue.**")
+            pw = st.text_input("New password (at least 8 characters)", type="password")
+            pw2 = st.text_input("Confirm new password", type="password")
+            go = st.form_submit_button("Save password", type="primary", width="stretch")
+        if go:
+            row = db.df("SELECT password_hash FROM employees WHERE id = :i", i=user["id"])
+            problems = password_problems(pw)
+            if pw != pw2:
+                problems = problems + ["The two passwords are not the same."]
+            if not row.empty and verify_password(pw, row.iloc[0]["password_hash"]):
+                problems = problems + ["The new password has to be different from the temporary one."]
+            if problems:
+                for p in problems:
+                    st.error(p)
+            else:
+                db.run("UPDATE employees SET password_hash = :p, must_change = FALSE WHERE id = :i", p=hash_password(pw), i=user["id"])
+                own = st.session_state.get("_token")           # other devices sign in again; this one stays
+                db.run("DELETE FROM login_sessions WHERE employee_id = :i AND token_hash <> :h", i=user["id"], h=_hash(own or ""))
+                st.session_state["user"] = {**user, "must_change": False}
+                st.rerun()
 
 
 def require_login() -> dict:
@@ -173,6 +237,9 @@ def require_login() -> dict:
         if user:
             st.session_state["user"] = user
     if user:
+        if user.get("must_change"):
+            _must_change_screen(user)
+            st.stop()
         tok = st.session_state.get("_token")
         if tok and st.query_params.get(QPARAM) != tok:
             st.query_params[QPARAM] = tok  # survives a refresh even where cookies do not
