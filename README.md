@@ -31,6 +31,19 @@ Unlike NestoCAM, nobody registers on their own in MERP (the admin adds people in
 Sign-in now also records the last sign-in and locks an account for 10 minutes after 5 wrong passwords. New columns on `employees` (`must_change`,
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
 
+## Barcode label for a skid
+When an operator presses **Mark as done** (My work, or the job page), the page offers **Print barcode** (or *Not now*). A finished task also has a
+**Print barcode** button on its job, so a label can be printed again later. The button opens a dialog:
+- it is filled in with the job number, project name, job title, the task, the department and the employee who finished the task (each can be changed
+  for this label); the part numbers are typed in (one per line or separated by commas) - how they will be chosen comes later;
+- **Make the label** gives the skid its barcode (SK000001, SK000002 ...; Code 128, which every scanner reads), keeps the skid with its part numbers
+  (table `skids`: code, job, task, part numbers, who, when) and shows the label next to the form. **Print** on the label opens the browser's print
+  window: choose the label printer and the same paper size. Label sizes: 4 x 6 in portrait (default), 6 x 4 in landscape, 4 x 3 in, 3 x 2 in; 1-20 copies.
+- The *Skid* box prints the same skid again (the barcode does not change) or makes the label of another skid from the same task. A skid belongs to one job.
+- The employee who finished a task is now stored with the task (`tasks.completed_by`; tasks finished before have none, the label then shows the person
+  who prints it). The barcode is made by `merp/barcode.py` (library `python-barcode`), the label is `merp/labels.py`, the dialog `merp/label_ui.py`.
+- Not built yet: scanning the raw material, scanning a skid into a location on the shop layout, and searching for a skid.
+
 ## Shop layout
 **Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
 - **Starting point:** the old drawing MMF-SSL rev. A (2025-07-31, scale 1/16" = 1'-0"), without its sheet frame, ruler, title block, revisions table and compass.

@@ -2,10 +2,11 @@ from datetime import date
 
 import streamlit as st
 
-from merp import auth, db, services, ui, util
+from merp import auth, db, label_ui, services, ui, util
 
 user = auth.current_user()
 st.title("My work")
+label_ui.offer("my")
 
 PRIO_LABEL = ui.PRIORITY_LABEL
 tasks = db.df("""
@@ -128,7 +129,8 @@ def card(t, is_queue: bool):
             if not len(tm):
                 st.caption("No materials recorded. Use the Materials button to add any you used.")
             if st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch"):
-                services.complete_task(t.id, usage_inputs)
+                if services.complete_task(t.id, usage_inputs, by=user["id"]):
+                    st.session_state["label_offer"] = {"task_id": int(t.id), "name": f"{t.name} ({t.job_number})"}
                 st.rerun()
         with cols[2]:
             materials_popover(t, tm)

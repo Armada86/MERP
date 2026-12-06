@@ -2,12 +2,13 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy import text
 
-from merp import auth, db, live, services, ui, util
+from merp import auth, db, label_ui, live, services, ui, util
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
 st.title("Jobs & tasks")
 st.caption("Tap a job to edit it, add tasks or assign operators.")
+label_ui.offer("jobs")
 
 PRIORITIES = ["low", "normal", "high", "urgent"]
 ss = st.session_state
@@ -389,8 +390,13 @@ for t in tasks.to_dict("records"):
                 if mine.empty:
                     st.caption("No materials recorded for this task.")
                 if st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch"):
-                    services.complete_task(int(t["id"]), used)
+                    if services.complete_task(int(t["id"]), used, by=user["id"]):
+                        ss["label_offer"] = {"task_id": int(t["id"]), "name": f"{t['name']} ({job['job_number']})"}
                     st.rerun()
+        elif t["status"] == "completed":
+            if st.button("Print barcode", key=f"jlbl_{t['id']}", icon=":material/qr_code_2:", width="stretch",
+                         help="The label of a skid of the parts this task made."):
+                label_ui.open_label(int(t["id"]))
         b1, b2 = st.columns(2)
         with b1.popover("Assign operators", icon=":material/person_add:", width="stretch", key=f"asg-pop-{t['id']}"):
             everyone = st.toggle("Show everyone", key=f"anyd_{t['id']}", help="By default only people in the task's department are listed.")

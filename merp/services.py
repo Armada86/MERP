@@ -1,7 +1,7 @@
 """Business logic shared by the views."""
 from sqlalchemy import text
 
-from . import db
+from . import db, util
 
 TASK_STATUSES = ["pending", "in_progress", "paused", "blocked", "completed"]
 
@@ -226,8 +226,8 @@ def claim_task(task_id: int, employee_id: int) -> None:
                      {"t": task_id, "e": employee_id})
 
 
-def complete_task(task_id: int, usage: dict[int, float]) -> bool:
-    """Mark done, record qty_used per task_materials.id and deduct raw-material stock.
+def complete_task(task_id: int, usage: dict[int, float], by: int | None = None) -> bool:
+    """Mark done (by = the employee who finished it), record qty_used per task_materials.id and deduct raw-material stock.
     Returns False if the task was already completed."""
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
@@ -235,8 +235,8 @@ def complete_task(task_id: int, usage: dict[int, float]) -> bool:
                              started_at = COALESCE(started_at, now()),
                              worked_seconds = worked_seconds + CASE WHEN run_started_at IS NOT NULL
                                  THEN ROUND(EXTRACT(EPOCH FROM now() - run_started_at))::int ELSE 0 END,
-                             run_started_at = NULL
-            WHERE id = :t AND status <> 'completed' AND (started_at IS NOT NULL OR NOT """ + _WAITING + """) RETURNING job_id"""), {"t": task_id}).scalar()
+                             run_started_at = NULL, completed_by = :by
+            WHERE id = :t AND status <> 'completed' AND (started_at IS NOT NULL OR NOT """ + _WAITING + """) RETURNING job_id"""), {"t": task_id, "by": by}).scalar()
         if job_id is None:
             return False
         for tm_id, qty in usage.items():
@@ -301,3 +301,35 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
         if prereq_ids is not None:
             _set_prerequisites(conn, task_id, prereq_ids)
     return True
+
+
+# ---- barcode labels: the skids made from a finished task ----
+def label_info(task_id: int) -> dict | None:
+    """What goes on the label of a task by default: job number, project, title, task, department, who finished it and when."""
+    r = db.df("""
+        SELECT t.id AS task_id, j.id AS job_id, j.job_number, j.title, p.name AS project, c.name AS customer, t.name AS task,
+               d.name AS department, e.full_name AS finished_by, t.completed_at
+        FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
+        LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
+        LEFT JOIN employees e ON e.id = t.completed_by
+        WHERE t.id = :t""", t=task_id)
+    return None if r.empty else {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
+
+
+def skids_for_task(task_id: int) -> list[dict]:
+    r = db.df("SELECT id, code, part_numbers FROM skids WHERE task_id = :t ORDER BY id", t=task_id)
+    return r.to_dict("records")
+
+
+def save_skid(task_id: int, job_id: int, part_numbers: str, by: int, skid_id: int | None = None) -> dict:
+    """The skid a label is for: a new one (gets its code, SK000123) or an existing one whose part numbers are updated (a reprint)."""
+    if skid_id is not None:
+        db.run("UPDATE skids SET part_numbers = :p WHERE id = :i", p=part_numbers, i=skid_id)
+        return db.df("SELECT id, code FROM skids WHERE id = :i", i=skid_id).iloc[0].to_dict()
+    with db.get_engine().begin() as conn:                                    # (db.df only reads: it would not keep the new row)
+        row = conn.execute(text("""
+            WITH n AS (SELECT nextval(pg_get_serial_sequence('skids', 'id')) AS id)
+            INSERT INTO skids (id, code, job_id, task_id, part_numbers, created_by)
+            SELECT id, 'SK' || lpad(id::text, 6, '0'), :j, :t, :p, :u FROM n RETURNING id, code"""),
+            {"j": job_id, "t": task_id, "p": part_numbers, "u": by}).mappings().first()
+    return dict(row)
