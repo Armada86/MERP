@@ -19,6 +19,11 @@ CREATE TABLE IF NOT EXISTS employees (
 );
 
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS employee_no TEXT;
+-- Accounts (admin page): sign-in tracking, lock after wrong passwords, and "choose a new password at next sign-in"
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS must_change BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS last_login TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_employee_no ON employees(employee_no);
 
 CREATE TABLE IF NOT EXISTS raw_materials (

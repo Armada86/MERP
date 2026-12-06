@@ -21,11 +21,12 @@ PAGES = {
     "departments": st.Page("views/departments.py", title="Departments", icon=":material/domain:"),
     "materials": st.Page("views/materials.py", title="Materials", icon=":material/inventory_2:"),
     "setups": st.Page("views/setups.py", title="Setups", icon=":material/tune:"),
+    "accounts": st.Page("views/accounts.py", title="Accounts", icon=":material/manage_accounts:"),
 }
 # The menu has two groups: what you do all day, and the reference lists behind it.
 MENU = {
     "admin": {"Work": ["overview", "jobs", "my_tasks"],
-              "Reference": ["employees", "departments", "materials", "setups"]},
+              "Reference": ["employees", "departments", "materials", "setups", "accounts"]},
     "supervisor": {"Work": ["overview", "jobs", "my_tasks"],
                    "Reference": ["employees", "departments", "materials"]},
     "operator": {"": ["my_tasks"]},
