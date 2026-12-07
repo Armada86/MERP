@@ -140,6 +140,13 @@ Every tap on a Streamlit page runs the whole script again, and each database rea
 - A row of the lists (`ui.item_list(open_key=...)`) and the Back button now set the screen in the button's **callback**, so a tap runs the script **once**.
 - `db.df` keeps a read for **5 seconds** (`db.READ_TTL`) and **any write drops all kept reads** (an event on the engine sees every statement that is not a read, also the ones the services send), so what you just saved is always shown. Reads that use `now()` (timers) and the polling `live.current_version` are never kept. Someone else's change shows after at most 5 seconds on a server that is not shared; the live refresh still works.
 
+- **Actions run once (no double blink):** Start, Pause, Resume, Mark as done, Claim, Save assignees, material add/remove, Reopen job, Open job and the rows of the lists are
+  button **callbacks** (`on_click`). Streamlit runs a callback *before* it draws the page again, so a tap runs the page once and shows the result. The old way (do the work
+  after the click, then `st.rerun()`) ran the whole page twice: two blinks, and seconds on a slow database. A message for a refused action (a task before this one is not
+  finished, a material that could not be added) is kept in `_flash_err` and shown on that run. Rules for new code: do the work in an `on_click` callback and read widget values
+  from `st.session_state[key]`; use `st.rerun()` only inside a dialog or form that has to close. Not converted yet (rare admin actions): Accounts (unlock, switch off, activate),
+  the batch department save in Setups, and the confirm dialogs (they close with one rerun).
+
 ## Setup
 ```bash
 pip install -r requirements.txt

@@ -285,6 +285,24 @@ def tree_node(t, kids, by_id) -> str:
     return html + "</li>"
 
 
+# Actions run as button callbacks (before the page runs again), so a tap runs the page once; work done after the click followed by
+# st.rerun() ran the whole page twice (two blinks, seconds on a slow database).
+def _finish_task(task_id: int, tm_ids: list, label: str) -> None:
+    used = {i: ss[f"jused_{task_id}_{i}"] for i in tm_ids}
+    if services.complete_task(task_id, used, by=user["id"]):
+        ss["label_offer"] = {"task_id": int(task_id), "name": label}
+
+
+def _save_assignees(task_id: int) -> None:
+    services.set_assignments(task_id, ss[f"asg_{task_id}"])
+
+
+def _reopen_job(job_id: int) -> None:
+    with db.get_engine().begin() as conn:
+        conn.execute(text("UPDATE jobs SET status='pending' WHERE id=:j"), {"j": job_id})
+        services.refresh_job_status(conn, job_id)
+
+
 def open_task(job_id: int, task_id: int) -> None:
     """From a task of the Tree: open its job (the task cards) and scroll to the task."""
     ss["job_forced"] = int(job_id)
@@ -363,9 +381,7 @@ def tree_view():
                 st.html('<ul class="tree">' + "".join(parts) + "</ul>")
                 for t in jt:
                     st.button("Open task", key=f"tt-{int(t['id'])}", on_click=open_task, args=(int(j["id"]), int(t["id"])))   # hidden (CSS); pressed by TREE_CLICK_JS
-            if st.button("Open job", key=f"tree_open_{j['id']}", icon=":material/open_in_new:"):
-                ui.open_item("job", int(j["id"]))
-                st.rerun()
+            st.button("Open job", key=f"tree_open_{j['id']}", icon=":material/open_in_new:", on_click=ui.open_item, args=("job", int(j["id"])))
 
 
 at_list = ss.get("job_forced") is None and ss.get("job_mode") is None
@@ -408,11 +424,7 @@ if a2.button("Edit job", key=f"editjob_{job_id}", icon=":material/edit:", width=
 if is_admin:
     with a3.popover("More", icon=":material/more_horiz:", width="stretch"):
         if cancelled:
-            if st.button("Reopen job", key=f"reopen_{job_id}", icon=":material/undo:", width="stretch"):
-                with db.get_engine().begin() as conn:
-                    conn.execute(text("UPDATE jobs SET status='pending' WHERE id=:j"), {"j": job_id})
-                    services.refresh_job_status(conn, job_id)
-                st.rerun()
+            st.button("Reopen job", key=f"reopen_{job_id}", icon=":material/undo:", width="stretch", on_click=_reopen_job, args=(int(job_id),))
         elif st.button("Cancel job", key=f"danger-cancel-{job_id}", icon=":material/block:", width="stretch"):
             ui.confirm("Cancel this job?", "Its tasks disappear from operators' lists. You can reopen the job later.",
                        "Yes, cancel the job", lambda: services.cancel_job(int(job_id)), keep_label="No, keep it")
@@ -477,14 +489,13 @@ def task_card(t):
         if t["status"] != "completed" and not cancelled:
             c1, c2 = st.columns(2)
             if t["status"] == "in_progress":
-                if c1.button("Pause", key=f"jpause_{t['id']}", icon=":material/pause:", width="stretch"):
-                    services.set_task_status(int(t["id"]), "paused")
-                    st.rerun()
-            elif c1.button("Resume" if t["status"] == "paused" else "Start", key=f"jstart_{t['id']}", type="primary",
-                           icon=":material/play_arrow:", width="stretch", disabled=bool(waiting),
-                           help=f"Waiting for: {', '.join(waiting)}" if waiting else None):
-                services.set_task_status(int(t["id"]), "in_progress")
-                st.rerun()
+                c1.button("Pause", key=f"jpause_{t['id']}", icon=":material/pause:", width="stretch",
+                          on_click=services.set_task_status, args=(int(t["id"]), "paused"))
+            else:
+                c1.button("Resume" if t["status"] == "paused" else "Start", key=f"jstart_{t['id']}", type="primary",
+                          icon=":material/play_arrow:", width="stretch", disabled=bool(waiting),
+                          help=f"Waiting for: {', '.join(waiting)}" if waiting else None,
+                          on_click=services.set_task_status, args=(int(t["id"]), "in_progress"))
             with c2.popover("Finish task", icon=":material/stop_circle:", width="stretch", key=f"jfin-pop-{t['id']}",
                             disabled=bool(waiting) and t["status"] == "pending"):
                 st.caption("Stops the timer and marks the task done. Confirm the material actually used; it is taken out of stock.")
@@ -494,10 +505,8 @@ def task_card(t):
                                                          step=1.0, format="%.3f", key=f"jused_{t['id']}_{r.tm_id}")
                 if mine.empty:
                     st.caption("No materials recorded for this task.")
-                if st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch"):
-                    if services.complete_task(int(t["id"]), used, by=user["id"]):
-                        ss["label_offer"] = {"task_id": int(t["id"]), "name": f"{t['name']} ({job['job_number']})"}
-                    st.rerun()
+                st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch", on_click=_finish_task,
+                          args=(int(t["id"]), list(used), f"{t['name']} ({job['job_number']})"))
         elif t["status"] == "completed":
             if st.button("Print barcode", key=f"jlbl_{t['id']}", icon=":material/qr_code_2:", width="stretch",
                          help="The label of a skid of the parts this task made."):
@@ -510,9 +519,7 @@ def task_card(t):
             picked = st.multiselect("Assigned to", list(dict.fromkeys(eligible + current)), default=current,
                                     key=f"asg_{t['id']}", format_func=person,
                                     help="Leave empty to put the task in the department queue.")
-            if st.button("Save assignees", key=f"sv_{t['id']}", type="primary", width="stretch"):
-                services.set_assignments(int(t["id"]), picked)
-                st.rerun()
+            st.button("Save assignees", key=f"sv_{t['id']}", type="primary", width="stretch", on_click=_save_assignees, args=(int(t["id"]),))
         with b2.popover("More", icon=":material/more_horiz:", width="stretch", key=f"more-pop-{t['id']}"):
             if t["status"] == "completed":
                 st.caption("Finished tasks can't be edited.")

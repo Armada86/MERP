@@ -37,7 +37,42 @@ is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
 mine = tasks[is_mine]
 queue = tasks[~is_mine]
 running = int((mine["status"] == "in_progress").sum())
+if st.session_state.get("_flash_err"):
+    st.error(st.session_state.pop("_flash_err"))
 st.caption(f"{len(mine)} assigned to you" + (f", {running} running" if running else "") + ".")
+
+
+# The actions run as button callbacks: Streamlit runs a callback BEFORE it runs the page again, so a tap runs the page once and shows the
+# result. (Doing the work after the click and then calling st.rerun() ran the whole page twice: the screen blinked twice and took seconds.)
+def _flash(msg: str) -> None:
+    st.session_state["_flash_err"] = msg
+
+
+def _claim(task_id: int) -> None:
+    services.claim_task(task_id, user["id"])
+
+
+def _start(task_id: int) -> None:
+    if not services.set_task_status(task_id, "in_progress"):
+        _flash("A task before this one is not finished yet.")
+
+
+def _finish(task_id: int, tm_ids: list, label: str) -> None:
+    used = {i: st.session_state[f"used_{task_id}_{i}"] for i in tm_ids}
+    if services.complete_task(task_id, used, by=user["id"]):
+        st.session_state["label_offer"] = {"task_id": int(task_id), "name": label}
+
+
+def _add_material(task_id: int) -> None:
+    pick, qty = st.session_state.get(f"mpick_{task_id}"), st.session_state.get(f"mqty_{task_id}")
+    if pick is None or not qty or not services.add_task_material(task_id, int(pick), float(qty), user["id"]):
+        _flash("That material could not be added. The task may have been finished or reassigned.")
+
+
+def _remove_material(task_id: int) -> None:
+    rm = st.session_state.get(f"mrm_{task_id}")
+    if rm is not None:
+        services.remove_task_material(task_id, int(rm), user["id"])
 
 
 def materials_popover(t, tm):
@@ -50,20 +85,14 @@ def materials_popover(t, tm):
             pick = st.selectbox("Material you are using", list(label), format_func=label.get, key=f"mpick_{t.id}",
                                 index=None, placeholder="Search the inventory")
             qty = st.number_input("Quantity", min_value=0.0, step=1.0, format="%.3f", key=f"mqty_{t.id}")
-            if st.button("Add to this task", key=f"madd_{t.id}", type="primary", width="stretch",
-                         disabled=pick is None or qty <= 0):
-                if services.add_task_material(t.id, int(pick), float(qty), user["id"]):
-                    st.rerun()
-                else:
-                    st.error("That material could not be added. The task may have been finished or reassigned.")
+            st.button("Add to this task", key=f"madd_{t.id}", type="primary", width="stretch",
+                      disabled=pick is None or qty <= 0, on_click=_add_material, args=(t.id,))
         own = tm[tm["added_by"] == user["id"]]
         if not own.empty:
             st.divider()
             rm = st.selectbox("Remove a material you added", own["id"].tolist(), index=None,
                               format_func=lambda i: own.set_index("id").loc[i, "name"], key=f"mrm_{t.id}")
-            if st.button("Remove", key=f"mdel_{t.id}", disabled=rm is None, width="stretch"):
-                services.remove_task_material(t.id, int(rm), user["id"])
-                st.rerun()
+            st.button("Remove", key=f"mdel_{t.id}", disabled=rm is None, width="stretch", on_click=_remove_material, args=(t.id,))
 
 
 def card(t, is_queue: bool):
@@ -99,9 +128,7 @@ def card(t, is_queue: bool):
             unsafe_allow_html=True)
 
         if is_queue:
-            if st.button("Claim this task", key=f"claim_{t.id}", type="primary", width="stretch"):
-                services.claim_task(t.id, user["id"])
-                st.rerun()
+            st.button("Claim this task", key=f"claim_{t.id}", type="primary", width="stretch", on_click=_claim, args=(t.id,))
             return
 
         # How long it has run against the time allocated.
@@ -109,12 +136,9 @@ def card(t, is_queue: bool):
 
         usage_inputs = {}
         cols = st.columns(4)
-        if t.status in ("pending", "paused", "blocked") and cols[0].button(
-                "Resume" if t.status == "paused" else "Start", key=f"start_{t.id}", type="primary",
-                icon=":material/play_arrow:", width="stretch", disabled=bool(waiting)):
-            if services.set_task_status(t.id, "in_progress"):
-                st.rerun()
-            st.error("A task before this one is not finished yet.")
+        if t.status in ("pending", "paused", "blocked"):
+            cols[0].button("Resume" if t.status == "paused" else "Start", key=f"start_{t.id}", type="primary",
+                           icon=":material/play_arrow:", width="stretch", disabled=bool(waiting), on_click=_start, args=(t.id,))
         if t.status == "in_progress" and cols[0].button(
                 "Pause", key=f"pause_{t.id}", icon=":material/pause:", width="stretch"):
             ui.confirm("Pause this task?", f"The timer for “{t.name}” will stop until you resume it.",
@@ -128,10 +152,8 @@ def card(t, is_queue: bool):
                     format="%.3f", key=f"used_{t.id}_{r.id}")
             if not len(tm):
                 st.caption("No materials recorded. Use the Materials button to add any you used.")
-            if st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch"):
-                if services.complete_task(t.id, usage_inputs, by=user["id"]):
-                    st.session_state["label_offer"] = {"task_id": int(t.id), "name": f"{t.name} ({t.job_number})"}
-                st.rerun()
+            st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch", on_click=_finish,
+                      args=(t.id, list(usage_inputs), f"{t.name} ({t.job_number})"))
         with cols[2]:
             materials_popover(t, tm)
         with cols[3].popover("More", icon=":material/more_horiz:", width="stretch"):
