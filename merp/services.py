@@ -82,15 +82,15 @@ def waiting_on(task_id: int) -> list[str]:
 
 
 def add_task(job_id, name, description, department_id, start_date, due_date,
-             est_hours, employee_ids, materials, prereq_ids=()) -> int:
+             est_hours, employee_ids, materials, prereq_ids=(), station_id=None) -> int:
     """materials: list of (material_id, qty_required). prereq_ids: tasks of this job that must be completed first."""
     with db.get_engine().begin() as conn:
         task_id = conn.execute(text("""
             INSERT INTO tasks (job_id, sequence, name, description, department_id,
-                               start_date, due_date, estimated_hours)
+                               start_date, due_date, estimated_hours, station_id)
             VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM tasks WHERE job_id = :j),
-                    :n, :d, :dep, :s, :due, :h) RETURNING id"""),
-            dict(j=job_id, n=name, d=description or None, dep=department_id,
+                    :n, :d, :dep, :s, :due, :h, :st) RETURNING id"""),
+            dict(st=station_id, j=job_id, n=name, d=description or None, dep=department_id,
                  s=start_date, due=due_date, h=est_hours or None)).scalar()
         for eid in employee_ids:
             conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
@@ -280,16 +280,16 @@ def set_departments(assignments: dict[int, int | None]) -> None:
 
 
 def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,
-                est_hours, materials: list[tuple[int, float]], prereq_ids=None) -> bool:
+                est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None) -> bool:
     """Edit a task that is not finished yet. Replaces the *planned* materials; anything an operator
     added is left alone. Returns False if the task is already completed."""
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
             UPDATE tasks SET name = :n, description = :d, department_id = :dep, start_date = :s,
-                             due_date = :due, estimated_hours = :h
+                             due_date = :due, estimated_hours = :h, station_id = :st
             WHERE id = :t AND status <> 'completed' RETURNING job_id"""),
             dict(n=name, d=description or None, dep=department_id, s=start_date, due=due_date,
-                 h=est_hours or None, t=task_id)).scalar()
+                 h=est_hours or None, t=task_id, st=station_id)).scalar()
         if job_id is None:
             return False
         conn.execute(text("DELETE FROM task_materials WHERE task_id = :t AND added_by IS NULL"), {"t": task_id})

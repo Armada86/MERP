@@ -2,7 +2,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy import text
 
-from merp import auth, db, label_ui, live, services, ui, util
+from merp import auth, db, label_ui, live, services, shop_layout_ui, ui, util
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
@@ -136,12 +136,25 @@ def edit_job_dialog(job):
                 st.error(str(ex))
 
 
+def station_pick(dep, current, key):
+    """The station of the department (a shape of the shop plan) the task is done at; shown only when the department has
+    stations in the plan. Kept outside the form so it follows the department without reloading the page."""
+    opts = shop_layout_ui.stations(dep)
+    if not opts:
+        return None
+    ids = [None] + list(opts)
+    return st.selectbox("Station", ids, index=ids.index(current) if current in opts else 0, key=key,
+                        format_func=lambda i: "Any station" if i is None else opts[i],
+                        help="Which station of the department the task goes to. The plan on the Overview page lights only that station.")
+
+
 @st.dialog("Add task", width="large")
 def add_task_dialog(job_id: int):
     if depts.empty:
         st.warning("Add a department in Setups before adding tasks.")
         return
     dep = st.selectbox("Department", depts["id"].tolist(), format_func=dept_name.get, key=f"nt_dept_{job_id}")
+    stn = station_pick(dep, None, f"nt_stn_{job_id}_{dep}")
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
     pool = emps if any_dept else emps[emps["department_id"] == dep]
     with st.form(f"new_task_{job_id}"):
@@ -157,7 +170,7 @@ def add_task_dialog(job_id: int):
                              help="Optional. Unassigned tasks appear in the department queue.")
         existing = db.df("SELECT id, sequence, name FROM tasks WHERE job_id = :j ORDER BY sequence", j=int(job_id))
         prereqs = st.multiselect("Prerequisites", existing["id"].tolist(),
-                                 format_func=dict(zip(existing["id"], existing["sequence"].astype(str) + ". " + existing["name"])).get,
+                                 format_func={r.id: f"{r.sequence}. {r.name}" for r in existing.itertuples()}.get,
                                  key=f"nt_pre_{job_id}", disabled=existing.empty,
                                  help="Optional. This task cannot be started until every task chosen here is completed.")
         st.caption("Materials needed")
@@ -169,7 +182,7 @@ def add_task_dialog(job_id: int):
                 st.error("The due date is before the start date.")
             else:
                 services.add_task(job_id, name.strip(), desc.strip(), int(dep), start, due_t, hours,
-                                  [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs)
+                                  [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs, station_id=stn)
                 live.release()
                 st.rerun()
 
@@ -179,12 +192,13 @@ def edit_task_dialog(t):
     planned = db.df("SELECT material_id, qty_required FROM task_materials WHERE task_id = :t AND added_by IS NULL", t=t["id"])
     init = pd.DataFrame({"material": planned["material_id"].map(mat_label), "qty": planned["qty_required"].astype(float)})
     d_ids = depts["id"].tolist()
+    dep = st.selectbox("Department", d_ids, index=d_ids.index(t["department_id"]) if t["department_id"] in d_ids else 0,
+                       format_func=dept_name.get, key=f"et_dept_{t['id']}")
+    stn = station_pick(dep, util.nn(t["station_id"]), f"et_stn_{t['id']}_{dep}")
     with st.form(f"edit_task_{t['id']}"):
         name = st.text_input("Task name", t["name"])
         desc = st.text_area("Instructions", util.nn(t["description"]) or "", height=80)
-        c0, c1, c2, c3 = st.columns(4)
-        dep = c0.selectbox("Department", d_ids, index=d_ids.index(t["department_id"]) if t["department_id"] in d_ids else 0,
-                           format_func=dept_name.get)
+        c1, c2, c3 = st.columns(3)
         start = c1.date_input("Start date", value=util.nn(t["start_date"]))
         due_t = c2.date_input("Due date", value=util.nn(t["due_date"]))
         hours = c3.number_input("Time allocated (hours)", min_value=0.0, step=0.5, value=float(util.nn(t["estimated_hours"]) or 0))
@@ -192,7 +206,7 @@ def edit_task_dialog(t):
                         j=int(t["job_id"]), s=int(t["sequence"]))
         prereqs = st.multiselect("Prerequisites", earlier["id"].tolist(),
                                  default=[int(i) for i in t["prereq_ids"] if int(i) in set(earlier["id"])],
-                                 format_func=dict(zip(earlier["id"], earlier["sequence"].astype(str) + ". " + earlier["name"])).get,
+                                 format_func={r.id: f"{r.sequence}. {r.name}" for r in earlier.itertuples()}.get,
                                  disabled=earlier.empty,
                                  help="This task cannot be started until every task chosen here is completed. "
                                       "Only tasks listed before this one can be chosen.")
@@ -205,7 +219,7 @@ def edit_task_dialog(t):
                 st.error("The due date is before the start date.")
             else:
                 services.update_task(int(t["id"]), name.strip(), desc.strip(), int(dep), start, due_t, hours, need_from(mats_ed),
-                                     prereq_ids=prereqs)
+                                     prereq_ids=prereqs, station_id=stn)
                 live.release()
                 st.rerun()
 
