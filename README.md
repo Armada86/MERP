@@ -65,6 +65,16 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
   (plain HTML and JavaScript, no build step), wrapped by `merp/shop_editor.py`.
 - To come: the real machines and outer dimensions, rooms and the other texts as editable objects, and the stored material on the plan.
 
+## Reports (admin and supervisor)
+**Reference > Reports** has one tab per report. For now there is one:
+- **Man-hours per job:** every job (also finished and cancelled ones, the time was spent) with its number, project, title, status, number of tasks,
+  **man-hours**, **clock hours** and the estimated hours of its tasks; the job with the most man-hours is on top. Two tiles show the totals.
+  Tapping a job shows its man-hours by department and task by task (department, status, people, clock hours, man-hours).
+- **How it is counted:** *clock hours* are the time on the task clocks (`worked_seconds`, plus the run in progress, so a running task is counted up to
+  the moment the page was drawn). *Man-hours* = clock hours x the people **assigned** to the task now (nobody assigned counts as one person). The app
+  does not record who was at the machine when, so a person added to a task later counts for the whole time of that task.
+- Code: `views/reports.py`; it only reads, nothing is changed by looking at it.
+
 ## Setup
 ```bash
 pip install -r requirements.txt
