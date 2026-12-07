@@ -655,6 +655,19 @@ def task_state(status: str, due) -> str:
     return plan_state(status, bool(due is not None and not pd.isna(due) and due < date.today()))
 
 
+_URGENCY = [k for k, _, _ in PLAN_STATES] + ["completed"]
+
+
+def urgency(status: str, due) -> int:
+    """0 = most urgent (red) ... then the legend order ... done tasks last."""
+    return _URGENCY.index(task_state(status, due))
+
+
+def scope_colour(tasks: list) -> str:
+    """The colour of the most urgent open task of a scope (blue when every task is done). tasks: (status, due) pairs."""
+    return state_colour(_URGENCY[min((urgency(s, d) for s, d in tasks), default=len(_URGENCY) - 1)])
+
+
 def state_colour(state: str) -> str:
     return {k: c for k, _, c in PLAN_STATES}.get(state, "#2D5C9B")
 
