@@ -18,7 +18,7 @@ html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Ro
 #panel input[type=number],#panel textarea{width:100%;min-height:36px;padding:6px 8px;border:1px solid #c5ccd6;border-radius:8px;font:inherit;background:#f4f6f8}
 #panel textarea{resize:none;text-transform:uppercase}
 #panel select{width:100%;min-height:36px;padding:6px 8px;border:1px solid #c5ccd6;border-radius:8px;font:inherit;background:#f4f6f8}
-#panel .tl{margin:6px 0 0;padding:0;list-style:none;font-size:13px}#panel .tl li{padding:4px 0;border-top:1px solid #e3e7ec}#panel h4{margin:10px 0 2px;font-size:15px}
+#panel .tl{margin:6px 0 0;padding:0;list-style:none;font-size:13px}#panel .tl li{padding:4px 0;border-top:1px solid #e3e7ec}#panel .tm{font-size:12px;color:#5b6675;margin-top:2px}#panel .tm.late{color:#b3382c;font-weight:600}#panel h4{margin:10px 0 2px;font-size:15px}
 .flash{animation:fl 1s steps(1,end) infinite}.flasho{animation:flo 1s steps(1,end) infinite}@keyframes fl{0%{fill:#D93025}50%{fill:#F7B9B3}}@keyframes flo{0%{fill:#F4A340}50%{fill:#FBE0BB}}@media (prefers-reduced-motion:reduce){.flash,.flasho{animation:none}}
 .lg{display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap;color:#3a444c;margin-right:6px}.lg i{width:14px;height:14px;border:1px solid #000;display:inline-block}
 #panel .row{display:flex;gap:8px}#panel .row>div{flex:1;min-width:0}
@@ -92,7 +92,7 @@ function setHeight() {
     h = bar.offsetHeight + 8 + ph2 + (narrow && panel.style.display !== 'none' ? panel.offsetHeight + 8 : 0);
     send("streamlit:setFrameHeight", { height: h }); return;
   }
-  if (narrow) h = Math.max(300, Math.round(ph * 0.55)) + 50 + (editable && byId(sel) ? 400 : 0) + (VIEW && byId(sel) ? 40 + 34 * ((STATE[sel] || { tasks: [] }).tasks.length + 2) : 0);
+  if (narrow) h = Math.max(300, Math.round(ph * 0.55)) + 50 + (editable && byId(sel) ? 400 : 0) + (VIEW && byId(sel) ? 40 + 62 * ((STATE[sel] || { tasks: [] }).tasks.length + 1) : 0);
   else h = VIEW ? Math.max(380, Math.min(ph - 330, 640)) : Math.max(420, ph - 330);
   document.getElementById("main").style.minHeight = "0";
   send("streamlit:setFrameHeight", { height: h });
@@ -202,9 +202,16 @@ function buildPanel() {
     if (!d) { panel.style.display = "none"; setHeight(); return; }
     panel.style.display = "";
     panel.innerHTML = "<h4></h4><div style='color:#5b6675;font-size:13px'></div><ul class='tl'></ul>";
-    panel.querySelector("h4").textContent = String(vs.label || "").replace(/\n/g, " ") + " — " + d.dept;
+    panel.querySelector("h4").textContent = d.dept;
     panel.querySelector("div").textContent = LABELS[d.state];
-    d.tasks.forEach(function (t) { var li = document.createElement("li"); li.textContent = t; panel.querySelector("ul").appendChild(li); });
+    d.tasks.forEach(function (t) {
+      var li = document.createElement("li"), a = document.createElement("div"); a.textContent = t.t; li.appendChild(a);
+      if (t.who) {
+        var b = document.createElement("div"); b.className = "tm"; b.textContent = t.who; li.appendChild(b);
+        var c = document.createElement("div"); c.className = "tm" + (t.late ? " late" : ""); c.textContent = "Due: " + t.due + (t.late ? " (late)" : ""); li.appendChild(c);
+      }
+      panel.querySelector("ul").appendChild(li);
+    });
     setHeight(); return;
   }
   if (!editable) { panel.style.display = "none"; return; }
