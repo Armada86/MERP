@@ -218,6 +218,11 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
   .st-key-setups_area button[aria-checked="true"] { border: 2px solid var(--brand) !important; background: #E3ECF3 !important; color: var(--brand) !important; }
 }
 
+/* scope heading: the name and its menu button stay on one row on a phone */
+[class*="st-key-scope-head-"] [data-testid="stHorizontalBlock"] { flex-direction: row !important; flex-wrap: nowrap !important; }
+[class*="st-key-scope-head-"] [data-testid="stColumn"] { min-width: 0 !important; width: auto !important; flex: 1 1 auto !important; }
+[class*="st-key-scope-head-"] [data-testid="stColumn"]:last-child { flex: 0 0 auto !important; }
+
 /* ---- bottom navigation (phones only) ------------------------------------------------ */
 .st-key-bottomnav { display: none; }
 @media (max-width: 760px) {

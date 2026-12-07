@@ -82,15 +82,15 @@ def waiting_on(task_id: int) -> list[str]:
 
 
 def add_task(job_id, name, description, department_id, start_date, due_date,
-             est_hours, employee_ids, materials, prereq_ids=(), station_id=None) -> int:
+             est_hours, employee_ids, materials, prereq_ids=(), station_id=None, scope_id=None) -> int:
     """materials: list of (material_id, qty_required). prereq_ids: tasks of this job that must be completed first."""
     with db.get_engine().begin() as conn:
         task_id = conn.execute(text("""
             INSERT INTO tasks (job_id, sequence, name, description, department_id,
-                               start_date, due_date, estimated_hours, station_id)
+                               start_date, due_date, estimated_hours, station_id, scope_id)
             VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM tasks WHERE job_id = :j),
-                    :n, :d, :dep, :s, :due, :h, :st) RETURNING id"""),
-            dict(st=station_id, j=job_id, n=name, d=description or None, dep=department_id,
+                    :n, :d, :dep, :s, :due, :h, :st, :sc) RETURNING id"""),
+            dict(st=station_id, sc=scope_id, j=job_id, n=name, d=description or None, dep=department_id,
                  s=start_date, due=due_date, h=est_hours or None)).scalar()
         for eid in employee_ids:
             conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
@@ -109,6 +109,21 @@ def set_assignments(task_id: int, employee_ids: list[int]) -> None:
         conn.execute(text("DELETE FROM task_assignments WHERE task_id = :t"), {"t": task_id})
         for eid in employee_ids:
             conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
+
+
+def add_scope(job_id: int, name: str, description: str = "") -> int:
+    return db.scalar("INSERT INTO scopes (job_id, sequence, name, description) "
+                     "VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM scopes WHERE job_id = :j), :n, :d) RETURNING id",
+                     j=job_id, n=name, d=description or None)
+
+
+def update_scope(scope_id: int, name: str, description: str = "") -> None:
+    db.run("UPDATE scopes SET name = :n, description = :d WHERE id = :s", n=name, d=description or None, s=scope_id)
+
+
+def delete_scope(scope_id: int) -> None:
+    """The tasks of the scope are kept: they go back directly under the job."""
+    db.run("DELETE FROM scopes WHERE id = :s", s=scope_id)
 
 
 def delete_task(task_id: int) -> None:
@@ -280,16 +295,16 @@ def set_departments(assignments: dict[int, int | None]) -> None:
 
 
 def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,
-                est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None) -> bool:
+                est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None, scope_id=None) -> bool:
     """Edit a task that is not finished yet. Replaces the *planned* materials; anything an operator
     added is left alone. Returns False if the task is already completed."""
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
             UPDATE tasks SET name = :n, description = :d, department_id = :dep, start_date = :s,
-                             due_date = :due, estimated_hours = :h, station_id = :st
+                             due_date = :due, estimated_hours = :h, station_id = :st, scope_id = :sc
             WHERE id = :t AND status <> 'completed' RETURNING job_id"""),
             dict(n=name, d=description or None, dep=department_id, s=start_date, due=due_date,
-                 h=est_hours or None, t=task_id, st=station_id)).scalar()
+                 h=est_hours or None, t=task_id, st=station_id, sc=scope_id)).scalar()
         if job_id is None:
             return False
         conn.execute(text("DELETE FROM task_materials WHERE task_id = :t AND added_by IS NULL"), {"t": task_id})

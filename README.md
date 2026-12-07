@@ -96,6 +96,15 @@ the bars do not blink. The departments are sorted like the legend: the one with 
   (plain HTML and JavaScript, no build step), wrapped by `merp/shop_editor.py`.
 - To come: the real machines and outer dimensions, rooms and the other texts as editable objects, and the stored material on the plan.
 
+## Scopes (a level between job and task)
+A big job can have **scopes** (parts of the job); every scope has its tasks. Job > scope > task. Scopes are optional: a job without scopes is the flat task list as before, and
+existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both added idempotently at start).
+- **Jobs & tasks > open a job > Add scope** (name, description). The task list then shows one heading per scope (*name · x of y tasks done*) with its tasks under it; tasks with no scope are
+  listed last under *No scope*. The **...** button of a scope has *Add task here*, *Edit scope* and *Delete scope* (the tasks are kept and fall back to *No scope*).
+- **Add task / Edit task** show a **Scope** drop-down (only when the job has scopes); *No scope* keeps the task directly under the job. Edit task can move a task to another scope.
+- The **Tree** view shows *Scope: name* on each task line. Task numbers (1., 2., ...) still count per job. Deleting a job deletes its scopes with it.
+- Not scope-aware yet: My work, the Overview, the reports and the barcode label work per task and per job as before.
+
 ## Reports (admin and supervisor)
 **Reference > Reports** has one tab per report. For now there is one:
 - **Man-hours per job:** every job (also finished and cancelled ones, the time was spent) with its number, project, title, status, number of tasks,
