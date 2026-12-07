@@ -125,6 +125,11 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
   total over all materials. Tasks that are not finished yet are left out, because their used quantity does not exist yet.
 - Code: `views/reports.py`; it only reads, nothing is changed by looking at it.
 
+## Speed (why opening a job was slow)
+Every tap on a Streamlit page runs the whole script again, and each database read is a round trip to Neon. Opening a job used to run the script **twice** (the tap, then a `st.rerun()` to show the job) with about a dozen reads each time.
+- A row of the lists (`ui.item_list(open_key=...)`) and the Back button now set the screen in the button's **callback**, so a tap runs the script **once**.
+- `db.df` keeps a read for **5 seconds** (`db.READ_TTL`) and **any write drops all kept reads** (an event on the engine sees every statement that is not a read, also the ones the services send), so what you just saved is always shown. Reads that use `now()` (timers) and the polling `live.current_version` are never kept. Someone else's change shows after at most 5 seconds on a server that is not shared; the live refresh still works.
+
 ## Setup
 ```bash
 pip install -r requirements.txt

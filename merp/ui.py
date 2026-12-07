@@ -466,8 +466,9 @@ def prio_html(priority) -> str:
 
 
 def item_list(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], empty: tuple[str, str],
-              priority: pd.Series | None = None, search: bool = True, limit: int = 30):
-    """Rows you can tap or press Enter on. Returns the id that was chosen this run, else None."""
+              priority: pd.Series | None = None, search: bool = True, limit: int = 30, open_key: str | None = None):
+    """Rows you can tap or press Enter on. Returns the id that was chosen this run, else None.
+    open_key: open that row's detail screen from the button's callback, so the click runs the script once (not click, then rerun)."""
     ss = st.session_state
     if df.empty:
         empty_state(*empty)
@@ -498,7 +499,8 @@ def item_list(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], empty
             for n, c in enumerate(cols))
         with st.container(key=f"il-{key}-{i}"):
             st.html(f'<div class="il-row{" p-" + p if p else ""}" style="--cols:{" ".join(c.width for c in cols)}">{html}</div>')
-            if st.button(f"Open {strip_tags(cells[i][0])}", key=f"{key}_open_{i}"):
+            if st.button(f"Open {strip_tags(cells[i][0])}", key=f"{key}_open_{i}",
+                         **({"on_click": open_item, "args": (open_key, idl[i])} if open_key else {})):
                 clicked = idl[i]
     if len(keep) > shown:
         st.html(f'<div class="il-more">Showing {shown} of {len(keep)}.</div>')
@@ -561,8 +563,7 @@ def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], a
         ss[f"{key}_forced"] = forced = None          # it was deleted elsewhere: fall back to the list
     mode = ss.get(f"{key}_mode")
     if forced is not None or mode is not None:
-        if st.button(back, key=f"back-{key}", icon=":material/arrow_back:", type="tertiary"):
-            close_detail(key)
+        st.button(back, key=f"back-{key}", icon=":material/arrow_back:", type="tertiary", on_click=_close_detail, args=(key,))
         return (int(forced) if forced is not None else None), mode
     if actions:
         bar = st.columns([1] * len(actions) + [max(1, 5 - len(actions))])
@@ -574,8 +575,8 @@ def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], a
                 else:
                     ss[f"{key}_mode"] = m
                     st.rerun()
-    hit = item_list(key, df, ids, cols, empty, priority=priority)
-    if hit is not None:
+    hit = item_list(key, df, ids, cols, empty, priority=priority, open_key=key)
+    if hit is not None:      # (the callback has opened it already; this only matters if it could not)
         open_item(key, hit)
         st.rerun()
     return None, None
@@ -584,6 +585,11 @@ def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], a
 def open_item(key: str, item_id: int) -> None:
     """Open a specific row's details (for example the job that was just created)."""
     st.session_state[f"{key}_forced"] = item_id
+    st.session_state[f"{key}_mode"] = None
+
+
+def _close_detail(key: str) -> None:
+    st.session_state[f"{key}_forced"] = None
     st.session_state[f"{key}_mode"] = None
 
 
