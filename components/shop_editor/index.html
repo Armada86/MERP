@@ -69,6 +69,7 @@ function render(args) {
   else if (rev !== args.rev && !dirty) { S = clone(args.shapes || []); rev = args.rev; sel = (sel && S.some(function (s) { return s.id === sel; })) ? sel : null; hist = []; }
   var sig = [rev, editable, args.saved, VIEW ? JSON.stringify(STATE) : ""].join("|");                      // a page refresh with nothing new must not rebuild the panel under the typing hand
   if (sig !== sigOld) { sigOld = sig; buildBar(); buildPanel(); }
+  svg.style.touchAction = VIEW ? "auto" : "none"; svg.style.cursor = VIEW ? "default" : "";
   fitSoon(); draw(); setHeight();
 }
 var sigOld = "";
@@ -140,7 +141,7 @@ function draw(handlesOnly) {
     });
   }
   hint.textContent = s ? (String(s.label || "(no name)").replace(/\n/g, " ") + " — " + ft(s.w) + " × " + ft(s.h) + " ft" + (editable && s.dept ? " — " + deptName(s.dept) : ""))
-    : (VIEW ? "Tap a machine to see its tasks. Drag to move, scroll or pinch to zoom." : editable ? "Click a shape to select it; drag to move, drag a dot to resize. Drag the background to move the view." : "Drag to move, scroll or pinch to zoom.");
+    : (VIEW ? "Tap a machine to see its tasks." : editable ? "Click a shape to select it; drag to move, drag a dot to resize. Drag the background to move the view." : "Drag to move, scroll or pinch to zoom.");
 }
 function deptName(id) { for (var i = 0; i < DEPTS.length; i++) if (DEPTS[i].id === id) return DEPTS[i].name; return '(a department that no longer exists)'; }
 function byId(id) { for (var i = 0; i < S.length; i++) if (S[i].id === id) return S[i]; return null; }
@@ -156,7 +157,7 @@ function buildBar() {
     btn("Delete", "Delete the selected shape", delShape).id = "bDel";
     btn("Undo", "Undo the last change", undo).id = "bUndo";
   }
-  btn("Fit", "Show the whole plan", fit);
+  if (!VIEW) btn("Fit", "Show the whole plan", fit);
   var sp = document.createElement("span"); sp.className = "sp"; bar.appendChild(sp);
   if (editable) {
     var st = document.createElement("span"); st.id = "status"; bar.appendChild(st);
@@ -243,6 +244,7 @@ function choose(id) { sel = id; buildPanel(); draw(); }
 var P = new Map(), G = null, lastTap = { id: null, t: 0 };
 function world_(e) { var r = cv.getBoundingClientRect(); return [(e.clientX - r.left - vx) / k, (e.clientY - r.top - vy) / k]; }
 svg.addEventListener("pointerdown", function (e) {
+  if (VIEW && !(e.target.closest && e.target.closest("[data-id]"))) { if (sel) { sel = null; buildPanel(); draw(); } return; }   // a fixed picture: only a tap on a shape does anything
   svg.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]);
   if (P.size === 2) { G = { kind: "pinch", d: 0 }; return; }
   var h = e.target.closest && e.target.closest("[data-h]"), g = e.target.closest && e.target.closest("[data-id]"), w = world_(e);
@@ -291,8 +293,8 @@ function up(e) {
 }
 svg.addEventListener("pointerup", up); svg.addEventListener("pointercancel", up);
 function zoomAt(f, cx, cy) { var n = Math.min(Math.max(k * f, 0.05), 60); f = n / k; vx = cx - (cx - vx) * f; vy = cy - (cy - vy) * f; k = n; place(); }
-svg.addEventListener("wheel", function (e) { e.preventDefault(); var r = cv.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-svg.addEventListener("dblclick", function (e) { if (!(e.target.closest && e.target.closest("[data-id]"))) fit(); });
+svg.addEventListener("wheel", function (e) { if (VIEW) return; e.preventDefault(); var r = cv.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+svg.addEventListener("dblclick", function (e) { if (!VIEW && !(e.target.closest && e.target.closest("[data-id]"))) fit(); });
 document.addEventListener("keydown", function (e) {
   var t = e.target && e.target.tagName; if (t === "INPUT" || t === "TEXTAREA") return;
   if (!editable) return;
@@ -303,5 +305,5 @@ document.addEventListener("keydown", function (e) {
   var st = e.shiftKey ? 5 : 1, m = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
   if (m) { e.preventDefault(); snap(); s.x += m[0]; s.y += m[1]; touch(); }
 });
-new ResizeObserver(function () { if (A && !fitted) fit(); }).observe(cv);
+new ResizeObserver(function () { if (A && (!fitted || VIEW)) fit(); }).observe(cv);   // a fixed view always shows the whole plan
 </script></body></html>
