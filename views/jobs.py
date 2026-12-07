@@ -273,7 +273,8 @@ def tree_node(t, kids, by_id) -> str:
     meta = " · ".join([ui.e(t["department"]), ui.e(people)] + ([f"Due {due_t:%b %d}"] if due_t else []))
     waiting = list(t["waiting_on"]) if t["status"] != "completed" else []
     extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
-    html = (f'<li><div class="tr-node s-{t["status"]}{" waits" if waiting else ""}">'
+    html = (f'<li><div class="tr-node s-{t["status"]}{" waits" if waiting else ""}" '
+            f'style="border-left-color:{ui.state_colour(ui.task_state(t["status"], due_t))}">'
             f'<span class="tr-name">{t["sequence"]}. {ui.e(t["name"])}</span>{ui.chip(t["status"])}'
             f'<span class="tr-meta">{meta}</span>'
             + (f'<span class="tr-wait">Waiting for: {ui.e(", ".join(waiting))}</span>' if waiting else "")
@@ -334,7 +335,7 @@ def tree_view():
                         parts.append(body)
                     else:
                         done = sum(t["status"] == "completed" for t in gt)
-                        parts.append(f'<li><details class="tr-scope"><summary class="tr-node"><span class="tr-name">{ui.e(sc["name"])}</span>'
+                        parts.append(f'<li><details class="tr-scope"><summary class="tr-node"><span class="tr-name">{"Scope: " if sc["id"] else ""}{ui.e(sc["name"])}</span>'
                                      f'<span class="tr-meta">{done} of {len(gt)} tasks done</span></summary>'
                                      + (f"<ul>{body}</ul>" if gt else '<div class="tr-meta" style="padding:.3rem .6rem">No tasks in this scope yet.</div>')
                                      + "</details></li>")
@@ -441,7 +442,7 @@ def task_card(t):
     mat_line = "; ".join(f'{float(r.qty_required):g} {ui.e(r.unit)} {ui.e(r.name)}' + (" (operator)" if r.by_operator else "")
                          for r in mine.itertuples())
     desc = util.nn(t["description"])
-    with st.container(key=f"jt-{t['status']}-{t['id']}"):
+    with st.container(key=f"jt-{ui.task_state(t['status'], tdue)}-{t['id']}"):
         st.html(f'<div class="jt-head"><span class="jt-name">{t["sequence"]}. {ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
@@ -508,7 +509,7 @@ else:
     loose = tasks[tasks["scope_id"].isna()]
     for sc, grp in groups + ([(None, loose)] if not loose.empty else []):
         done = int((grp["status"] == "completed").sum())
-        title = sc["name"] if sc else "No scope"
+        title = f"Scope: {sc['name']}" if sc else "No scope"
         with st.container(key=f"scope-head-{sc['id'] if sc else 0}"):   # stays one row on a phone (CSS in ui.py)
             h1, h2 = st.columns([5, 1], vertical_alignment="center")
             h1.html(f'<p class="sec" style="margin:.8rem 0 .1rem">{ui.e(title)} <span class="il-sub">· {done} of {len(grp)} tasks done</span></p>'
