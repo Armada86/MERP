@@ -116,7 +116,6 @@ if open_tasks.empty:
     ui.empty_state("No open tasks", "Tasks you add to jobs show up here by department.")
 else:
     counts = open_tasks.groupby(["department", "state"]).size()
-    biggest = counts.groupby("department").sum().max()
     rows = []
     rank = {k: n for n, (k, _, _) in enumerate(ui.PLAN_STATES)}
 
@@ -130,7 +129,6 @@ else:
         segs = "".join(
             f'<b class="k-{k}" style="flex:{int(counts[(dept, k)])} 0 0;background:{c}" title="{ui.e(label)}: {int(counts[(dept, k)])}">{int(counts[(dept, k)])}</b>'
             for k, label, c in ui.PLAN_STATES if (dept, k) in counts.index)
-        width = round(100 * counts[dept].sum() / biggest)
-        rows.append(f'<div class="dept-row"><div>{ui.e(dept)}</div><div class="stack" style="width:{width}%">{segs}</div></div>')
+        rows.append(f'<div class="dept-row"><div>{ui.e(dept)}</div><div class="stack">{segs}</div></div>')   # always the full width, shared by the tasks
     st.html("".join(rows) + '<div class="legend">' + "".join(
         f'<span class="keyl"><i style="background:{c}"></i>{ui.e(label)}</span>' for _, label, c in ui.PLAN_STATES) + "</div>")
