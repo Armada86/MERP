@@ -102,7 +102,7 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
 - **Jobs & tasks > open a job > Add scope** (name, description). The task list then shows one heading per scope (*name · x of y tasks done*) with its tasks under it; tasks with no scope are
   listed last under *No scope*. The **...** button of a scope has *Add task here*, *Edit scope* and *Delete scope* (the tasks are kept and fall back to *No scope*).
 - **Add task / Edit task** show a **Scope** drop-down (only when the job has scopes); *No scope* keeps the task directly under the job. Edit task can move a task to another scope.
-- The **Tree** view shows *Scope: name* on each task line. Task numbers (1., 2., ...) still count per job. Deleting a job deletes its scopes with it.
+- The **Tree** view has the scope as a node of the tree: Job > scope (click it to open; *x of y tasks done*) > its tasks (still nested under the task they wait for). Tasks without a scope are under *No scope*. A job without scopes shows its tasks directly. Task numbers (1., 2., ...) still count per job. Deleting a job deletes its scopes with it.
 - Not scope-aware yet: My work, the Overview, the reports and the barcode label work per task and per job as before.
 
 ## Reports (admin and supervisor)

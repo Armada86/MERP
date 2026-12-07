@@ -270,8 +270,7 @@ def tree_node(t, kids, by_id) -> str:
     """One task as a tree line, followed by the tasks that wait for it."""
     people = ", ".join(emp_name.get(int(i), "inactive employee") for i in t["assignee_ids"]) or "Unassigned"
     due_t = util.nn(t["due_date"])
-    meta = " · ".join(([f"Scope: {ui.e(t['scope'])}"] if util.nn(t["scope"]) else []) + [ui.e(t["department"]), ui.e(people)]
-                      + ([f"Due {due_t:%b %d}"] if due_t else []))
+    meta = " · ".join([ui.e(t["department"]), ui.e(people)] + ([f"Due {due_t:%b %d}"] if due_t else []))
     waiting = list(t["waiting_on"]) if t["status"] != "completed" else []
     extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
     html = (f'<li><div class="tr-node s-{t["status"]}{" waits" if waiting else ""}">'
@@ -294,7 +293,7 @@ def tree_view():
         return
     all_tasks = db.df("""
         SELECT t.id, t.job_id, t.sequence, t.name, t.status, t.due_date, d.name AS department,
-               (SELECT sc.name FROM scopes sc WHERE sc.id = t.scope_id) AS scope,
+               t.scope_id,
                COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
                COALESCE((SELECT array_agg(p.prerequisite_id) FROM task_prerequisites p WHERE p.task_id = t.id), '{}') AS prereq_ids,
                COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
@@ -312,13 +311,34 @@ def tree_view():
                 st.caption("No tasks yet.")
             else:
                 by_id = {t["id"]: t for t in jt}
-                kids: dict = {}
-                roots = []
-                for t in jt:
-                    pres = [i for i in t["prereq_ids"] if i in by_id]
-                    t["parent"] = max(pres, key=lambda i: by_id[i]["sequence"]) if pres else None
-                    (kids.setdefault(t["parent"], []) if t["parent"] else roots).append(t)
-                st.html('<ul class="tree">' + "".join(tree_node(t, kids, by_id) for t in roots) + "</ul>")
+                scs = db.df("SELECT id, name FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(j["id"])).to_dict("records")
+                known = {sc["id"] for sc in scs}
+                groups = [(sc, [t for t in jt if t["scope_id"] == sc["id"]]) for sc in scs]
+                loose = [t for t in jt if not (util.nn(t["scope_id"]) and t["scope_id"] in known)]
+                if scs and loose:
+                    groups.append(({"id": None, "name": "No scope"}, loose))
+                if not scs:
+                    groups = [(None, jt)]
+                parts = []
+                for sc, gt in groups:
+                    # the tasks of a group are nested under the task they wait for, as before (a prerequisite in another scope is only "Also after")
+                    ids = {t["id"] for t in gt}
+                    kids: dict = {}
+                    roots = []
+                    for t in gt:
+                        pres = [i for i in t["prereq_ids"] if i in ids]
+                        t["parent"] = max(pres, key=lambda i: by_id[i]["sequence"]) if pres else None
+                        (kids.setdefault(t["parent"], []) if t["parent"] else roots).append(t)
+                    body = "".join(tree_node(t, kids, by_id) for t in roots)
+                    if sc is None:
+                        parts.append(body)
+                    else:
+                        done = sum(t["status"] == "completed" for t in gt)
+                        parts.append(f'<li><details class="tr-scope"><summary class="tr-node"><span class="tr-name">{ui.e(sc["name"])}</span>'
+                                     f'<span class="tr-meta">{done} of {len(gt)} tasks done</span></summary>'
+                                     + (f"<ul>{body}</ul>" if gt else '<div class="tr-meta" style="padding:.3rem .6rem">No tasks in this scope yet.</div>')
+                                     + "</details></li>")
+                st.html('<ul class="tree">' + "".join(parts) + "</ul>")
             if st.button("Open job", key=f"tree_open_{j['id']}", icon=":material/open_in_new:"):
                 ui.open_item("job", int(j["id"]))
                 st.rerun()
