@@ -7,7 +7,7 @@ from merp import auth, db, label_ui, live, services, shop_layout_ui, ui, util
 user = auth.current_user()
 is_admin = user["role"] == "admin"
 st.title("Jobs & tasks")
-st.caption("Tap a job to edit it, add tasks or assign operators.")
+st.caption("Tap a job card to open it: its task cards are under it, where you can add tasks or assign operators.")
 label_ui.offer("jobs")
 
 PRIORITIES = ["low", "normal", "high", "urgent"]
@@ -286,7 +286,7 @@ def tree_node(t, kids, by_id) -> str:
 
 
 def open_task(job_id: int, task_id: int) -> None:
-    """From a task of the Tree: open its job (the blocks of tasks) and scroll to the task."""
+    """From a task of the Tree: open its job (the task cards) and scroll to the task."""
     ss["job_forced"] = int(job_id)
     ss["job_mode"] = None
     ss["_focus_task"] = int(task_id)
@@ -371,8 +371,9 @@ def tree_view():
 at_list = ss.get("job_forced") is None and ss.get("job_mode") is None
 if at_list:
     # The widget disappears while a job is open, so the choice is remembered separately.
-    view = st.segmented_control("View", ["Blocks", "Tree"], default=ss.get("_job_view", "Blocks"), key="job_view",
-                                label_visibility="collapsed") or "Blocks"
+    saved = "Cards" if ss.get("_job_view", "Cards") in ("Cards", "Blocks") else "Tree"      # (it was called Blocks before)
+    view = st.segmented_control("View", ["Cards", "Tree"], default=saved, key="job_view",
+                                label_visibility="collapsed") or "Cards"
     ss["_job_view"] = view
     if view == "Tree":
         tree_view()
