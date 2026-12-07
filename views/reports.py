@@ -6,7 +6,7 @@ from merp import db, ui, util
 st.title("Reports")
 st.caption("Numbers taken from the task clocks. More reports will be added here.")
 
-tab_hours, = st.tabs(["Man-hours per job"])
+tab_hours, tab_mat = st.tabs(["Man-hours per job", "Material consumption"])
 
 # One row per task: the clock of a task runs while it is In progress, so a running task is counted up to this moment.
 # Man-hours = clock hours x the people assigned to the task (a task nobody is assigned to counts as one person).
@@ -80,3 +80,60 @@ with tab_hours:
                           ui.Col("Clock hours", "clock_h", kind="html", fmt=lambda r: hours(r["clock_h"]), width="1fr", mobile=False),
                           ui.Col("Man-hours", "man_h", kind="html", fmt=lambda r: f'<b>{hours(r["man_h"])}</b>', width="1fr")],
                          ("", ""), search=False)
+
+
+# ------------------------------------------------------------------------------ material consumption
+# Expected = the quantity planned on the task (rows nobody added by hand). Used = what the operator wrote down when finishing the task,
+# planned and added materials together. Only finished tasks count: the "used" figure does not exist before that.
+mats = db.df("""
+    SELECT m.id, m.name, m.unit,
+           COALESCE(SUM(tm.qty_required) FILTER (WHERE tm.added_by IS NULL), 0)::float8 AS expected,
+           COALESCE(SUM(tm.qty_used), 0)::float8 AS used,
+           COALESCE(SUM(tm.qty_used) FILTER (WHERE tm.added_by IS NOT NULL), 0)::float8 AS extra,
+           COUNT(DISTINCT tm.task_id) AS tasks
+    FROM task_materials tm JOIN tasks t ON t.id = tm.task_id AND t.status = 'completed'
+    JOIN raw_materials m ON m.id = tm.material_id
+    GROUP BY m.id, m.name, m.unit ORDER BY m.name""")
+mats["over"] = mats["used"] - mats["expected"]
+mats["ratio"] = mats["used"] / mats["expected"].where(mats["expected"] > 0)
+
+
+def qty(v: float, unit: str) -> str:
+    return f"{v:,.2f} {unit}"
+
+
+with tab_mat:
+    mkey = "rep_mat"
+    if not ui.in_detail(mkey):
+        n_over = int((mats["over"] > 1e-9).sum())
+        ui.tile_row([("Materials used", len(mats), "finished tasks", "var(--bronze)", "var(--muted)"),
+                     ("Over expected", n_over, "Check" if n_over else "None", "var(--oxide)" if n_over else "var(--line)",
+                      "var(--oxide)" if n_over else "var(--muted)")])
+        st.caption("**Expected** is the quantity planned on the tasks. **Used** is what was written down when each task was finished, including "
+                   "material an operator added that was not planned. Only finished tasks count. The bar is full at 150% of the expected "
+                   "quantity and the tick is 100%: green while within it, orange close to it, red over it. Tap a material to see the tasks.")
+    mat_id, _ = ui.master_detail(
+        mkey, mats, mats["id"],
+        [ui.Col("Material", "name", width="1.4fr"),
+         ui.Col("Expected", kind="html", fmt=lambda r: qty(r["expected"], r["unit"]), width="1fr"),
+         ui.Col("Used", kind="html", fmt=lambda r: f'<b>{qty(r["used"], r["unit"])}</b>', width="1fr"),
+         ui.Col("Over / under", kind="html", fmt=lambda r: f'{r["over"]:+,.2f} {r["unit"]}', width="1fr", mobile=False),
+         ui.Col("Used vs expected", kind="html", fmt=lambda r: ui.ratio_bar(r["used"], r["expected"]), width="1.3fr", wide=True)],
+        empty=("No material used yet", "Material consumption shows up here once tasks with materials are finished."), back="All materials")
+
+    if mat_id is not None:
+        row = mats.set_index("id").loc[mat_id]
+        ui.detail_header(mkey, f'{row["name"]}', f'Unit: {row["unit"]}')
+        ui.gauge_row([("Used", float(row["used"]), float(row["expected"]))], unit=row["unit"])
+        lines = db.df("""
+            SELECT tm.id, j.job_number, j.title AS job, t.name AS task, tm.added_by IS NOT NULL AS added,
+                   tm.qty_required::float8 AS planned, COALESCE(tm.qty_used, 0)::float8 AS used
+            FROM task_materials tm JOIN tasks t ON t.id = tm.task_id AND t.status = 'completed'
+            JOIN jobs j ON j.id = t.job_id
+            WHERE tm.material_id = :m ORDER BY t.completed_at DESC, tm.id""", m=int(mat_id))
+        unit = row["unit"]
+        ui.item_list(f"{mkey}_lines", lines, lines["id"],
+                     [ui.Col("Job", "job_number", width="0.9fr"), ui.Col("Task", "task", width="1.2fr"),
+                      ui.Col("Expected", kind="html", fmt=lambda r: "added by operator" if r["added"] else qty(r["planned"], unit), width="1fr"),
+                      ui.Col("Used", kind="html", fmt=lambda r: f'<b>{qty(r["used"], unit)}</b>', width="1fr")],
+                     ("No finished tasks", ""), search=False)

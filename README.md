@@ -77,6 +77,11 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
 - **How it is counted:** *clock hours* are the time on the task clocks (`worked_seconds`, plus the run in progress, so a running task is counted up to
   the moment the page was drawn). *Man-hours* = clock hours x the people **assigned** to the task now (nobody assigned counts as one person). The app
   does not record who was at the machine when, so a person added to a task later counts for the whole time of that task.
+- **Material consumption** (second tab): for every material used in a **finished** task, the **expected** quantity (what was planned on the tasks), the
+  quantity **used** (what was written down when the task was finished, material an operator added by hand included), the difference and a bar that is full
+  at 150% of the expected quantity (tick = 100%; green within, orange above 80%, red over). Two tiles count the materials used and those over expected.
+  Tapping a material shows a dial for it and the finished tasks behind it, task by task. Quantities are per material in its own unit, so there is no
+  total over all materials. Tasks that are not finished yet are left out, because their used quantity does not exist yet.
 - Code: `views/reports.py`; it only reads, nothing is changed by looking at it.
 
 ## Setup
