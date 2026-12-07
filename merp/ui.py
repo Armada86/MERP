@@ -203,6 +203,8 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .tr-name { font-weight: 700; } .tr-meta { color: var(--muted); font-size: .85rem; }
 .tr-wait { color: var(--oxide); font-size: .85rem; font-weight: 600; } .tr-also { color: var(--muted); font-size: .8rem; font-style: italic; }
 .tr-scope > summary { cursor: pointer; list-style: none; font-weight: 700; background: #E3ECF3; border-left-color: var(--brand); }
+.tr-go { cursor: pointer; } .tr-go:hover { background: #F3F6FA; box-shadow: 0 0 0 2px #CFDCE6; }
+[class*="st-key-tt-"] { display: none; }
 .tr-desc { font-weight: 500; color: var(--ink); }
 .tr-scope > summary::-webkit-details-marker { display: none; }
 .tr-scope > summary::before { content: ""; border: .3rem solid transparent; border-left: .45rem solid var(--brand); margin-right: .1rem; align-self: center; }

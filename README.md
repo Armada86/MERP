@@ -109,6 +109,7 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
 - **Order inside a scope** (and under *No scope*): most urgent first, in the legend order of the plan (red not started and late, orange, light green, dark green, then blocked and paused), **done tasks last**; the same colour order as the side lines. In the Tree, tasks that wait for another stay nested under it and each level is sorted that way. The **scope bar** gets the colour of its most urgent open task (a red task makes the scope red; all done: blue) (`ui.urgency`, `ui.scope_colour`).
 - The job bars of the Tree view are taller (about 4 rem, `.st-key-treejob-*`), so they are easy to tap on a phone and a long title has room.
 - The Tree shows the **scope description** beside the scope name (on a phone it wraps under it); no description, nothing extra.
+- **Tree tasks are clickable:** a tap (or Enter) on a task of the Tree opens its job in the normal task list (the blocks) and scrolls to that task, which is outlined for a moment. Each task has a hidden button (`st-key-tt-<id>`, `display:none`) that one small script presses, so it is a normal move inside the app and not a page reload; the job is opened from the button's callback (`open_task`), so it runs the script once. *All jobs* goes back to the list as you left it (Tree or Blocks).
 - Not scope-aware yet: My work, the Overview, the reports and the barcode label work per task and per job as before.
 
 ## Reports (admin and supervisor)
