@@ -90,7 +90,7 @@ if len(overdue) or len(unassigned) or len(low):
             st.switch_page("views/materials.py")
 
 # ------------------------------------------------------------------ floor
-st.html('<p class="sec" id="ov-floor">On the floor now</p>')
+st.html('<p class="sec" id="ov-floor">In progress</p>')
 floor = services.task_rows("t.status IN ('in_progress', 'paused')")
 if floor.empty:
     ui.empty_state("Nothing is running", "Tasks appear here while an operator has them started or paused.")
