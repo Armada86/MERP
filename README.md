@@ -65,9 +65,9 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
   `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
   **Not started and late** (red, **blinking**: nobody has started the task and its due date has passed) over **Started but late** (orange, **blinking**: in
   progress, paused or blocked and past its due date) over **In progress, on schedule** (green) over **Blocked** (soft red) over **Paused** (purple) over
-  **Not started, on schedule** (yellow; a task with no due date counts as on schedule); a department with no open task stays white. "Late" uses the due date
+  **Not started, on schedule** (teal; a task with no due date counts as on schedule); a department with no open task stays white. "Late" uses the due date
   of the task, as the *Late tasks* block does. With *reduce motion* set in the computer nothing blinks (the strong colour stays). The legend above the plan
-  names the colours. The frame of the plan is as tall as the plan is at that width (no empty space above and below, also on a phone).
+  names the colours, most serious first (not started and late, started but late, not started on schedule, in progress on schedule, blocked, paused). The frame of the plan is as tall as the plan is at that width (no empty space above and below, also on a phone).
   So all the shapes of a department light up together (the tasks do not say on which machine they run). The view is **fixed**: no zoom, no moving, no Fit button (it always shows the whole plan; on a phone a touch on it scrolls the page as usual). Tap a shape to see the department and its tasks
   (job number, task, status; the first 12). The Overview refreshes by itself when anybody changes a task.
 - Zoom and move: drag the background, scroll or pinch, the Fit button or a double-click on the background. A view of the saved plan for everybody comes

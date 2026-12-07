@@ -38,7 +38,8 @@ var NS = "http://www.w3.org/2000/svg", svg = document.getElementById("svg"), wor
 var bgg = document.getElementById("bgg"), shg = document.getElementById("shg"), hd = document.getElementById("hd");
 var cv = document.getElementById("cv"), hint = document.getElementById("hint"), panel = document.getElementById("panel"), bar = document.getElementById("bar");
 var A = null, S = [], sel = null, dirty = false, rev = null, bgKey = "", hist = [], k = 1, vx = 0, vy = 0, lastSent = null, editable = false, F = 16 / 72;
-var VIEW = false, STATE = {}, DEPTS = [], COLORS = { overdue: '#D93025', late: '#F4A340', in_progress: '#7CC38A', blocked: '#EBB3AB', paused: '#D5C9E8', pending: '#F2D27A' }, LABELS = { overdue: 'Not started and late', late: 'Started but late', in_progress: 'In progress, on schedule', blocked: 'Blocked', paused: 'Paused', pending: 'Not started, on schedule' };
+var VIEW = false, STATE = {}, DEPTS = [], COLORS = { overdue: '#D93025', late: '#F4A340', pending: '#2FA9AE', in_progress: '#7CC38A', blocked: '#EBB3AB', paused: '#D5C9E8' },   // the order is the order of the legend: most serious first
+    LABELS = { overdue: 'Not started and late', late: 'Started but late', pending: 'Not started, on schedule', in_progress: 'In progress, on schedule', blocked: 'Blocked', paused: 'Paused' };
 var STROKE = 0.72, FONT = '"Century Gothic","Avenir","Segoe UI",Arial,sans-serif', MINW = 6;
 
 // ---- Streamlit component protocol (no build step: plain postMessage) ----
