@@ -275,7 +275,7 @@ def tree_node(t, kids, by_id) -> str:
     extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
     html = (f'<li><div class="tr-node s-{t["status"]}{" waits" if waiting else ""}" '
             f'style="border-left-color:{ui.state_colour(ui.task_state(t["status"], due_t))}">'
-            f'<span class="tr-name">{t["sequence"]}. {ui.e(t["name"])}</span>{ui.chip(t["status"])}'
+            f'<span class="tr-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}'
             f'<span class="tr-meta">{meta}</span>'
             + (f'<span class="tr-wait">Waiting for: {ui.e(", ".join(waiting))}</span>' if waiting else "")
             + (f'<span class="tr-also">Also after: {ui.e(", ".join(extra))}</span>' if extra else "")
@@ -330,12 +330,17 @@ def tree_view():
                         pres = [i for i in t["prereq_ids"] if i in ids]
                         t["parent"] = max(pres, key=lambda i: by_id[i]["sequence"]) if pres else None
                         (kids.setdefault(t["parent"], []) if t["parent"] else roots).append(t)
+                    urg = lambda t: (ui.urgency(t["status"], util.nn(t["due_date"])), t["sequence"])     # most urgent first, done last
+                    roots.sort(key=urg)
+                    for lst in kids.values():
+                        lst.sort(key=urg)
                     body = "".join(tree_node(t, kids, by_id) for t in roots)
                     if sc is None:
                         parts.append(body)
                     else:
                         done = sum(t["status"] == "completed" for t in gt)
-                        parts.append(f'<li><details class="tr-scope"><summary class="tr-node"><span class="tr-name">{"Scope: " if sc["id"] else ""}{ui.e(sc["name"])}</span>'
+                        parts.append(f'<li><details class="tr-scope"><summary class="tr-node" style="border-left-color:{ui.scope_colour([(t["status"], util.nn(t["due_date"])) for t in gt])}">'
+                                     f'<span class="tr-name">{"Scope: " if sc["id"] else ""}{ui.e(sc["name"])}</span>'
                                      f'<span class="tr-meta">{done} of {len(gt)} tasks done</span></summary>'
                                      + (f"<ul>{body}</ul>" if gt else '<div class="tr-meta" style="padding:.3rem .6rem">No tasks in this scope yet.</div>')
                                      + "</details></li>")
@@ -443,7 +448,7 @@ def task_card(t):
                          for r in mine.itertuples())
     desc = util.nn(t["description"])
     with st.container(key=f"jt-{ui.task_state(t['status'], tdue)}-{t['id']}"):
-        st.html(f'<div class="jt-head"><span class="jt-name">{t["sequence"]}. {ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
+        st.html(f'<div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
                 + (f'<div class="jt-meta"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</div>' if waiting else "")
@@ -512,7 +517,7 @@ else:
         title = f"Scope: {sc['name']}" if sc else "No scope"
         with st.container(key=f"scope-head-{sc['id'] if sc else 0}"):   # stays one row on a phone (CSS in ui.py)
             h1, h2 = st.columns([5, 1], vertical_alignment="center")
-            h1.html(f'<p class="sec" style="margin:.8rem 0 .1rem">{ui.e(title)} <span class="il-sub">· {done} of {len(grp)} tasks done</span></p>'
+            h1.html(f'<p class="sec" style="margin:.8rem 0 .1rem;border-left:8px solid {ui.scope_colour([(r.status, util.nn(r.due_date)) for r in grp.itertuples()]) if sc else "#8A949B"};padding-left:.6rem">{ui.e(title)} <span class="il-sub">· {done} of {len(grp)} tasks done</span></p>'
                     + (f'<div class="jt-meta">{ui.e(util.nn(sc["description"]))}</div>' if sc and util.nn(sc["description"]) else ""))
             if sc:
                 with h2.popover("", icon=":material/more_horiz:", key=f"scope-pop-{sc['id']}"):
@@ -526,5 +531,5 @@ else:
                                    "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it")
         if grp.empty:
             st.caption("No tasks in this scope yet.")
-        for t in grp.to_dict("records"):
+        for t in sorted(grp.to_dict("records"), key=lambda t: (ui.urgency(t["status"], util.nn(t["due_date"])), t["sequence"])):
             task_card(t)
