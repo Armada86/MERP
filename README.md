@@ -52,6 +52,7 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
   bay letters, the BAY DOOR and RECESSED PIT labels stay as the fixed background drawing (not editable yet).
   **Only the building is kept:** the parking lot, paving, road, the offices block (and the names of its rooms) and all writing outside the walls are
   removed. What counts as the building is the list `BUILDING` (two rectangles) in `tools/build_shop_layout.py`.
+- The panel of the selected shape (editor) and the task list (Overview) sit **beside** the plan on a wide screen, under it on a phone, so they never cover a shape. In the editor the column is always there (it says *Select a shape ...* until you pick one), so the plan does not change width.
 - **Administrators** can drag a shape to move it, drag one of its 8 dots to resize it, rename it (the panel on the right, or two quick taps on it),
   type its width / height / position in feet, turn its text 90 degrees, add a rectangle, duplicate, delete, undo and revert. **Save** keeps the plan for
   everybody (nothing is saved while you drag, so nothing reloads the page); the status next to it says *Unsaved changes* / *Saved*.

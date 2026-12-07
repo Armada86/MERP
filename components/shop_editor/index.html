@@ -13,7 +13,7 @@ html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Ro
 #cv{position:relative;flex:1;min-width:0;border:1px solid #d5dbe3;border-radius:8px;overflow:hidden;background:#fff}
 #svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 #hint{position:absolute;left:8px;bottom:6px;font-size:12px;color:#5b6675;background:#fffd;padding:2px 6px;border-radius:6px;pointer-events:none;max-width:92%}
-#panel{position:absolute;right:8px;top:8px;width:240px;max-height:calc(100% - 16px);padding:2px 12px 12px;overflow:auto;font-size:14px;background:#fffffff2;border:1px solid #d5dbe3;border-radius:10px;box-shadow:0 4px 16px #0002}
+#panel{position:static;flex:none;width:240px;margin-left:8px;max-height:100%;padding:2px 12px 12px;overflow:auto;font-size:14px;background:#fffffff2;border:1px solid #d5dbe3;border-radius:10px;}
 #panel label{display:block;font-size:12px;color:#5b6675;margin:8px 0 3px}
 #panel input[type=number],#panel textarea{width:100%;min-height:36px;padding:6px 8px;border:1px solid #c5ccd6;border-radius:8px;font:inherit;background:#f4f6f8}
 #panel textarea{resize:none;text-transform:uppercase}
@@ -24,7 +24,7 @@ html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Ro
 #panel .chk{display:flex;gap:8px;align-items:center;margin:10px 0}
 #panel .btns{display:flex;gap:8px;margin-top:10px}#panel .btns button{flex:1}
 #none{color:#5b6675;padding-top:8px}
-@media (max-width:720px){#main{flex-direction:column}#panel{position:static;width:100%;max-height:none;margin-top:8px;flex:none}#panel .two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}}
+@media (max-width:720px){#main{flex-direction:column}#panel{width:100%;max-height:none;margin:8px 0 0}#panel .two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}}
 </style></head><body>
 <div id="app">
  <div id="bar"></div>
@@ -197,7 +197,10 @@ function buildPanel() {
   if (!editable) { panel.style.display = "none"; return; }
   panel.style.display = "";
   var s = byId(sel);
-  if (!s) { panel.style.display = "none"; setHeight(); return; }
+  if (!s) {
+    if (window.innerWidth <= 720) { panel.style.display = "none"; setHeight(); return; }
+    panel.innerHTML = "<p id='none'>Select a shape to change its name, size, place and department.</p>"; return;
+  }
   var o = A.view;
   panel.innerHTML = '<label for="fName">Name (the text inside the shape)</label><textarea id="fName" rows="2"></textarea>' +
     '<div class="two"><div class="row"><div><label for="fW">Width (ft)</label><input id="fW" type="number" step="0.1" min="0.5"></div><div><label for="fH">Height (ft)</label><input id="fH" type="number" step="0.1" min="0.5"></div></div>' +
