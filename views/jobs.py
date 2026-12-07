@@ -312,7 +312,7 @@ def tree_view():
                 st.caption("No tasks yet.")
             else:
                 by_id = {t["id"]: t for t in jt}
-                scs = db.df("SELECT id, name FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(j["id"])).to_dict("records")
+                scs = db.df("SELECT id, name, description FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(j["id"])).to_dict("records")
                 known = {sc["id"] for sc in scs}
                 groups = [(sc, [t for t in jt if t["scope_id"] == sc["id"]]) for sc in scs]
                 loose = [t for t in jt if not (util.nn(t["scope_id"]) and t["scope_id"] in known)]
@@ -341,7 +341,8 @@ def tree_view():
                         done = sum(t["status"] == "completed" for t in gt)
                         parts.append(f'<li><details class="tr-scope"><summary class="tr-node" style="border-left-color:{ui.scope_colour([(t["status"], util.nn(t["due_date"])) for t in gt])}">'
                                      f'<span class="tr-name">{"Scope: " if sc["id"] else ""}{ui.e(sc["name"])}</span>'
-                                     f'<span class="tr-meta">{done} of {len(gt)} tasks done</span></summary>'
+                                     + (f'<span class="tr-desc">{ui.e(util.nn(sc.get("description")))}</span>' if util.nn(sc.get("description")) else "")
+                                     + f'<span class="tr-meta">{done} of {len(gt)} tasks done</span></summary>'
                                      + (f"<ul>{body}</ul>" if gt else '<div class="tr-meta" style="padding:.3rem .6rem">No tasks in this scope yet.</div>')
                                      + "</details></li>")
                 st.html('<ul class="tree">' + "".join(parts) + "</ul>")
