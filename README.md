@@ -97,6 +97,10 @@ the bars do not blink. The departments are sorted like the legend: the one with 
   (plain HTML and JavaScript, no build step), wrapped by `merp/shop_editor.py`.
 - To come: the real machines and outer dimensions, rooms and the other texts as editable objects, and the stored material on the plan.
 
+## Jobs & tasks: Cards and Tree
+**Jobs & tasks** has two views (the switch at the top; it was called *Blocks* before): **Cards** (the default) starts with the **job cards**; tap a job card and the job opens with its **task cards** under it
+(grouped by scope when the job has scopes). **Tree** shows every job as a bar that opens into its scopes and tasks; tapping a task there opens its job in the Cards view.
+
 ## Scopes (a level between job and task)
 A big job can have **scopes** (parts of the job); every scope has its tasks. Job > scope > task. Scopes are optional: a job without scopes is the flat task list as before, and
 existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both added idempotently at start).
@@ -104,12 +108,12 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
   listed last under *No scope*. The **...** button of a scope has *Add task here*, *Edit scope* and *Delete scope* (the tasks are kept and fall back to *No scope*).
 - **Add task / Edit task** show a **Scope** drop-down (only when the job has scopes); *No scope* keeps the task directly under the job. Edit task can move a task to another scope.
 - The **Tree** view has the scope as a node of the tree: Job > scope (click it to open; *x of y tasks done*) > its tasks (still nested under the task they wait for). Tasks without a scope are under *No scope*. A job without scopes shows its tasks directly. Task numbers (1., 2., ...) still count per job. Deleting a job deletes its scopes with it.
-- A scope is always written **Scope: name** (so a scope called *20* is clearly a scope). The coloured line beside each task (Tree and Blocks) uses the **same colour code as the Overview plan** (`ui.PLAN_STATES`, `ui.task_state`): red not started and late, orange started but late, light green not started on schedule, dark green in progress on schedule, soft red blocked, purple paused; done tasks stay blue.
-- **No task numbers** are shown any more (Tree and Blocks); they were only the order of creation in the job (the number is still stored and shown in the prerequisites lists).
+- A scope is always written **Scope: name** (so a scope called *20* is clearly a scope). The coloured line beside each task (Tree and Cards) uses the **same colour code as the Overview plan** (`ui.PLAN_STATES`, `ui.task_state`): red not started and late, orange started but late, light green not started on schedule, dark green in progress on schedule, soft red blocked, purple paused; done tasks stay blue.
+- **No task numbers** are shown any more (Tree and Cards); they were only the order of creation in the job (the number is still stored and shown in the prerequisites lists).
 - **Order inside a scope** (and under *No scope*): most urgent first, in the legend order of the plan (red not started and late, orange, light green, dark green, then blocked and paused), **done tasks last**; the same colour order as the side lines. In the Tree, tasks that wait for another stay nested under it and each level is sorted that way. The **scope bar** gets the colour of its most urgent open task (a red task makes the scope red; all done: blue) (`ui.urgency`, `ui.scope_colour`).
 - The job bars of the Tree view are taller (about 4 rem, `.st-key-treejob-*`), so they are easy to tap on a phone and a long title has room.
 - The Tree shows the **scope description** beside the scope name (on a phone it wraps under it); no description, nothing extra.
-- **Tree tasks are clickable:** a tap (or Enter) on a task of the Tree opens its job in the normal task list (the blocks) and scrolls to that task, which is outlined for a moment. Each task has a hidden button (`st-key-tt-<id>`, `display:none`) that one small script presses, so it is a normal move inside the app and not a page reload; the job is opened from the button's callback (`open_task`), so it runs the script once. *All jobs* goes back to the list as you left it (Tree or Blocks).
+- **Tree tasks are clickable:** a tap (or Enter) on a task of the Tree opens its job in the normal task list (the task cards) and scrolls to that task, which is outlined for a moment. Each task has a hidden button (`st-key-tt-<id>`, `display:none`) that one small script presses, so it is a normal move inside the app and not a page reload; the job is opened from the button's callback (`open_task`), so it runs the script once. *All jobs* goes back to the list as you left it (Tree or Cards).
 - Not scope-aware yet: My work, the Overview, the reports and the barcode label work per task and per job as before.
 
 ## Reports (admin and supervisor)
@@ -135,6 +139,13 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
 Every tap on a Streamlit page runs the whole script again, and each database read is a round trip to Neon. Opening a job used to run the script **twice** (the tap, then a `st.rerun()` to show the job) with about a dozen reads each time.
 - A row of the lists (`ui.item_list(open_key=...)`) and the Back button now set the screen in the button's **callback**, so a tap runs the script **once**.
 - `db.df` keeps a read for **5 seconds** (`db.READ_TTL`) and **any write drops all kept reads** (an event on the engine sees every statement that is not a read, also the ones the services send), so what you just saved is always shown. Reads that use `now()` (timers) and the polling `live.current_version` are never kept. Someone else's change shows after at most 5 seconds on a server that is not shared; the live refresh still works.
+
+- **Actions run once (no double blink):** Start, Pause, Resume, Mark as done, Claim, Save assignees, material add/remove, Reopen job, Open job and the rows of the lists are
+  button **callbacks** (`on_click`). Streamlit runs a callback *before* it draws the page again, so a tap runs the page once and shows the result. The old way (do the work
+  after the click, then `st.rerun()`) ran the whole page twice: two blinks, and seconds on a slow database. A message for a refused action (a task before this one is not
+  finished, a material that could not be added) is kept in `_flash_err` and shown on that run. Rules for new code: do the work in an `on_click` callback and read widget values
+  from `st.session_state[key]`; use `st.rerun()` only inside a dialog or form that has to close. Not converted yet (rare admin actions): Accounts (unlock, switch off, activate),
+  the batch department save in Setups, and the confirm dialogs (they close with one rerun).
 
 ## Setup
 ```bash
