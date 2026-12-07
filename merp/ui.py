@@ -622,7 +622,7 @@ def tile_row(items: list[tuple]) -> None:
 # One colour code for the shop floor plan and the open tasks by department on the Overview, most serious first.
 # "Late" = the due date has passed; "started" = in progress, paused or blocked. Blocked and paused tasks that are not late keep their own colours.
 PLAN_STATES = [("overdue", "Not started and late", "#D93025"), ("late", "Started but late", "#F4A340"),
-               ("pending", "Not started, on schedule", "#2FA9AE"), ("in_progress", "In progress, on schedule", "#7CC38A"),
+               ("pending", "Not started, on schedule", "#BDE5B0"), ("in_progress", "In progress, on schedule", "#3F9D55"),
                ("blocked", "Blocked", "#EBB3AB"), ("paused", "Paused", "#D5C9E8")]
 
 

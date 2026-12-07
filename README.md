@@ -52,7 +52,7 @@ link in the menu with a small script (`ui.tile_row`, `data-go`), so it is a norm
 it, because Streamlit cuts a script there. They can also be reached with the keyboard (Tab, then Enter).
 
 **Open tasks by department** (bottom of the Overview) uses the same colour code as the shop floor plan, one count per colour for each department:
-not started and late (red), started but late (orange), not started on schedule (teal), in progress on schedule (green), blocked, paused, with the same
+not started and late (red), started but late (orange), not started on schedule (light green), in progress on schedule (dark green), blocked, paused, with the same
 legend order. The code lives in one place, `ui.PLAN_STATES` (also sent to the plan), so the two cannot differ. Late = the task's due date has passed;
 the bars do not blink. The departments are sorted like the legend: the one with the most serious state first (then the one with more tasks in that state, then more tasks, then the name).
 
@@ -75,8 +75,8 @@ the bars do not blink. The departments are sorted like the legend: the one with 
 - **On the Overview** (under the four blocks, *Shop floor*) the same plan is shown read only (`shop_layout_ui.overview_plan`, the editor component in
   `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
   **Not started and late** (red, **blinking**: nobody has started the task and its due date has passed) over **Started but late** (orange, **blinking**: in
-  progress, paused or blocked and past its due date) over **In progress, on schedule** (green) over **Blocked** (soft red) over **Paused** (purple) over
-  **Not started, on schedule** (teal; a task with no due date counts as on schedule); a department with no open task stays white. "Late" uses the due date
+  progress, paused or blocked and past its due date) over **In progress, on schedule** (dark green) over **Blocked** (soft red) over **Paused** (purple) over
+  **Not started, on schedule** (light green; a task with no due date counts as on schedule); a department with no open task stays white. "Late" uses the due date
   of the task, as the *Late tasks* block does. With *reduce motion* set in the computer nothing blinks (the strong colour stays). The legend above the plan
   names the colours, most serious first (not started and late, started but late, not started on schedule, in progress on schedule, blocked, paused). The frame of the plan is as tall as the plan is at that width (no empty space above and below, also on a phone).
   So all the shapes of a department light up together (the tasks do not say on which machine they run). The view is **fixed**: no zoom, no moving, no Fit button (it always shows the whole plan; on a phone a touch on it scrolls the page as usual). Tap a shape to see the department and its tasks
