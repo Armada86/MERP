@@ -68,8 +68,12 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
 ## Reports (admin and supervisor)
 **Reference > Reports** has one tab per report. For now there is one:
 - **Man-hours per job:** every job (also finished and cancelled ones, the time was spent) with its number, project, title, status, number of tasks,
-  **man-hours**, **clock hours** and the estimated hours of its tasks; the job with the most man-hours is on top. Two tiles show the totals.
+  **man-hours**, **clock hours** and the estimated hours of its tasks; the job with the most man-hours is on top.
   Tapping a job shows its man-hours by department and task by task (department, status, people, clock hours, man-hours).
+- **Two dial gauges** on top (all jobs; for one job when you open it) show the man-hours and the clock hours against the **expected hours**, which are the
+  estimated hours given to its tasks. The dial is green to orange to red and runs from 0 to 150% of the expected hours; the tick is 100%. Within the
+  expected hours the needle is in the green, close to them in the orange, over them in the red (the needle stops at the end of the dial). With no expected
+  hours the dial is grey. The dial is an image made in `ui.gauge_row` (`st.html` removes inline SVG).
 - **How it is counted:** *clock hours* are the time on the task clocks (`worked_seconds`, plus the run in progress, so a running task is counted up to
   the moment the page was drawn). *Man-hours* = clock hours x the people **assigned** to the task now (nobody assigned counts as one person). The app
   does not record who was at the machine when, so a person added to a task later counts for the whole time of that task.

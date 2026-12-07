@@ -3,6 +3,8 @@
 Palette comes from the colours steel turns when it is tempered:
 straw -> bronze -> purple -> blue. A job's progress bar and every status chip use it.
 """
+import base64
+import math
 import time
 from datetime import date
 from html import escape
@@ -157,6 +159,15 @@ body:has([data-testid="stDialog"]) [data-testid="stPopoverBody"]:not([data-testi
 .tile span { display: block; font-size: clamp(.68rem, 3vw, .85rem); font-weight: 600; color: var(--muted); line-height: 1.2; }
 .tile em { display: block; font-style: normal; font-size: .72rem; font-weight: 700; color: var(--ct); margin-top: .15rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- dial gauges (reports): two side by side, also on a phone ---------------------- */
+.gauges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: .25rem 0 1.25rem; }
+.gauge { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: .5rem .65rem .6rem; min-width: 0; text-align: center; }
+.gauge img { width: 100%; max-width: 15rem; height: auto; display: block; margin: 0 auto; }
+.gauge b { display: block; font-family: 'Archivo', sans-serif; font-stretch: 72%; font-variation-settings: "wdth" 72;
+  font-weight: 800; font-size: 1.7rem; line-height: 1.05; color: var(--ink); margin-top: -.2rem; }
+.gauge span { display: block; font-size: clamp(.68rem, 3vw, .85rem); font-weight: 600; color: var(--muted); line-height: 1.2; }
+.gauge em { display: block; font-style: normal; font-size: .75rem; font-weight: 700; margin-top: .2rem; }
 
 /* ---- empty states, task cards, action rows ---------------------------------------- */
 .empty { background: var(--sheet); border: 1px dashed var(--line); border-radius: 4px; padding: 1.4rem 1.2rem; text-align: center; }
@@ -579,6 +590,43 @@ def tile_row(items: list[tuple[str, int, str, str, str]]) -> None:
         f'<div class="tile" style="--c:{c};--ct:{ct}"><b>{v}</b><span>{e(label)}</span><em>{e(note)}</em></div>'
         for label, v, note, c, ct in items)
     st.html(f'<div class="tiles">{cells}</div>')
+
+
+def gauge_row(items: list[tuple[str, float, float]], note: str = "") -> None:
+    """Dial gauges from green over orange to red. items: (label, hours used, hours expected).
+    The dial runs from 0 to 150 % of the expected hours; the tick is 100 %. Under it the needle is in the green, over it in the red."""
+    cells = []
+    for n, (label, used, expected) in enumerate(items):
+        gid = f"gg{n}"
+        ratio = used / expected if expected else None
+        frac = 0 if ratio is None else min(ratio / 1.5, 1)
+        a = math.pi * (1 - frac)
+        tx, ty = 100 + 66 * math.cos(a), 100 - 66 * math.sin(a)
+        t = math.pi * (1 - 1 / 1.5)
+        k1, k2 = (100 + 68 * math.cos(t), 100 - 68 * math.sin(t)), (100 + 94 * math.cos(t), 100 - 94 * math.sin(t))
+        if ratio is None:
+            colour, verdict, needle = "var(--muted)", "No hours expected yet", ""
+        else:
+            colour = "#2F7D4F" if ratio <= .8 else ("#B9823A" if ratio <= 1 else "#B3382C")
+            verdict = f"{ratio * 100:.0f}% of the expected hours" if ratio <= 1 else f"{(ratio - 1) * 100:.0f}% over the expected hours"
+            needle = (f'<line x1="100" y1="100" x2="{tx:.1f}" y2="{ty:.1f}" stroke="#1F2A30" stroke-width="4" stroke-linecap="round"/>'
+                      '<circle cx="100" cy="100" r="7" fill="#1F2A30"/>')
+        arc = ('<path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke-width="18" '
+               f'stroke="{"url(#" + gid + ")" if ratio is not None else "#D5DADD"}"/>')
+        # st.html strips inline <svg>, so the dial is an image (a data URI) instead.
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 112">'
+               f'<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="180" y2="0">'
+               '<stop offset="0" stop-color="#2F7D4F"/><stop offset=".45" stop-color="#7FA84A"/><stop offset=".62" stop-color="#E08A2B"/>'
+               '<stop offset="1" stop-color="#B3382C"/></linearGradient></defs>'
+               f'{arc.replace("url(#" + gid + ")", "url(#g)")}<line x1="{k1[0]:.1f}" y1="{k1[1]:.1f}" x2="{k2[0]:.1f}" y2="{k2[1]:.1f}" '
+               f'stroke="#1F2A30" stroke-width="2"/>{needle}</svg>')
+        src = "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
+        cells.append(
+            f'<div class="gauge"><img src="{src}" alt="{e(label)}: {e(verdict)}">'
+            f'<b>{used:,.2f} h</b><span>{e(label)}</span>'
+            f'<em style="color:{colour}">{e(verdict)}</em>'
+            f'<span>{"of " + format(expected, ",.2f") + " h expected" if ratio is not None else ""}</span></div>')
+    st.html(f'<div class="gauges">{"".join(cells)}</div>')
 
 
 def bottom_nav(pages: list) -> None:
