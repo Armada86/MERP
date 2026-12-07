@@ -55,7 +55,7 @@ it, because Streamlit cuts a script there. They can also be reached with the key
 **Open tasks by department** (bottom of the Overview) uses the same colour code as the shop floor plan, one count per colour for each department:
 not started and late (red), started but late (orange), not started on schedule (light green), in progress on schedule (dark green), blocked, paused, with the same
 legend order. The code lives in one place, `ui.PLAN_STATES` (also sent to the plan), so the two cannot differ. Late = the task's due date has passed;
-the bars do not blink. The departments are sorted like the legend: the one with the most serious state first (then the one with more tasks in that state, then more tasks, then the name).
+the bars do not blink. **Every bar uses the full width** (it used to be shorter for a department with fewer tasks): a department with one colour fills the whole bar, with several colours the width is shared in proportion to the number of tasks of each colour. The departments are sorted like the legend: the one with the most serious state first (then the one with more tasks in that state, then more tasks, then the name).
 
 ## Shop layout
 **Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
