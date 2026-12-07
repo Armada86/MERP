@@ -273,7 +273,7 @@ def tree_node(t, kids, by_id) -> str:
     meta = " · ".join([ui.e(t["department"]), ui.e(people)] + ([f"Due {due_t:%b %d}"] if due_t else []))
     waiting = list(t["waiting_on"]) if t["status"] != "completed" else []
     extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
-    html = (f'<li><div class="tr-node s-{t["status"]}{" waits" if waiting else ""}" '
+    html = (f'<li><div class="tr-node tr-go s-{t["status"]}{" waits" if waiting else ""}" data-tt="{int(t["id"])}" role="link" tabindex="0" title="Open this task" '
             f'style="border-left-color:{ui.state_colour(ui.task_state(t["status"], due_t))}">'
             f'<span class="tr-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}'
             f'<span class="tr-meta">{meta}</span>'
@@ -283,6 +283,20 @@ def tree_node(t, kids, by_id) -> str:
     if kids.get(t["id"]):
         html += "<ul>" + "".join(tree_node(k, kids, by_id) for k in kids[t["id"]]) + "</ul>"
     return html + "</li>"
+
+
+def open_task(job_id: int, task_id: int) -> None:
+    """From a task of the Tree: open its job (the blocks of tasks) and scroll to the task."""
+    ss["job_forced"] = int(job_id)
+    ss["job_mode"] = None
+    ss["_focus_task"] = int(task_id)
+
+
+# No less-than sign in the script (Streamlit cuts a script at it). A tap on a task of the tree presses that task's hidden button, so
+# it is a normal move inside the app and not a reload.
+TREE_CLICK_JS = ("<script>if(!window.__treeGo){window.__treeGo=1;function go(n){var b=document.querySelector('.st-key-tt-'+n.getAttribute('data-tt')+' button');if(b){b.click();}}"
+                 "document.addEventListener('click',function(ev){var n=ev.target.closest&&ev.target.closest('.tr-go');if(n)go(n);});"
+                 "document.addEventListener('keydown',function(ev){if(ev.key!=='Enter')return;var n=ev.target.closest&&ev.target.closest('.tr-go');if(n){ev.preventDefault();go(n);}});}</script>")
 
 
 def tree_view():
@@ -301,6 +315,7 @@ def tree_view():
                          JOIN tasks pt ON pt.id = p.prerequisite_id
                          WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
         FROM tasks t JOIN departments d ON d.id = t.department_id ORDER BY t.job_id, t.sequence""")
+    st.html(TREE_CLICK_JS, unsafe_allow_javascript=True)
     for j in jobs.to_dict("records"):
         title = " · ".join(x for x in [j["job_number"], util.nn(j["title"])] if x)
         with st.expander(title, icon=":material/account_tree:", key=f"treejob-{j['id']}"):
@@ -346,6 +361,8 @@ def tree_view():
                                      + (f"<ul>{body}</ul>" if gt else '<div class="tr-meta" style="padding:.3rem .6rem">No tasks in this scope yet.</div>')
                                      + "</details></li>")
                 st.html('<ul class="tree">' + "".join(parts) + "</ul>")
+                for t in jt:
+                    st.button("Open task", key=f"tt-{int(t['id'])}", on_click=open_task, args=(int(j["id"]), int(t["id"])))   # hidden (CSS); pressed by TREE_CLICK_JS
             if st.button("Open job", key=f"tree_open_{j['id']}", icon=":material/open_in_new:"):
                 ui.open_item("job", int(j["id"]))
                 st.rerun()
@@ -449,7 +466,7 @@ def task_card(t):
                          for r in mine.itertuples())
     desc = util.nn(t["description"])
     with st.container(key=f"jt-{ui.task_state(t['status'], tdue)}-{t['id']}"):
-        st.html(f'<div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
+        st.html(f'<span id="task-{int(t["id"])}"></span><div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
                 + (f'<div class="jt-meta"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</div>' if waiting else "")
@@ -534,3 +551,9 @@ else:
             st.caption("No tasks in this scope yet.")
         for t in sorted(grp.to_dict("records"), key=lambda t: (ui.urgency(t["status"], util.nn(t["due_date"])), t["sequence"])):
             task_card(t)
+
+focus = ss.pop("_focus_task", None)
+if focus is not None:      # arrived from the Tree: bring that task into view and outline it for a moment
+    st.html("<script>setTimeout(function(){var x=document.getElementById('task-" + str(int(focus)) + "');if(x){x.scrollIntoView({block:'center'});"
+            "var c=x.closest('[class*=\"st-key-jt-\"]');if(c){c.style.outline='3px solid #2C5A7E';setTimeout(function(){c.style.outline='';},2500);}}},500);</script>",
+            unsafe_allow_javascript=True)
