@@ -98,13 +98,24 @@ def shop_layout_area():
 _ORDER = ["overdue", "late", "in_progress", "blocked", "paused", "pending"]
 
 
+def stations(dept_id) -> dict:
+    """{shape id: name} of the shapes of the plan that are linked to this department (its stations). Several
+    stations make the choice on a task useful; the names are the labels drawn in the plan."""
+    if dept_id is None:
+        return {}
+    row = db.df("SELECT shapes FROM shop_layout WHERE id = 1")
+    shapes = row.iloc[0]["shapes"] if not row.empty else _base()[1]["shapes"]
+    return {s["id"]: " ".join(str(s.get("label") or "").split()) or f"Station {i}"
+            for i, s in enumerate((x for x in shapes if x.get("dept") == int(dept_id)), 1)}
+
+
 def overview_plan() -> None:
     """The plan, read only, with every shape that has a department coloured by that department's open tasks. Tap a shape for its tasks."""
     bg, base = _base()
     row = db.df("SELECT shapes, rev FROM shop_layout WHERE id = 1")
     shapes, rev = (row.iloc[0]["shapes"], int(row.iloc[0]["rev"])) if not row.empty else (base["shapes"], 0)
     tasks = db.df("""
-        SELECT t.department_id, d.name AS department, t.status, j.job_number, t.name AS task,
+        SELECT t.department_id, t.station_id, d.name AS department, t.status, j.job_number, t.name AS task,
                COALESCE(t.due_date < CURRENT_DATE, false) AS late, t.due_date,
                COALESCE((SELECT string_agg(e.full_name, ', ' ORDER BY e.full_name)
                          FROM task_assignments a JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id), '') AS people
@@ -115,13 +126,17 @@ def overview_plan() -> None:
     for s in shapes:
         d = s.get("dept")
         mine = tasks[tasks["department_id"] == d] if d is not None else tasks.iloc[0:0]
+        # a task with a station lights only that station; one without (or whose station was removed) lights every shape of the department
+        known = {x["id"] for x in shapes if x.get("dept") == d}
+        mine = mine[mine["station_id"].isna() | (mine["station_id"] == s["id"]) | ~mine["station_id"].isin(known)]
         if mine.empty:
             continue
         late = mine["late"].astype(bool)
         has = {"overdue": (late & (mine["status"] == "pending")).any(), "late": (late & (mine["status"] != "pending")).any()}
         top = next(x for x in _ORDER if has.get(x, (mine["status"] == x).any() if x not in has else False))
         states[s["id"]] = {"state": top, "dept": mine.iloc[0]["department"],
-                           "tasks": [{"t": f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}",
+                           "tasks": [{"t": f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}"
+                                           + (f" · {' '.join(str(s.get('label') or '').split())}" if r.station_id == s["id"] else ""),
                                       "who": r.people or "Nobody assigned",
                                       "due": "No due date" if pd.isna(r.due_date) else f"{r.due_date:%b %d, %Y}", "late": bool(r.late)}
                                      for r in mine.head(12).itertuples()]

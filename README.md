@@ -72,6 +72,12 @@ the bars do not blink. The departments are sorted like the legend: the one with 
 - **Department of a shape:** select a shape and pick a **Department** in the panel (a department can have several shapes; a shape has one department; a
   department with several places, such as Welding 1 and Welding 2, is simply several departments). Shapes with a department are light blue in the editor and
   the hint under the plan names it. It is stored as `dept` (the department id) in the shape, so it stays when the shape is moved, resized or renamed.
+- **Station of a task:** when a department has several shapes in the plan (for example four welding stations), the **Add task** and **Edit task** forms show a
+  **Station** drop-down under *Department* (it only appears when the department has shapes; it follows the department without reloading the page). The choices are
+  the names of the shapes linked to the department, so give each station its own name in the editor (*WELDING FITTING 1* to *4*). *Any station* (the default) keeps
+  the old behaviour: the task lights every shape of the department. With a station chosen (`tasks.station_id` = the shape id), only that shape lights up for the task and
+  its panel line ends with the station name. If the shape is deleted or the department changed, the task counts for the whole department again.
+- **Phone:** the Setups tabs (Employees, Departments, Materials, Shop layout) are shown in two columns (CSS only, `.st-key-setups_area`); on a computer they stay in one row.
 - **On the Overview** (under the four blocks, *Shop floor*) the same plan is shown read only (`shop_layout_ui.overview_plan`, the editor component in
   `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
   **Not started and late** (red, **blinking**: nobody has started the task and its due date has passed) over **Started but late** (orange, **blinking**: in

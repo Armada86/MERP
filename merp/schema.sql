@@ -119,6 +119,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     completed_at    TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- the station (a shape of the shop plan linked to the department) the task is done at; empty = any station of the department
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS station_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_tasks_job ON tasks(job_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_dept ON tasks(department_id);
 

@@ -209,6 +209,13 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .detail-sub { color: var(--muted); margin: .1rem 0 .3rem; }
 .sec { font-weight: 700; font-stretch: 72%; font-variation-settings: "wdth" 72; font-size: 1.25rem; margin: 1.1rem 0 .4rem; }
 
+/* Setups area tabs: two columns on a phone instead of wrapping onto a second line */
+@media (max-width: 760px) {
+  .st-key-setups_area [role="radiogroup"] { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: .35rem; }
+  .st-key-setups_area, .st-key-setups_area [data-testid="stButtonGroup"] { width: 100% !important; }
+  .st-key-setups_area button { width: 100% !important; min-width: 0; margin: 0 !important; justify-content: center; }
+}
+
 /* ---- bottom navigation (phones only) ------------------------------------------------ */
 .st-key-bottomnav { display: none; }
 @media (max-width: 760px) {
