@@ -214,6 +214,8 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
   .st-key-setups_area [role="radiogroup"] { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100% !important; max-width: none !important; gap: .5rem; }
   .st-key-setups_area, .st-key-setups_area [data-testid="stButtonGroup"] { width: 100% !important; }
   .st-key-setups_area button { width: 100% !important; min-width: 0; margin: 0 !important; justify-content: center; min-height: 3.4rem; font-weight: 600; }
+  .st-key-setups_area button { border: 1.5px solid var(--line) !important; border-radius: 10px !important; box-shadow: none !important; background: var(--sheet) !important; color: var(--ink) !important; }
+  .st-key-setups_area button[aria-checked="true"] { border: 2px solid var(--brand) !important; background: #E3ECF3 !important; color: var(--brand) !important; }
 }
 
 /* ---- bottom navigation (phones only) ------------------------------------------------ */
