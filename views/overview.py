@@ -39,12 +39,12 @@ has_tasks = jobs["tasks"] > 0
 count = lambda s: int(((jobs["status"] == s) & has_tasks).sum())   # a job with no tasks yet is not "not started"
 open_jobs = int(jobs["status"].isin(["pending", "in_progress"]).sum())
 ui.tile_row([
-    ("Not started", count("pending"), f"of {open_jobs} open", "var(--steel)", "var(--muted)"),
-    ("In progress", count("in_progress"), f"of {open_jobs} open", "var(--bronze)", "var(--muted)"),
+    ("Not started", count("pending"), f"of {open_jobs} open", "var(--steel)", "var(--muted)", "jobs"),
+    ("In progress", count("in_progress"), f"of {open_jobs} open", "var(--bronze)", "var(--muted)", "#ov-floor"),
     ("Late tasks", len(overdue), "Check" if len(overdue) else "None", "var(--oxide)" if len(overdue) else "var(--line)",
-     "var(--oxide)" if len(overdue) else "var(--muted)"),
+     "var(--oxide)" if len(overdue) else "var(--muted)", "#ov-attention" if (len(overdue) or len(unassigned) or len(low)) else None),
     ("Low stock", len(low), "Reorder" if len(low) else "OK", "var(--purple)" if len(low) else "var(--line)",
-     "var(--purple)" if len(low) else "var(--muted)"),
+     "var(--purple)" if len(low) else "var(--muted)", "materials"),
 ])
 
 
@@ -60,7 +60,7 @@ def go_job(job_id: int) -> None:
 
 # ------------------------------------------------------------------ needs attention
 if len(overdue) or len(unassigned) or len(low):
-    st.html('<p class="sec">Needs attention</p>')
+    st.html('<p class="sec" id="ov-attention">Needs attention</p>')
     task_cols = [ui.Col("Job", "job_number", width="0.8fr"), ui.Col("Task", "task", width="1.6fr"),
                  ui.Col("Department", "department", width="1fr"),
                  ui.Col("Due", "due_date", kind="html", width="0.9fr",
@@ -90,7 +90,7 @@ if len(overdue) or len(unassigned) or len(low):
             st.switch_page("views/materials.py")
 
 # ------------------------------------------------------------------ floor
-st.html('<p class="sec">On the floor now</p>')
+st.html('<p class="sec" id="ov-floor">On the floor now</p>')
 floor = services.task_rows("t.status IN ('in_progress', 'paused')")
 if floor.empty:
     ui.empty_state("Nothing is running", "Tasks appear here while an operator has them started or paused.")

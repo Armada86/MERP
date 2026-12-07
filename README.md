@@ -45,6 +45,12 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
   who prints it). The barcode is made by `merp/barcode.py` (library `python-barcode`), the label is `merp/labels.py`, the dialog `merp/label_ui.py`.
 - Not built yet: scanning the raw material, scanning a skid into a location on the shop layout, and searching for a skid.
 
+## Overview: the four blocks
+The four blocks at the top of the Overview are links: **Not started** opens Jobs & tasks, **In progress** scrolls to *On the floor now*, **Late tasks**
+scrolls to *Needs attention* (not a link while there is nothing in that section) and **Low stock** opens Materials. A page is opened by clicking its own
+link in the menu with a small script (`ui.tile_row`, `data-go`), so it is a normal move inside the app, not a reload; the script has no less-than sign in
+it, because Streamlit cuts a script there. They can also be reached with the keyboard (Tab, then Enter).
+
 ## Shop layout
 **Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
 - **Starting point:** the old drawing MMF-SSL rev. A (2025-07-31, scale 1/16" = 1'-0"), without its sheet frame, ruler, title block, revisions table and compass.

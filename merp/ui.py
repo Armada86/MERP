@@ -154,6 +154,10 @@ body:has([data-testid="stDialog"]) [data-testid="stPopoverBody"]:not([data-testi
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin: .25rem 0 1.25rem; }
 .tile { background: var(--sheet); border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: 4px;
   padding: .5rem .65rem .55rem; min-width: 0; }
+.tile-go { cursor: pointer; }
+.tile-go:hover { background: #F7F9FA; border-color: var(--brand); border-top-color: var(--c); }
+.tile-go:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.sec { scroll-margin-top: 4rem; }
 .tile b { display: block; font-family: 'Archivo', sans-serif; font-stretch: 72%; font-variation-settings: "wdth" 72;
   font-weight: 800; font-size: 2rem; line-height: 1.05; color: var(--ink); }
 .tile span { display: block; font-size: clamp(.68rem, 3vw, .85rem); font-weight: 600; color: var(--muted); line-height: 1.2; }
@@ -588,12 +592,28 @@ def detail_header(key: str, title: str, subtitle: str | None = None,
         st.switch_page("views/setups.py")
 
 
-def tile_row(items: list[tuple[str, int, str, str, str]]) -> None:
-    """Summary tiles, side by side on any screen. items: (label, value, note, bar colour, note colour)."""
-    cells = "".join(
-        f'<div class="tile" style="--c:{c};--ct:{ct}"><b>{v}</b><span>{e(label)}</span><em>{e(note)}</em></div>'
-        for label, v, note, c, ct in items)
-    st.html(f'<div class="tiles">{cells}</div>')
+def tile_row(items: list[tuple]) -> None:
+    """Summary tiles, side by side on any screen. items: (label, value, note, bar colour, note colour[, go]).
+    go makes the tile a link: a page name (jobs, materials ...) opens that page, "#id" scrolls to the element with that id on this page."""
+    cells, linked = [], False
+    for label, v, note, c, ct, *rest in items:
+        go = rest[0] if rest else None
+        linked = linked or bool(go)
+        attrs = f' data-go="{e(go)}" role="link" tabindex="0" title="Open {e(label)}"' if go else ""
+        cells.append(f'<div class="tile{" tile-go" if go else ""}" style="--c:{c};--ct:{ct}"{attrs}><b>{v}</b><span>{e(label)}</span><em>{e(note)}</em></div>')
+    # No less-than sign in the script: Streamlit's HTML handling cuts a script at it.
+    # One listener for the whole page (it stays when the page is drawn again). A page is opened by clicking its own link in the menu, so it is a normal
+    # move inside the app and not a reload; "#id" scrolls.
+    script = ("<script>if(!window.__tileGo){window.__tileGo=1;function go(t){var g=t.getAttribute('data-go');if(!g)return;"
+              "if(g.charAt(0)==='#'){var x=document.getElementById(g.slice(1));if(x)x.scrollIntoView({behavior:'smooth',block:'start'});return;}"
+              "var hit=Array.prototype.find.call(document.querySelectorAll('a[href]'),function(a){return !a.closest('.tile')&&"
+              "new URL(a.href).pathname.replace(/\\/$/,'').split('/').pop()===g;});if(hit){hit.click();}else{location.href='/'+g;}}"
+              "document.addEventListener('click',function(ev){var t=ev.target.closest&&ev.target.closest('.tile-go');if(t)go(t);});"
+              "document.addEventListener('keydown',function(ev){if(ev.key!=='Enter'&&ev.key!==' ')return;var t=ev.target.closest&&ev.target.closest('.tile-go');"
+              "if(t){ev.preventDefault();go(t);}});}</script>") if linked else ""
+    st.html(f'<div class="tiles">{"".join(cells)}</div>')
+    if linked:
+        st.html(script, unsafe_allow_javascript=True)
 
 
 def ratio_colour(ratio: float) -> str:
