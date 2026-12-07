@@ -184,10 +184,9 @@ body:has([data-testid="stDialog"]) [data-testid="stPopoverBody"]:not([data-testi
 .section-note { color: var(--muted); font-size: .9rem; margin: -.25rem 0 .6rem; }
 [class*="st-key-jt-"] { background: var(--sheet); border: 1px solid var(--line); border-left-width: 6px; border-radius: 4px;
   padding: .8rem 1rem .9rem; margin-bottom: .6rem; }
-[class*="st-key-jt-pending"] { border-left-color: var(--steel); }
-[class*="st-key-jt-in_progress"] { border-left-color: var(--bronze); }
-[class*="st-key-jt-paused"] { border-left-color: var(--purple); }
-[class*="st-key-jt-blocked"] { border-left-color: var(--oxide); }
+[class*="st-key-jt-overdue"] { border-left-color: #D93025; } [class*="st-key-jt-late"] { border-left-color: #F4A340; }
+[class*="st-key-jt-pending"] { border-left-color: #BDE5B0; } [class*="st-key-jt-in_progress"] { border-left-color: #3F9D55; }
+[class*="st-key-jt-blocked"] { border-left-color: #EBB3AB; } [class*="st-key-jt-paused"] { border-left-color: #D5C9E8; }
 [class*="st-key-jt-completed"] { border-left-color: var(--blue); }
 .jt-head { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; flex-wrap: wrap; }
 .jt-name { font-weight: 700; font-size: 1.1rem; }
@@ -199,8 +198,7 @@ ul.tree li { position: relative; margin: .35rem 0; }
 ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.05rem; width: .9rem; border-top: 2px solid var(--line, #C9D1D6); }
 .tr-node { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .6rem; padding: .35rem .6rem;
   background: #fff; border: 1px solid var(--line, #C9D1D6); border-left: 4px solid var(--steel); border-radius: 4px; }
-.tr-node.s-in_progress { border-left-color: var(--bronze); } .tr-node.s-paused { border-left-color: var(--purple); }
-.tr-node.s-blocked { border-left-color: var(--oxide); } .tr-node.s-completed { border-left-color: var(--blue); background: #F3F6FA; }
+.tr-node.s-completed { background: #F3F6FA; }
 .tr-node.waits { border-style: dashed; border-left-style: solid; }
 .tr-name { font-weight: 700; } .tr-meta { color: var(--muted); font-size: .85rem; }
 .tr-wait { color: var(--oxide); font-size: .85rem; font-weight: 600; } .tr-also { color: var(--muted); font-size: .8rem; font-style: italic; }
@@ -642,6 +640,17 @@ def tile_row(items: list[tuple]) -> None:
 PLAN_STATES = [("overdue", "Not started and late", "#D93025"), ("late", "Started but late", "#F4A340"),
                ("pending", "Not started, on schedule", "#BDE5B0"), ("in_progress", "In progress, on schedule", "#3F9D55"),
                ("blocked", "Blocked", "#EBB3AB"), ("paused", "Paused", "#D5C9E8")]
+
+
+def task_state(status: str, due) -> str:
+    """The plan colour state of one task (completed tasks keep their own blue)."""
+    if status == "completed":
+        return "completed"
+    return plan_state(status, bool(due is not None and not pd.isna(due) and due < date.today()))
+
+
+def state_colour(state: str) -> str:
+    return {k: c for k, _, c in PLAN_STATES}.get(state, "#2D5C9B")
 
 
 def plan_state(status: str, late: bool) -> str:
