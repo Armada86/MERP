@@ -63,7 +63,10 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
   the hint under the plan names it. It is stored as `dept` (the department id) in the shape, so it stays when the shape is moved, resized or renamed.
 - **On the Overview** (under the four blocks, *Shop floor*) the same plan is shown read only (`shop_layout_ui.overview_plan`, the editor component in
   `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
-  **In progress** (yellow) over **Blocked** (red) over **Paused** (purple) over **Not started** (grey-blue); a department with no open task stays white.
+  **Started but late** (red, **flashing**: a task that is in progress, paused or blocked and whose due date has passed) over **In progress, on schedule**
+  (green) over **Blocked** (soft red, not flashing) over **Paused** (purple) over **Not started** (orange; also when its due date has passed, because nobody
+  has started it); a department with no open task stays white. "Late" uses the due date of the task, as the *Late tasks* block does. With *reduce motion* set
+  in the computer the late red does not flash. The legend above the plan names the colours.
   So all the shapes of a department light up together (the tasks do not say on which machine they run). The view is **fixed**: no zoom, no moving, no Fit button (it always shows the whole plan; on a phone a touch on it scrolls the page as usual). Tap a shape to see the department and its tasks
   (job number, task, status; the first 12). The Overview refreshes by itself when anybody changes a task.
 - Zoom and move: drag the background, scroll or pinch, the Fit button or a double-click on the background. A view of the saved plan for everybody comes
