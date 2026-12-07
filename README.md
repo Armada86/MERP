@@ -46,7 +46,7 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
 - Not built yet: scanning the raw material, scanning a skid into a location on the shop layout, and searching for a skid.
 
 ## Overview: the four blocks
-The four blocks at the top of the Overview are links: **Not started** opens Jobs & tasks, **In progress** scrolls to *On the floor now*, **Late tasks**
+The four blocks at the top of the Overview are links: **Not started** opens Jobs & tasks, **In progress** scrolls to *In progress*, **Late tasks**
 scrolls to *Needs attention* (not a link while there is nothing in that section) and **Low stock** opens Materials. A page is opened by clicking its own
 link in the menu with a small script (`ui.tile_row`, `data-go`), so it is a normal move inside the app, not a reload; the script has no less-than sign in
 it, because Streamlit cuts a script there. They can also be reached with the keyboard (Tab, then Enter).
