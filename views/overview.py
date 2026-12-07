@@ -3,7 +3,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, ui, util
+from merp import db, services, shop_layout_ui, ui, util
 
 st.title("Overview")
 st.caption("What needs attention and where every open job stands.")
@@ -46,6 +46,11 @@ ui.tile_row([
     ("Low stock", len(low), "Reorder" if len(low) else "OK", "var(--purple)" if len(low) else "var(--line)",
      "var(--purple)" if len(low) else "var(--muted)"),
 ])
+
+
+# ------------------------------------------------------------------ the shop floor plan
+st.html('<p class="sec">Shop floor</p>')
+shop_layout_ui.overview_plan()
 
 
 def go_job(job_id: int) -> None:
