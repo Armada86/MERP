@@ -148,12 +148,52 @@ def station_pick(dep, current, key):
                         help="Which station of the department the task goes to. The plan on the Overview page lights only that station.")
 
 
+def scope_pick(job_id, current, key):
+    """The scope (part of the big job) a task belongs to; shown only when the job has scopes."""
+    rows = db.df("SELECT id, name FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+    if rows.empty:
+        return None
+    names = dict(zip(rows["id"], rows["name"]))
+    ids = [None] + list(names)
+    return st.selectbox("Scope", ids, index=ids.index(current) if current in names else 0, key=key,
+                        format_func=lambda i: "No scope (directly under the job)" if i is None else names[i])
+
+
+@st.dialog("Add scope", width="large")
+def add_scope_dialog(job_id: int):
+    with st.form(f"new_scope_{job_id}"):
+        name = st.text_input("Scope name", placeholder="Structural steel")
+        desc = st.text_area("Description", height=80)
+        if st.form_submit_button("Add scope", type="primary"):
+            if not name.strip():
+                st.error("Enter a scope name.")
+            else:
+                services.add_scope(int(job_id), name.strip(), desc.strip())
+                live.release()
+                st.rerun()
+
+
+@st.dialog("Edit scope", width="large")
+def edit_scope_dialog(sc):
+    with st.form(f"edit_scope_{sc['id']}"):
+        name = st.text_input("Scope name", sc["name"])
+        desc = st.text_area("Description", util.nn(sc["description"]) or "", height=80)
+        if st.form_submit_button("Save scope", type="primary"):
+            if not name.strip():
+                st.error("Enter a scope name.")
+            else:
+                services.update_scope(int(sc["id"]), name.strip(), desc.strip())
+                live.release()
+                st.rerun()
+
+
 @st.dialog("Add task", width="large")
 def add_task_dialog(job_id: int):
     if depts.empty:
         st.warning("Add a department in Setups before adding tasks.")
         return
     dep = st.selectbox("Department", depts["id"].tolist(), format_func=dept_name.get, key=f"nt_dept_{job_id}")
+    scp = scope_pick(job_id, st.session_state.pop("_new_task_scope", None), f"nt_scope_{job_id}")
     stn = station_pick(dep, None, f"nt_stn_{job_id}_{dep}")
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
     pool = emps if any_dept else emps[emps["department_id"] == dep]
@@ -182,7 +222,7 @@ def add_task_dialog(job_id: int):
                 st.error("The due date is before the start date.")
             else:
                 services.add_task(job_id, name.strip(), desc.strip(), int(dep), start, due_t, hours,
-                                  [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs, station_id=stn)
+                                  [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs, station_id=stn, scope_id=scp)
                 live.release()
                 st.rerun()
 
@@ -194,6 +234,7 @@ def edit_task_dialog(t):
     d_ids = depts["id"].tolist()
     dep = st.selectbox("Department", d_ids, index=d_ids.index(t["department_id"]) if t["department_id"] in d_ids else 0,
                        format_func=dept_name.get, key=f"et_dept_{t['id']}")
+    scp = scope_pick(t["job_id"], util.nn(t["scope_id"]) and int(t["scope_id"]), f"et_scope_{t['id']}")
     stn = station_pick(dep, util.nn(t["station_id"]), f"et_stn_{t['id']}_{dep}")
     with st.form(f"edit_task_{t['id']}"):
         name = st.text_input("Task name", t["name"])
@@ -219,7 +260,7 @@ def edit_task_dialog(t):
                 st.error("The due date is before the start date.")
             else:
                 services.update_task(int(t["id"]), name.strip(), desc.strip(), int(dep), start, due_t, hours, need_from(mats_ed),
-                                     prereq_ids=prereqs, station_id=stn)
+                                     prereq_ids=prereqs, station_id=stn, scope_id=scp)
                 live.release()
                 st.rerun()
 
@@ -229,7 +270,8 @@ def tree_node(t, kids, by_id) -> str:
     """One task as a tree line, followed by the tasks that wait for it."""
     people = ", ".join(emp_name.get(int(i), "inactive employee") for i in t["assignee_ids"]) or "Unassigned"
     due_t = util.nn(t["due_date"])
-    meta = " · ".join([ui.e(t["department"]), ui.e(people)] + ([f"Due {due_t:%b %d}"] if due_t else []))
+    meta = " · ".join(([f"Scope: {ui.e(t['scope'])}"] if util.nn(t["scope"]) else []) + [ui.e(t["department"]), ui.e(people)]
+                      + ([f"Due {due_t:%b %d}"] if due_t else []))
     waiting = list(t["waiting_on"]) if t["status"] != "completed" else []
     extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
     html = (f'<li><div class="tr-node s-{t["status"]}{" waits" if waiting else ""}">'
@@ -252,6 +294,7 @@ def tree_view():
         return
     all_tasks = db.df("""
         SELECT t.id, t.job_id, t.sequence, t.name, t.status, t.due_date, d.name AS department,
+               (SELECT sc.name FROM scopes sc WHERE sc.id = t.scope_id) AS scope,
                COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
                COALESCE((SELECT array_agg(p.prerequisite_id) FROM task_prerequisites p WHERE p.task_id = t.id), '{}') AS prereq_ids,
                COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
@@ -309,7 +352,10 @@ st.html(f'<p class="detail-title">{ui.e(head)}</p><p class="detail-sub">{ui.e(jo
         f'<span class="il-sub">{"Due " + format(due, "%b %d, %Y") if due else "No due date"}</span>')
 
 cancelled = job["status"] == "cancelled"
-a1, a2, a3 = st.columns(3) if is_admin else (*st.columns(2), None)
+a0, a1, a2, a3 = st.columns(4) if is_admin else (*st.columns(3), None)
+if a0.button("Add scope", key=f"addscope_{job_id}", icon=":material/add:", width="stretch",
+             help="A scope is a part of a big job. Tasks can be put under a scope."):
+    ui.show_dialog(add_scope_dialog, int(job_id))
 if a1.button("Add task", key=f"addtask_{job_id}", icon=":material/add:", type="primary", width="stretch"):
     ui.show_dialog(add_task_dialog, int(job_id))
 if a2.button("Edit job", key=f"editjob_{job_id}", icon=":material/edit:", width="stretch"):
@@ -361,7 +407,7 @@ def person(i):
     return f"{emp_name.get(i, f'#{i} (inactive)')} ({util.nn(emp_dept.get(i)) or 'no department'})"
 
 
-for t in tasks.to_dict("records"):
+def task_card(t):
     people = ", ".join(emp_name.get(int(i), "inactive employee") for i in t["assignee_ids"]) or "Unassigned"
     tdue = util.nn(t["due_date"])
     meta = [ui.e(t["department"]), ui.e(people)]
@@ -430,3 +476,34 @@ for t in tasks.to_dict("records"):
             if st.button("Delete task", key=f"danger-deltask-{t['id']}", icon=":material/delete:", width="stretch"):
                 ui.confirm("Delete this task?", f"“{t['name']}” and its timer are permanently removed.",
                            "Yes, delete the task", lambda tid=int(t["id"]): services.delete_task(tid), keep_label="No, keep it")
+
+
+# a job with scopes lists its tasks under each scope (tasks without a scope last); a job without scopes is the flat list as before
+scopes = db.df("SELECT id, name, description FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+if scopes.empty:
+    for t in tasks.to_dict("records"):
+        task_card(t)
+else:
+    groups = [(sc, tasks[tasks["scope_id"] == sc["id"]]) for sc in scopes.to_dict("records")]
+    loose = tasks[tasks["scope_id"].isna()]
+    for sc, grp in groups + ([(None, loose)] if not loose.empty else []):
+        done = int((grp["status"] == "completed").sum())
+        title = sc["name"] if sc else "No scope"
+        with st.container(key=f"scope-head-{sc['id'] if sc else 0}"):   # stays one row on a phone (CSS in ui.py)
+            h1, h2 = st.columns([5, 1], vertical_alignment="center")
+            h1.html(f'<p class="sec" style="margin:.8rem 0 .1rem">{ui.e(title)} <span class="il-sub">· {done} of {len(grp)} tasks done</span></p>'
+                    + (f'<div class="jt-meta">{ui.e(util.nn(sc["description"]))}</div>' if sc and util.nn(sc["description"]) else ""))
+            if sc:
+                with h2.popover("", icon=":material/more_horiz:", key=f"scope-pop-{sc['id']}"):
+                    if st.button("Add task here", key=f"sc_add_{sc['id']}", icon=":material/add:", width="stretch"):
+                        ss["_new_task_scope"] = int(sc["id"])
+                        ui.show_dialog(add_task_dialog, int(job_id))
+                    if st.button("Edit scope", key=f"sc_edit_{sc['id']}", icon=":material/edit:", width="stretch"):
+                        ui.show_dialog(edit_scope_dialog, sc)
+                    if st.button("Delete scope", key=f"danger-delscope-{sc['id']}", icon=":material/delete:", width="stretch"):
+                        ui.confirm("Delete this scope?", f"“{sc['name']}” is removed; its tasks are kept and go directly under the job.",
+                                   "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it")
+        if grp.empty:
+            st.caption("No tasks in this scope yet.")
+        for t in grp.to_dict("records"):
+            task_card(t)

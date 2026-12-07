@@ -119,6 +119,17 @@ CREATE TABLE IF NOT EXISTS tasks (
     completed_at    TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- A scope is a part of a big job; its tasks hang under it. Tasks without a scope stay directly under the job.
+CREATE TABLE IF NOT EXISTS scopes (
+    id          SERIAL PRIMARY KEY,
+    job_id      INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    sequence    INTEGER NOT NULL DEFAULT 1,
+    name        TEXT NOT NULL,
+    description TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_scopes_job ON scopes(job_id);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS scope_id INTEGER REFERENCES scopes(id) ON DELETE SET NULL;
 -- the station (a shape of the shop plan linked to the department) the task is done at; empty = any station of the department
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS station_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_tasks_job ON tasks(job_id);
