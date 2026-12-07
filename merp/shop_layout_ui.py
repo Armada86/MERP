@@ -92,9 +92,9 @@ def shop_layout_area():
 
 
 # ---------------------------------------------------------------------------------------- the Overview
-# What a department shows, most urgent first: a task nobody has started that is past its due date (blinking red), a started task past its due date
-# (started = in progress, paused or blocked; blinking orange), a task in progress on schedule (green), blocked, paused, and last tasks not started and
-# within schedule (yellow; a task with no due date is within schedule).
+# What a department shows when it has several states, most urgent first: a task nobody has started that is past its due date (blinking red), a started task
+# past its due date (blinking orange), a task in progress on schedule (green), blocked, paused, and last tasks not started and within schedule (teal; a task
+# with no due date is within schedule). The colours and names are ui.PLAN_STATES, the same code as the bars on the Overview.
 _ORDER = ["overdue", "late", "in_progress", "blocked", "paused", "pending"]
 
 
@@ -127,4 +127,4 @@ def overview_plan() -> None:
                                      for r in mine.head(12).itertuples()]
                                     + ([{"t": f"and {len(mine) - 12} more"}] if len(mine) > 12 else [])}
     shop_editor(bg=bg, view=base["view"], shapes=shapes, ft_per_pt=base["ft_per_pt"], editable=False, mode="view", rev=rev,
-                states=states, key="shop_overview", default=None)
+                states=states, legend=[{"key": k, "label": label, "color": c} for k, label, c in ui.PLAN_STATES], key="shop_overview", default=None)

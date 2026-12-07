@@ -271,6 +271,9 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .dept-row:first-child { border-top: 0; }
 .stack { display: flex; height: 1.7rem; gap: 2px; }
 .stack b { display: flex; align-items: center; justify-content: center; color: #fff; font-size: .85rem; min-width: 1.6rem; }
+.stack b { color: #1F2A30; } .stack b.k-overdue { color: #fff; }
+.keyl { display: inline-flex; align-items: center; gap: .35rem; font-size: .82rem; color: var(--ink); }
+.keyl i { width: .85rem; height: .85rem; border: 1px solid #1F2A30; display: inline-block; }
 .stack .s-paused { background: var(--purple); } .stack .s-pending { background: var(--steel); } .stack .s-in_progress { background: var(--bronze); } .stack .s-blocked { background: var(--oxide); }
 .legend { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .6rem; }
 @media (max-width: 760px) {
@@ -614,6 +617,19 @@ def tile_row(items: list[tuple]) -> None:
     st.html(f'<div class="tiles">{"".join(cells)}</div>')
     if linked:
         st.html(script, unsafe_allow_javascript=True)
+
+
+# One colour code for the shop floor plan and the open tasks by department on the Overview, most serious first.
+# "Late" = the due date has passed; "started" = in progress, paused or blocked. Blocked and paused tasks that are not late keep their own colours.
+PLAN_STATES = [("overdue", "Not started and late", "#D93025"), ("late", "Started but late", "#F4A340"),
+               ("pending", "Not started, on schedule", "#2FA9AE"), ("in_progress", "In progress, on schedule", "#7CC38A"),
+               ("blocked", "Blocked", "#EBB3AB"), ("paused", "Paused", "#D5C9E8")]
+
+
+def plan_state(status: str, late: bool) -> str:
+    if late:
+        return "overdue" if status == "pending" else "late"
+    return status
 
 
 def ratio_colour(ratio: float) -> str:

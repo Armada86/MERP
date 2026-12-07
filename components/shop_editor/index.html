@@ -61,6 +61,7 @@ function ft(v) { return Math.round(v * F * 10) / 10; }
 
 function render(args) {
   A = args; VIEW = args.mode === 'view'; editable = !!args.editable && !VIEW; F = args.ft_per_pt || F; DEPTS = args.depts || []; STATE = args.states || {};
+  if (args.legend) { COLORS = {}; LABELS = {}; args.legend.forEach(function (l) { COLORS[l.key] = l.color; LABELS[l.key] = l.label; }); }   // the colour code comes from the server, so the plan and the Overview bars always agree
   var key = String((args.bg || "").length) + ":" + (args.bg || "").slice(0, 80) + ":" + (args.bg || "").slice(-80);
   if (key !== bgKey) {
     bgKey = key; bgg.innerHTML = "";
