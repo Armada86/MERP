@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 from merp import auth, db, ui
@@ -104,7 +105,9 @@ def overview_plan() -> None:
     shapes, rev = (row.iloc[0]["shapes"], int(row.iloc[0]["rev"])) if not row.empty else (base["shapes"], 0)
     tasks = db.df("""
         SELECT t.department_id, d.name AS department, t.status, j.job_number, t.name AS task,
-               COALESCE(t.due_date < CURRENT_DATE, false) AS late
+               COALESCE(t.due_date < CURRENT_DATE, false) AS late, t.due_date,
+               COALESCE((SELECT string_agg(e.full_name, ', ' ORDER BY e.full_name)
+                         FROM task_assignments a JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id), '') AS people
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
         WHERE t.status <> 'completed' AND j.status <> 'cancelled'
         ORDER BY j.job_number, t.sequence""")
@@ -118,7 +121,10 @@ def overview_plan() -> None:
         has = {"overdue": (late & (mine["status"] == "pending")).any(), "late": (late & (mine["status"] != "pending")).any()}
         top = next(x for x in _ORDER if has.get(x, (mine["status"] == x).any() if x not in has else False))
         states[s["id"]] = {"state": top, "dept": mine.iloc[0]["department"],
-                           "tasks": [f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}{' (late)' if r.late else ''}" for r in mine.head(12).itertuples()]
-                                    + ([f"and {len(mine) - 12} more"] if len(mine) > 12 else [])}
+                           "tasks": [{"t": f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}",
+                                      "who": r.people or "Nobody assigned",
+                                      "due": "No due date" if pd.isna(r.due_date) else f"{r.due_date:%b %d, %Y}", "late": bool(r.late)}
+                                     for r in mine.head(12).itertuples()]
+                                    + ([{"t": f"and {len(mine) - 12} more"}] if len(mine) > 12 else [])}
     shop_editor(bg=bg, view=base["view"], shapes=shapes, ft_per_pt=base["ft_per_pt"], editable=False, mode="view", rev=rev,
                 states=states, key="shop_overview", default=None)

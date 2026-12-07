@@ -75,7 +75,7 @@ it, because Streamlit cuts a script there. They can also be reached with the key
   of the task, as the *Late tasks* block does. With *reduce motion* set in the computer nothing blinks (the strong colour stays). The legend above the plan
   names the colours, most serious first (not started and late, started but late, not started on schedule, in progress on schedule, blocked, paused). The frame of the plan is as tall as the plan is at that width (no empty space above and below, also on a phone).
   So all the shapes of a department light up together (the tasks do not say on which machine they run). The view is **fixed**: no zoom, no moving, no Fit button (it always shows the whole plan; on a phone a touch on it scrolls the page as usual). Tap a shape to see the department and its tasks
-  (job number, task, status; the first 12). The Overview refreshes by itself when anybody changes a task.
+  (the department name on top, then for each task: job number, task, status, the people assigned, and the due date in red when it is late; the first 12 tasks). The Overview refreshes by itself when anybody changes a task.
 - Zoom and move: drag the background, scroll or pinch, the Fit button or a double-click on the background. A view of the saved plan for everybody comes
   later, with the material locations.
 - The feet are calculated from the drawing's scale (1/16" = 1 ft) and are **not checked against the real building yet**.
