@@ -19,13 +19,13 @@ def _row(name: str, value: str) -> str:
 
 
 def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
-    """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, title, task, department, finished_by, date, parts."""
+    """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, title, scope (optional), task, department, finished_by, date, parts."""
     w, h, px, bh = SIZES.get(size, SIZES[DEFAULT_SIZE])
     parts = [p.strip() for p in str(f.get("parts") or "").replace(",", "\n").splitlines() if p.strip()]
     label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>
 <div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
 <div class="job"><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>
-{_row("PROJECT", f.get("project"))}{_row("TITLE", f.get("title"))}{_row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
+{_row("PROJECT", f.get("project"))}{_row("TITLE", f.get("title"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{_row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
 <div class="parts"><span>PART NUMBERS</span><div>{escape(" · ".join(parts))}</div></div></div>"""
     page = f"""<!doctype html><html><head><meta charset="utf-8"><style>
 @page{{size:{w}in {h}in;margin:0}}

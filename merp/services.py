@@ -320,11 +320,12 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
 
 # ---- barcode labels: the skids made from a finished task ----
 def label_info(task_id: int) -> dict | None:
-    """What goes on the label of a task by default: job number, project, title, task, department, who finished it and when."""
+    """What goes on the label of a task by default: job number, project, title, scope (if any), task, department, who finished it and when."""
     r = db.df("""
         SELECT t.id AS task_id, j.id AS job_id, j.job_number, j.title, p.name AS project, c.name AS customer, t.name AS task,
-               d.name AS department, e.full_name AS finished_by, t.completed_at
+               d.name AS department, e.full_name AS finished_by, t.completed_at, sc.name AS scope
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
+        LEFT JOIN scopes sc ON sc.id = t.scope_id
         LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
         LEFT JOIN employees e ON e.id = t.completed_by
         WHERE t.id = :t""", t=task_id)

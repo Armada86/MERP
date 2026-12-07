@@ -51,6 +51,8 @@ def _dialog(task_id: int) -> None:
              "project": a.text_input("Project name", info["project"] or "", key=k("project"), max_chars=80),
              "task": b.text_input("Task", info["task"] or "", key=k("task"), max_chars=80)}
         f["title"] = st.text_input("Title", info["title"] or "", key=k("title"), max_chars=100)
+        if info.get("scope"):                      # only tasks that belong to a scope; it is printed on the label as SCOPE
+            f["scope"] = st.text_input("Scope", info["scope"], key=k("scope"), max_chars=80)
         f["finished_by"] = st.text_input("Finished by", info["finished_by"] or user["full_name"], key=k("by"), max_chars=60)
         f["parts"] = st.text_area("Part numbers", key=k("parts"), height=90, max_chars=600,
                                   value=skids[0]["part_numbers"] if skids else "",
