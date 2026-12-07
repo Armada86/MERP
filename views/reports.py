@@ -39,10 +39,11 @@ def hours(v: float) -> str:
 with tab_hours:
     key = "rep_hours"
     if not ui.in_detail(key):
-        busy = int((jobs["man_h"] > 0).sum())
-        ui.tile_row([("Man-hours", f'{jobs["man_h"].sum():,.2f}', f"{busy} job{'' if busy == 1 else 's'}", "var(--bronze)", "var(--muted)"),
-                     ("Clock hours", f'{jobs["clock_h"].sum():,.2f}', "all jobs", "var(--bronze)", "var(--muted)")])
-        st.caption("**Clock hours** are the time the task clocks have run. **Man-hours** are the clock hours times the people assigned to "
+        exp = float(jobs["est_h"].sum())
+        ui.gauge_row([("Man-hours, all jobs", float(jobs["man_h"].sum()), exp), ("Clock hours, all jobs", float(jobs["clock_h"].sum()), exp)])
+        st.caption("The dials compare the hours worked with the **expected hours**, which are the hours given to the tasks. The needle is in the green "
+                   "while the work is within them, turns orange as it gets close, and ends in the red when it goes over (the tick is 100%). "
+                   "**Clock hours** are the time the task clocks have run. **Man-hours** are the clock hours times the people assigned to "
                    "the task (a task with nobody assigned counts as one person). Tasks that are running now are counted up to this moment. "
                    "Tap a job to see its tasks.")
     job_id, _ = ui.master_detail(
@@ -60,8 +61,7 @@ with tab_hours:
         row = jobs.set_index("id").loc[job_id]
         ui.detail_header(key, f'{row["job_number"] or "Job"} · {row["title"]}', util.nn(row["project"]))
         mine = tasks[tasks["job_id"] == job_id].sort_values("sequence")
-        ui.tile_row([("Man-hours", f'{row["man_h"]:,.2f}', "this job", "var(--bronze)", "var(--muted)"),
-                     ("Clock hours", f'{row["clock_h"]:,.2f}', "this job", "var(--bronze)", "var(--muted)")])
+        ui.gauge_row([("Man-hours", float(row["man_h"]), float(row["est_h"])), ("Clock hours", float(row["clock_h"]), float(row["est_h"]))])
         if mine.empty:
             ui.empty_state("No tasks in this job", "Add tasks on the Jobs & tasks page.")
         else:
