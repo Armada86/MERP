@@ -303,7 +303,7 @@ def tree_view():
         FROM tasks t JOIN departments d ON d.id = t.department_id ORDER BY t.job_id, t.sequence""")
     for j in jobs.to_dict("records"):
         title = " · ".join(x for x in [j["job_number"], util.nn(j["title"])] if x)
-        with st.expander(title, icon=":material/account_tree:"):
+        with st.expander(title, icon=":material/account_tree:", key=f"treejob-{j['id']}"):
             jt = all_tasks[all_tasks["job_id"] == j["id"]].to_dict("records")
             head = [ui.chip("empty" if not jt and j["status"] == "pending" else j["status"]), ui.prio_html(j["priority"]),
                     f"{int(j['done'])} of {int(j['tasks'])} tasks done"]

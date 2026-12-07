@@ -220,6 +220,9 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
   .st-key-setups_area button[aria-checked="true"] { border: 2px solid var(--brand) !important; background: #E3ECF3 !important; color: var(--brand) !important; }
 }
 
+/* Tree view: the job bar is taller (easier to tap, and the title can use two lines) */
+[class*="st-key-treejob-"] summary { min-height: 4.2rem; padding-top: .9rem; padding-bottom: .9rem; font-weight: 600; }
+
 /* scope heading: the name and its menu button stay on one row on a phone */
 [class*="st-key-scope-head-"] [data-testid="stHorizontalBlock"] { flex-direction: row !important; flex-wrap: nowrap !important; }
 [class*="st-key-scope-head-"] [data-testid="stColumn"] { min-width: 0 !important; width: auto !important; flex: 1 1 auto !important; }
