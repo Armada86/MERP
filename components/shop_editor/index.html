@@ -93,24 +93,29 @@ function setHeight() {
 window.addEventListener("resize", function () { setHeight(); });
 try { window.parent.addEventListener("resize", setHeight); } catch (e) { /* the page around is not reachable */ }
 
-// ---- text in a shape: as large as fits (10 pt as in the drawing, down to 3.5), wrapped at the words ----
+// ---- text in a shape: as large as fits the box (wrapped at the words), whatever the size of the box ----
 var ctx = document.createElement("canvas").getContext("2d");
-function layout(label, w, h, rot) {
-  var aw = (rot ? h : w) - 6, ah = (rot ? w : h) - 3, words, lines;
-  for (var fs = 10; fs >= 3.5; fs -= 0.5) {
-    ctx.font = fs + "px " + FONT; lines = []; var ok = true;
-    String(label || "").toUpperCase().split("\n").forEach(function (para) {
-      var cur = ""; words = para.split(/\s+/).filter(Boolean);
-      if (!words.length) lines.push("");
-      words.forEach(function (wd) {
-        var t = cur ? cur + " " + wd : wd;
-        if (ctx.measureText(t).width <= aw || !cur) { cur = t; if (ctx.measureText(cur).width > aw) ok = false; } else { lines.push(cur); cur = wd; if (ctx.measureText(cur).width > aw) ok = false; }
-      });
-      if (cur) lines.push(cur);
+function fitText(label, fs, aw) {                                       // the lines at this font size, and whether the longest word fits the width
+  ctx.font = fs + "px " + FONT; var lines = [], ok = true;
+  String(label || "").toUpperCase().split("\n").forEach(function (para) {
+    var cur = "", words = para.split(/\s+/).filter(Boolean);
+    if (!words.length) lines.push("");
+    words.forEach(function (wd) {
+      var t = cur ? cur + " " + wd : wd;
+      if (ctx.measureText(t).width <= aw || !cur) { cur = t; if (ctx.measureText(cur).width > aw) ok = false; } else { lines.push(cur); cur = wd; if (ctx.measureText(cur).width > aw) ok = false; }
     });
-    if (ok && lines.length * fs * 1.25 <= ah) return { fs: fs, lines: lines };
+    if (cur) lines.push(cur);
+  });
+  return { lines: lines, ok: ok };
+}
+function layout(label, w, h, rot) {
+  var aw = Math.max(2, (rot ? h : w) * 0.9 - 2), ah = Math.max(2, (rot ? w : h) * 0.88 - 1), lo = 1, hi = Math.min(ah, 400), best = null;
+  if (!String(label || "").trim()) return { fs: lo, lines: [] };
+  while (hi - lo > 0.25) {                                              // the largest size that fits: a few measurements, not hundreds
+    var mid = (lo + hi) / 2, r = fitText(label, mid, aw);
+    if (r.ok && r.lines.length * mid * 1.2 <= ah) { lo = mid; best = { fs: mid, lines: r.lines }; } else hi = mid;
   }
-  return { fs: 3.5, lines: lines || [] };
+  return best || { fs: lo, lines: fitText(label, lo, aw).lines };
 }
 
 // ---- drawing ----
@@ -126,8 +131,8 @@ function draw(handlesOnly) {
       var L = layout(s.label, tw, th, s.rot), cx = s.x + s.w * (bx[0] + bx[2]) / 2, cy = s.y + s.h * (bx[1] + bx[3]) / 2;
       var t = el("text", { "text-anchor": "middle", "font-size": L.fs, "font-family": FONT, fill: "#000", "pointer-events": "none",
         transform: "translate(" + cx + "," + cy + ")" + (s.rot ? " rotate(-90)" : "") }, g);
-      var y0 = -(L.lines.length - 1) * L.fs * 1.25 / 2 + L.fs * 0.36;
-      L.lines.forEach(function (ln, i) { var ts = el("tspan", { x: 0, y: y0 + i * L.fs * 1.25 }, t); ts.textContent = ln; });
+      var y0 = -(L.lines.length - 1) * L.fs * 1.2 / 2 + L.fs * 0.36;
+      L.lines.forEach(function (ln, i) { var ts = el("tspan", { x: 0, y: y0 + i * L.fs * 1.2 }, t); ts.textContent = ln; });
     });
   }
   hd.innerHTML = "";
