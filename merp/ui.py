@@ -169,6 +169,10 @@ body:has([data-testid="stDialog"]) [data-testid="stPopoverBody"]:not([data-testi
 .gauge span { display: block; font-size: clamp(.68rem, 3vw, .85rem); font-weight: 600; color: var(--muted); line-height: 1.2; }
 .gauge em { display: block; font-style: normal; font-size: .75rem; font-weight: 700; margin-top: .2rem; }
 
+.cbar { position: relative; height: .6rem; background: #E3E6E8; border-radius: 3px; overflow: hidden; margin: .15rem 0; }
+.cbar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+.cbar::after { content: ""; position: absolute; left: 66.7%; top: 0; bottom: 0; width: 2px; background: #1F2A30; }
+
 /* ---- empty states, task cards, action rows ---------------------------------------- */
 .empty { background: var(--sheet); border: 1px dashed var(--line); border-radius: 4px; padding: 1.4rem 1.2rem; text-align: center; }
 .empty b { display: block; font-size: 1.1rem; margin-bottom: .2rem; }
@@ -592,10 +596,26 @@ def tile_row(items: list[tuple[str, int, str, str, str]]) -> None:
     st.html(f'<div class="tiles">{cells}</div>')
 
 
-def gauge_row(items: list[tuple[str, float, float]], note: str = "") -> None:
-    """Dial gauges from green over orange to red. items: (label, hours used, hours expected).
+def ratio_colour(ratio: float) -> str:
+    """Green while within the expected amount, orange close to it (over 80 %), red over it."""
+    return "#2F7D4F" if ratio <= .8 else ("#B9823A" if ratio <= 1 else "#B3382C")
+
+
+def ratio_bar(used: float, expected: float) -> str:
+    """A small bar for a list row: full length is 150 % of the expected amount, the tick is 100 %."""
+    if not expected:
+        return '<span class="il-sub">not planned</span>' if used else ""
+    r = used / expected
+    c = ratio_colour(r)
+    return (f'<div class="cbar"><i style="width:{min(r / 1.5, 1) * 100:.0f}%;background:{c}"></i></div>'
+            f'<div class="il-sub" style="color:{c};font-weight:700">{r * 100:.0f}% of expected</div>')
+
+
+def gauge_row(items: list[tuple[str, float, float]], unit: str = "h") -> None:
+    """Dial gauges from green over orange to red. items: (label, used, expected) in `unit` (hours by default).
     The dial runs from 0 to 150 % of the expected hours; the tick is 100 %. Under it the needle is in the green, over it in the red."""
     cells = []
+    noun = "hours" if unit == "h" else "quantity"
     for n, (label, used, expected) in enumerate(items):
         gid = f"gg{n}"
         ratio = used / expected if expected else None
@@ -605,10 +625,10 @@ def gauge_row(items: list[tuple[str, float, float]], note: str = "") -> None:
         t = math.pi * (1 - 1 / 1.5)
         k1, k2 = (100 + 68 * math.cos(t), 100 - 68 * math.sin(t)), (100 + 94 * math.cos(t), 100 - 94 * math.sin(t))
         if ratio is None:
-            colour, verdict, needle = "var(--muted)", "No hours expected yet", ""
+            colour, verdict, needle = "var(--muted)", f"No {noun} expected yet", ""
         else:
-            colour = "#2F7D4F" if ratio <= .8 else ("#B9823A" if ratio <= 1 else "#B3382C")
-            verdict = f"{ratio * 100:.0f}% of the expected hours" if ratio <= 1 else f"{(ratio - 1) * 100:.0f}% over the expected hours"
+            colour = ratio_colour(ratio)
+            verdict = f"{ratio * 100:.0f}% of the expected {noun}" if ratio <= 1 else f"{(ratio - 1) * 100:.0f}% over the expected {noun}"
             needle = (f'<line x1="100" y1="100" x2="{tx:.1f}" y2="{ty:.1f}" stroke="#1F2A30" stroke-width="4" stroke-linecap="round"/>'
                       '<circle cx="100" cy="100" r="7" fill="#1F2A30"/>')
         arc = ('<path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke-width="18" '
@@ -623,9 +643,9 @@ def gauge_row(items: list[tuple[str, float, float]], note: str = "") -> None:
         src = "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
         cells.append(
             f'<div class="gauge"><img src="{src}" alt="{e(label)}: {e(verdict)}">'
-            f'<b>{used:,.2f} h</b><span>{e(label)}</span>'
+            f'<b>{used:,.2f} {e(unit)}</b><span>{e(label)}</span>'
             f'<em style="color:{colour}">{e(verdict)}</em>'
-            f'<span>{"of " + format(expected, ",.2f") + " h expected" if ratio is not None else ""}</span></div>')
+            f'<span>{"of " + format(expected, ",.2f") + " " + unit + " expected" if ratio is not None else ""}</span></div>')
     st.html(f'<div class="gauges">{"".join(cells)}</div>')
 
 
