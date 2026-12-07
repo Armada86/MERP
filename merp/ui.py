@@ -225,6 +225,7 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 
 /* Tree view: the job bar is taller (easier to tap, and the title can use two lines) */
 [class*="st-key-treejob-"] summary { min-height: 4.2rem; padding-top: .9rem; padding-bottom: .9rem; font-weight: 600; }
+[class*="st-key-treejob-"] summary, [class*="st-key-treejob-"] summary p { font-size: 1.3rem !important; font-weight: 800 !important; line-height: 1.2; }
 
 /* scope heading: the name and its menu button stay on one row on a phone */
 [class*="st-key-scope-head-"] [data-testid="stHorizontalBlock"] { flex-direction: row !important; flex-wrap: nowrap !important; }
