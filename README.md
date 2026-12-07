@@ -56,6 +56,14 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
   type its width / height / position in feet, turn its text 90 degrees, add a rectangle, duplicate, delete, undo and revert. **Save** keeps the plan for
   everybody (nothing is saved while you drag, so nothing reloads the page); the status next to it says *Unsaved changes* / *Saved*.
   *Back to the original drawing* (under the plan) throws the saved plan away.
+- **Department of a shape:** select a shape and pick a **Department** in the panel (a department can have several shapes; a shape has one department; a
+  department with several places, such as Welding 1 and Welding 2, is simply several departments). Shapes with a department are light blue in the editor and
+  the hint under the plan names it. It is stored as `dept` (the department id) in the shape, so it stays when the shape is moved, resized or renamed.
+- **On the Overview** (under the four blocks, *Shop floor*) the same plan is shown read only (`shop_layout_ui.overview_plan`, the editor component in
+  `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
+  **In progress** (yellow) over **Blocked** (red) over **Paused** (purple) over **Not started** (grey-blue); a department with no open task stays white.
+  So all the shapes of a department light up together (the tasks do not say on which machine they run). Tap a shape to see the department and its tasks
+  (job number, task, status; the first 12). The Overview refreshes by itself when anybody changes a task.
 - Zoom and move: drag the background, scroll or pinch, the Fit button or a double-click on the background. A view of the saved plan for everybody comes
   later, with the material locations.
 - The feet are calculated from the drawing's scale (1/16" = 1 ft) and are **not checked against the real building yet**.

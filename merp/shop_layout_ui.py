@@ -34,6 +34,11 @@ def _clean(raw) -> list[dict] | None:
             return None
         item = {"id": str(s.get("id") or f"s{i}")[:20], **{k: round(v, 1) for k, v in nums.items()},
                 "label": str(s.get("label") or "")[:120], "rot": bool(s.get("rot"))}
+        if s.get("dept") not in (None, ""):
+            try:
+                item["dept"] = int(s["dept"])
+            except (TypeError, ValueError):
+                return None
         if isinstance(s.get("box"), list) and len(s["box"]) == 4:
             try:
                 item["box"] = [max(0.0, min(1.0, float(v))) for v in s["box"]]
@@ -59,7 +64,9 @@ def shop_layout_area():
     row = db.df("SELECT shapes, rev FROM shop_layout WHERE id = 1")
     shapes, rev = (row.iloc[0]["shapes"], int(row.iloc[0]["rev"])) if not row.empty else (base["shapes"], 0)
 
+    depts = db.df("SELECT id, name FROM departments ORDER BY active DESC, name")
     value = shop_editor(bg=bg, view=base["view"], shapes=shapes, ft_per_pt=base["ft_per_pt"], editable=admin, rev=rev,
+                    depts=[{"id": int(r.id), "name": r.name} for r in depts.itertuples()],
                     saved=ss.get("shop_saved_id"), key="shop_editor", default=None)
     if admin and isinstance(value, dict) and value.get("id") and value["id"] != ss.get("shop_saved_id"):
         clean = _clean(value.get("shapes"))
@@ -81,3 +88,32 @@ def shop_layout_area():
                      help="Throws the saved plan away and shows the machines of the old drawing again."):
             ui.confirm("Back to the original drawing?", "Every change that was saved to the plan is lost for everybody.", "Yes, go back", _reset, keep_label="Keep the plan")
 
+
+
+# ---------------------------------------------------------------------------------------- the Overview
+# Worst-first order of what a department is doing: a running task shows over a blocked one, over a paused one, over one that waits.
+_ORDER = ["in_progress", "blocked", "paused", "pending"]
+
+
+def overview_plan() -> None:
+    """The plan, read only, with every shape that has a department coloured by that department's open tasks. Tap a shape for its tasks."""
+    bg, base = _base()
+    row = db.df("SELECT shapes, rev FROM shop_layout WHERE id = 1")
+    shapes, rev = (row.iloc[0]["shapes"], int(row.iloc[0]["rev"])) if not row.empty else (base["shapes"], 0)
+    tasks = db.df("""
+        SELECT t.department_id, d.name AS department, t.status, j.job_number, t.name AS task
+        FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
+        WHERE t.status <> 'completed' AND j.status <> 'cancelled'
+        ORDER BY j.job_number, t.sequence""")
+    states = {}
+    for s in shapes:
+        d = s.get("dept")
+        mine = tasks[tasks["department_id"] == d] if d is not None else tasks.iloc[0:0]
+        if mine.empty:
+            continue
+        top = next(x for x in _ORDER if (mine["status"] == x).any())
+        states[s["id"]] = {"state": top, "dept": mine.iloc[0]["department"],
+                           "tasks": [f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}" for r in mine.head(12).itertuples()]
+                                    + ([f"and {len(mine) - 12} more"] if len(mine) > 12 else [])}
+    shop_editor(bg=bg, view=base["view"], shapes=shapes, ft_per_pt=base["ft_per_pt"], editable=False, mode="view", rev=rev,
+                states=states, key="shop_overview", default=None)

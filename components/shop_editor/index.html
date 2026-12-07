@@ -17,6 +17,9 @@ html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Ro
 #panel label{display:block;font-size:12px;color:#5b6675;margin:8px 0 3px}
 #panel input[type=number],#panel textarea{width:100%;min-height:36px;padding:6px 8px;border:1px solid #c5ccd6;border-radius:8px;font:inherit;background:#f4f6f8}
 #panel textarea{resize:none;text-transform:uppercase}
+#panel select{width:100%;min-height:36px;padding:6px 8px;border:1px solid #c5ccd6;border-radius:8px;font:inherit;background:#f4f6f8}
+#panel .tl{margin:6px 0 0;padding:0;list-style:none;font-size:13px}#panel .tl li{padding:4px 0;border-top:1px solid #e3e7ec}#panel h4{margin:10px 0 2px;font-size:15px}
+.lg{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#3a444c;margin-right:6px}.lg i{width:14px;height:14px;border:1px solid #000;display:inline-block}
 #panel .row{display:flex;gap:8px}#panel .row>div{flex:1;min-width:0}
 #panel .chk{display:flex;gap:8px;align-items:center;margin:10px 0}
 #panel .btns{display:flex;gap:8px;margin-top:10px}#panel .btns button{flex:1}
@@ -34,6 +37,7 @@ var NS = "http://www.w3.org/2000/svg", svg = document.getElementById("svg"), wor
 var bgg = document.getElementById("bgg"), shg = document.getElementById("shg"), hd = document.getElementById("hd");
 var cv = document.getElementById("cv"), hint = document.getElementById("hint"), panel = document.getElementById("panel"), bar = document.getElementById("bar");
 var A = null, S = [], sel = null, dirty = false, rev = null, bgKey = "", hist = [], k = 1, vx = 0, vy = 0, lastSent = null, editable = false, F = 16 / 72;
+var VIEW = false, STATE = {}, DEPTS = [], COLORS = { in_progress: '#F2D27A', blocked: '#EBB3AB', paused: '#D5C9E8', pending: '#C9D3DC' }, LABELS = { in_progress: 'In progress', blocked: 'Blocked', paused: 'Paused', pending: 'Not started' };
 var STROKE = 0.72, FONT = '"Century Gothic","Avenir","Segoe UI",Arial,sans-serif', MINW = 6;
 
 // ---- Streamlit component protocol (no build step: plain postMessage) ----
@@ -54,15 +58,16 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function ft(v) { return Math.round(v * F * 10) / 10; }
 
 function render(args) {
-  A = args; editable = !!args.editable; F = args.ft_per_pt || F;
+  A = args; VIEW = args.mode === 'view'; editable = !!args.editable && !VIEW; F = args.ft_per_pt || F; DEPTS = args.depts || []; STATE = args.states || {};
   var key = String((args.bg || "").length) + ":" + (args.bg || "").slice(0, 80) + ":" + (args.bg || "").slice(-80);
   if (key !== bgKey) {
     bgKey = key; bgg.innerHTML = "";
     var doc = new DOMParser().parseFromString(args.bg || "<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml").documentElement;
     Array.prototype.forEach.call(doc.childNodes, function (n) { bgg.appendChild(document.importNode(n, true)); });
   }
-  if (rev !== args.rev && !dirty) { S = clone(args.shapes || []); rev = args.rev; sel = (sel && S.some(function (s) { return s.id === sel; })) ? sel : null; hist = []; }
-  var sig = [rev, editable, args.saved].join("|");                      // a page refresh with nothing new must not rebuild the panel under the typing hand
+  if (VIEW) { S = clone(args.shapes || []); if (sel && !byId(sel)) sel = null; }
+  else if (rev !== args.rev && !dirty) { S = clone(args.shapes || []); rev = args.rev; sel = (sel && S.some(function (s) { return s.id === sel; })) ? sel : null; hist = []; }
+  var sig = [rev, editable, args.saved, VIEW ? JSON.stringify(STATE) : ""].join("|");                      // a page refresh with nothing new must not rebuild the panel under the typing hand
   if (sig !== sigOld) { sigOld = sig; buildBar(); buildPanel(); }
   fitSoon(); draw(); setHeight();
 }
@@ -79,8 +84,8 @@ function place() { world.setAttribute("transform", "translate(" + vx + "," + vy 
 function setHeight() {
   var ph = 800; try { ph = window.parent.innerHeight || ph; } catch (e) { ph = window.screen.availHeight || ph; }
   var narrow = window.innerWidth <= 720, h;
-  if (narrow) h = Math.max(300, Math.round(ph * 0.55)) + 50 + (editable && byId(sel) ? 330 : 0);
-  else h = Math.max(420, ph - 330);
+  if (narrow) h = Math.max(300, Math.round(ph * 0.55)) + 50 + (editable && byId(sel) ? 400 : 0) + (VIEW && byId(sel) ? 40 + 34 * ((STATE[sel] || { tasks: [] }).tasks.length + 2) : 0);
+  else h = VIEW ? Math.max(380, Math.min(ph - 330, 640)) : Math.max(420, ph - 330);
   document.getElementById("main").style.minHeight = "0";
   send("streamlit:setFrameHeight", { height: h });
 }
@@ -113,7 +118,7 @@ function draw(handlesOnly) {
     shg.innerHTML = "";
     S.forEach(function (s) {
       var g = el("g", { "data-id": s.id }, shg);
-      var st = { fill: "#fff", stroke: s.id === sel ? "#2563eb" : "#000", "stroke-width": s.id === sel ? STROKE * 2 : STROKE, "stroke-linejoin": "miter" };
+      var ds = VIEW ? STATE[s.id] : null, st = { fill: ds ? COLORS[ds.state] : (editable && s.dept ? "#E3EEF9" : "#fff"), stroke: s.id === sel ? "#2563eb" : "#000", "stroke-width": s.id === sel ? STROKE * 2 : STROKE, "stroke-linejoin": "miter" };
       if (s.pts) { st.points = s.pts.map(function (p) { return (s.x + p[0] * s.w) + "," + (s.y + p[1] * s.h); }).join(" "); el("polygon", st, g); }
       else { st.x = s.x; st.y = s.y; st.width = s.w; st.height = s.h; el("rect", st, g); }
       var bx = s.box || [0, 0, 1, 1], tw = s.w * (bx[2] - bx[0]), th = s.h * (bx[3] - bx[1]);
@@ -134,15 +139,17 @@ function draw(handlesOnly) {
       el("circle", { cx: x, cy: y, r: r, fill: "#fff", stroke: "#2563eb", "stroke-width": 1.5 / k, "pointer-events": "none" }, hd);
     });
   }
-  hint.textContent = s ? (String(s.label || "(no name)").replace(/\n/g, " ") + " — " + ft(s.w) + " × " + ft(s.h) + " ft")
-    : (editable ? "Click a shape to select it; drag to move, drag a dot to resize. Drag the background to move the view." : "Drag to move, scroll or pinch to zoom.");
+  hint.textContent = s ? (String(s.label || "(no name)").replace(/\n/g, " ") + " — " + ft(s.w) + " × " + ft(s.h) + " ft" + (editable && s.dept ? " — " + deptName(s.dept) : ""))
+    : (VIEW ? "Tap a machine to see its tasks. Drag to move, scroll or pinch to zoom." : editable ? "Click a shape to select it; drag to move, drag a dot to resize. Drag the background to move the view." : "Drag to move, scroll or pinch to zoom.");
 }
+function deptName(id) { for (var i = 0; i < DEPTS.length; i++) if (DEPTS[i].id === id) return DEPTS[i].name; return '(a department that no longer exists)'; }
 function byId(id) { for (var i = 0; i < S.length; i++) if (S[i].id === id) return S[i]; return null; }
 
 // ---- toolbar and panel ----
 function btn(label, title, fn, cls) { var b = document.createElement("button"); b.textContent = label; b.title = title || label; if (cls) b.className = cls; b.onclick = fn; bar.appendChild(b); return b; }
 function buildBar() {
   bar.innerHTML = "";
+  if (VIEW) Object.keys(COLORS).forEach(function (k2) { var l = document.createElement("span"); l.className = "lg"; l.innerHTML = '<i style="background:' + COLORS[k2] + '"></i>' + LABELS[k2]; bar.appendChild(l); });
   if (editable) {
     btn("+ Add", "Add a rectangle", addShape);
     btn("Duplicate", "Copy the selected shape", dupShape).id = "bDup";
@@ -176,6 +183,16 @@ function save() { lastSent = newId(); dirty = false; send("streamlit:setComponen
 
 function buildPanel() {
   panel.innerHTML = "";
+  if (VIEW) {
+    var vs = byId(sel), d = vs && STATE[vs.id];
+    if (!d) { panel.style.display = "none"; setHeight(); return; }
+    panel.style.display = "";
+    panel.innerHTML = "<h4></h4><div style='color:#5b6675;font-size:13px'></div><ul class='tl'></ul>";
+    panel.querySelector("h4").textContent = String(vs.label || "").replace(/\n/g, " ") + " — " + d.dept;
+    panel.querySelector("div").textContent = LABELS[d.state];
+    d.tasks.forEach(function (t) { var li = document.createElement("li"); li.textContent = t; panel.querySelector("ul").appendChild(li); });
+    setHeight(); return;
+  }
   if (!editable) { panel.style.display = "none"; return; }
   panel.style.display = "";
   var s = byId(sel);
@@ -184,9 +201,16 @@ function buildPanel() {
   panel.innerHTML = '<label for="fName">Name (the text inside the shape)</label><textarea id="fName" rows="2"></textarea>' +
     '<div class="two"><div class="row"><div><label for="fW">Width (ft)</label><input id="fW" type="number" step="0.1" min="0.5"></div><div><label for="fH">Height (ft)</label><input id="fH" type="number" step="0.1" min="0.5"></div></div>' +
     '<div class="row"><div><label for="fX">From left (ft)</label><input id="fX" type="number" step="0.1"></div><div><label for="fY">From top (ft)</label><input id="fY" type="number" step="0.1"></div></div></div>' +
-    '<label class="chk"><input type="checkbox" id="fRot"> Turn the text 90°</label>';
+    '<label class="chk"><input type="checkbox" id="fRot"> Turn the text 90°</label>' +
+    '<label for="fDept">Department (the Overview colours this shape by its tasks)</label><select id="fDept"></select>';
   var q = function (id) { return document.getElementById(id); };
   q("fName").value = s.label || ""; q("fRot").checked = !!s.rot; syncNums();
+  var dsel = q("fDept"), none = document.createElement("option"); none.value = ""; none.textContent = "— none —"; dsel.appendChild(none);
+  DEPTS.forEach(function (d) { var o2 = document.createElement("option"); o2.value = d.id; o2.textContent = d.name; dsel.appendChild(o2); });
+  if (s.dept && !DEPTS.some(function (d) { return d.id === s.dept; })) { var gone = document.createElement("option"); gone.value = s.dept; gone.textContent = deptName(s.dept); dsel.appendChild(gone); }
+  dsel.value = s.dept ? String(s.dept) : "";
+  dsel.addEventListener("focus", function () { snap(); });
+  dsel.addEventListener("change", function () { s.dept = dsel.value ? parseInt(dsel.value, 10) : null; if (!s.dept) delete s.dept; touch(true); });
   setHeight();
   [q("fName"), q("fW"), q("fH"), q("fX"), q("fY"), q("fRot")].forEach(function (i) { i.addEventListener("focus", function () { snap(); }); });
   q("fName").addEventListener("input", function () { s.label = q("fName").value; touch(); });
