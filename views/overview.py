@@ -17,10 +17,10 @@ jobs = db.df("""
     ORDER BY CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
              j.due_date NULLS LAST, j.id""")
 tasks = db.df("""
-    SELECT d.name AS department, t.status, COUNT(*) AS n
+    SELECT d.name AS department, t.status, COALESCE(t.due_date < CURRENT_DATE, false) AS late
     FROM tasks t JOIN departments d ON d.id = t.department_id
     JOIN jobs j ON j.id = t.job_id
-    WHERE j.status <> 'cancelled' GROUP BY d.name, t.status""")
+    WHERE j.status <> 'cancelled'""")
 overdue = db.df("""
     SELECT t.id, j.id AS job_id, j.job_number, t.name AS task, d.name AS department, t.due_date, t.status
     FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
@@ -110,16 +110,19 @@ if hit is not None:
 
 # ------------------------------------------------------------------ departments
 st.html('<p class="sec">Open tasks by department</p>')
-open_tasks = tasks[tasks["status"] != "completed"]
+open_tasks = tasks[tasks["status"] != "completed"].assign(
+    state=lambda d: [ui.plan_state(st, bool(late)) for st, late in zip(d["status"], d["late"])])
 if open_tasks.empty:
     ui.empty_state("No open tasks", "Tasks you add to jobs show up here by department.")
 else:
-    biggest = open_tasks.groupby("department")["n"].sum().max()
+    counts = open_tasks.groupby(["department", "state"]).size()
+    biggest = counts.groupby("department").sum().max()
     rows = []
-    for dept, g in open_tasks.groupby("department"):
+    for dept in sorted(open_tasks["department"].unique()):
         segs = "".join(
-            f'<b class="s-{s}" style="flex:{int(n)} 0 0" title="{ui.STATUS_LABEL[s]}: {int(n)}">{int(n)}</b>'
-            for s in ("blocked", "in_progress", "paused", "pending") for n in g.loc[g["status"] == s, "n"])
-        width = round(100 * g["n"].sum() / biggest)
+            f'<b class="k-{k}" style="flex:{int(counts[(dept, k)])} 0 0;background:{c}" title="{ui.e(label)}: {int(counts[(dept, k)])}">{int(counts[(dept, k)])}</b>'
+            for k, label, c in ui.PLAN_STATES if (dept, k) in counts.index)
+        width = round(100 * counts[dept].sum() / biggest)
         rows.append(f'<div class="dept-row"><div>{ui.e(dept)}</div><div class="stack" style="width:{width}%">{segs}</div></div>')
-    st.html("".join(rows) + '<div class="legend">' + "".join(ui.chip(s) for s in ("pending", "in_progress", "paused", "blocked")) + "</div>")
+    st.html("".join(rows) + '<div class="legend">' + "".join(
+        f'<span class="keyl"><i style="background:{c}"></i>{ui.e(label)}</span>' for _, label, c in ui.PLAN_STATES) + "</div>")

@@ -51,6 +51,11 @@ scrolls to *Needs attention* (not a link while there is nothing in that section)
 link in the menu with a small script (`ui.tile_row`, `data-go`), so it is a normal move inside the app, not a reload; the script has no less-than sign in
 it, because Streamlit cuts a script there. They can also be reached with the keyboard (Tab, then Enter).
 
+**Open tasks by department** (bottom of the Overview) uses the same colour code as the shop floor plan, one count per colour for each department:
+not started and late (red), started but late (orange), not started on schedule (teal), in progress on schedule (green), blocked, paused, with the same
+legend order. The code lives in one place, `ui.PLAN_STATES` (also sent to the plan), so the two cannot differ. Late = the task's due date has passed;
+the bars do not blink.
+
 ## Shop layout
 **Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
 - **Starting point:** the old drawing MMF-SSL rev. A (2025-07-31, scale 1/16" = 1'-0"), without its sheet frame, ruler, title block, revisions table and compass.
