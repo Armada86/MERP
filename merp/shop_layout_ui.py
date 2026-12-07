@@ -91,9 +91,10 @@ def shop_layout_area():
 
 
 # ---------------------------------------------------------------------------------------- the Overview
-# What a department shows, most urgent first: a started task past its due date (flashing red), a task in progress on schedule (green),
-# blocked, paused, and last tasks that have not started (orange). Late counts for a task that is started, paused or blocked; a late task nobody has started is "not started".
-_ORDER = ["late", "in_progress", "blocked", "paused", "pending"]
+# What a department shows, most urgent first: a task nobody has started that is past its due date (blinking red), a started task past its due date
+# (started = in progress, paused or blocked; blinking orange), a task in progress on schedule (green), blocked, paused, and last tasks not started and
+# within schedule (yellow; a task with no due date is within schedule).
+_ORDER = ["overdue", "late", "in_progress", "blocked", "paused", "pending"]
 
 
 def overview_plan() -> None:
@@ -103,7 +104,7 @@ def overview_plan() -> None:
     shapes, rev = (row.iloc[0]["shapes"], int(row.iloc[0]["rev"])) if not row.empty else (base["shapes"], 0)
     tasks = db.df("""
         SELECT t.department_id, d.name AS department, t.status, j.job_number, t.name AS task,
-               COALESCE(t.status <> 'pending' AND t.due_date < CURRENT_DATE, false) AS late
+               COALESCE(t.due_date < CURRENT_DATE, false) AS late
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
         WHERE t.status <> 'completed' AND j.status <> 'cancelled'
         ORDER BY j.job_number, t.sequence""")
@@ -113,7 +114,9 @@ def overview_plan() -> None:
         mine = tasks[tasks["department_id"] == d] if d is not None else tasks.iloc[0:0]
         if mine.empty:
             continue
-        top = next(x for x in _ORDER if (mine["late"].any() if x == "late" else (mine["status"] == x).any()))
+        late = mine["late"].astype(bool)
+        has = {"overdue": (late & (mine["status"] == "pending")).any(), "late": (late & (mine["status"] != "pending")).any()}
+        top = next(x for x in _ORDER if has.get(x, (mine["status"] == x).any() if x not in has else False))
         states[s["id"]] = {"state": top, "dept": mine.iloc[0]["department"],
                            "tasks": [f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}{' (late)' if r.late else ''}" for r in mine.head(12).itertuples()]
                                     + ([f"and {len(mine) - 12} more"] if len(mine) > 12 else [])}
