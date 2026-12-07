@@ -118,7 +118,15 @@ else:
     counts = open_tasks.groupby(["department", "state"]).size()
     biggest = counts.groupby("department").sum().max()
     rows = []
-    for dept in sorted(open_tasks["department"].unique()):
+    rank = {k: n for n, (k, _, _) in enumerate(ui.PLAN_STATES)}
+
+    def seriousness(dept):
+        """Departments in the order of the legend: the one with the most serious state first; then the one with more tasks in that state, then more tasks, then name."""
+        mine = {k: int(n) for (d, k), n in counts.items() if d == dept}
+        top = min(mine, key=rank.get)
+        return (rank[top], -mine[top], -sum(mine.values()), dept)
+
+    for dept in sorted(open_tasks["department"].unique(), key=seriousness):
         segs = "".join(
             f'<b class="k-{k}" style="flex:{int(counts[(dept, k)])} 0 0;background:{c}" title="{ui.e(label)}: {int(counts[(dept, k)])}">{int(counts[(dept, k)])}</b>'
             for k, label, c in ui.PLAN_STATES if (dept, k) in counts.index)
