@@ -14,13 +14,15 @@ if user["role"] not in ui.SETUP_AREAS:
 st.title("Setups")
 st.caption("Add and change employees, departments, materials and the shop layout. Jobs, tasks and assignments are on the Jobs & tasks page.")
 
+AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Shop layout": "map"}
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
 if pref in areas:
     ss["setups_area"] = pref
 area = st.segmented_control("Area", areas, default=None if "setups_area" in ss else areas[0],
-                            key="setups_area", label_visibility="collapsed") or areas[0]
+                            key="setups_area", label_visibility="collapsed",
+                            format_func=lambda a: f":material/{AREA_ICONS[a]}: {a}") or areas[0]
 
 
 def yes_no(v):
