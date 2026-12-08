@@ -413,28 +413,29 @@ st.html(f'<p class="detail-title">{ui.e(head)}</p><p class="detail-sub">{ui.e(jo
         f'<span class="il-sub">{"Due " + format(due, "%b %d, %Y") if due else "No due date"}</span>')
 
 cancelled = job["status"] == "cancelled"
-a0, a1, a2, a3 = st.columns(4) if is_admin else (*st.columns(3), None)
-if a0.button("Add scope", key=f"addscope_{job_id}", icon=":material/add:", width="stretch",
-             help="A scope is a part of a big job. Tasks can be put under a scope."):
-    ui.show_dialog(add_scope_dialog, int(job_id))
-if a1.button("Add task", key=f"addtask_{job_id}", icon=":material/add:", type="primary", width="stretch"):
-    ui.show_dialog(add_task_dialog, int(job_id))
-if a2.button("Edit job", key=f"editjob_{job_id}", icon=":material/edit:", width="stretch"):
-    ui.show_dialog(edit_job_dialog, job)
-if is_admin:
-    with a3.popover("More", icon=":material/more_horiz:", width="stretch"):
-        if cancelled:
-            st.button("Reopen job", key=f"reopen_{job_id}", icon=":material/undo:", width="stretch", on_click=_reopen_job, args=(int(job_id),))
-        elif st.button("Cancel job", key=f"danger-cancel-{job_id}", icon=":material/block:", width="stretch"):
-            ui.confirm("Cancel this job?", "Its tasks disappear from operators' lists. You can reopen the job later.",
-                       "Yes, cancel the job", lambda: services.cancel_job(int(job_id)), keep_label="No, keep it")
+with st.container(key="jobactions"):         # two columns on a phone (CSS in ui.py)
+    a0, a1, a2, a3 = st.columns(4) if is_admin else (*st.columns(3), None)
+    if a0.button("Add scope", key=f"addscope_{job_id}", icon=":material/add:", width="stretch",
+                 help="A scope is a part of a big job. Tasks can be put under a scope."):
+        ui.show_dialog(add_scope_dialog, int(job_id))
+    if a1.button("Add task", key=f"addtask_{job_id}", icon=":material/add:", type="primary", width="stretch"):
+        ui.show_dialog(add_task_dialog, int(job_id))
+    if a2.button("Edit job", key=f"editjob_{job_id}", icon=":material/edit:", width="stretch"):
+        ui.show_dialog(edit_job_dialog, job)
+    if is_admin:
+        with a3.popover("More", icon=":material/more_horiz:", width="stretch"):
+            if cancelled:
+                st.button("Reopen job", key=f"reopen_{job_id}", icon=":material/undo:", width="stretch", on_click=_reopen_job, args=(int(job_id),))
+            elif st.button("Cancel job", key=f"danger-cancel-{job_id}", icon=":material/block:", width="stretch"):
+                ui.confirm("Cancel this job?", "Its tasks disappear from operators' lists. You can reopen the job later.",
+                           "Yes, cancel the job", lambda: services.cancel_job(int(job_id)), keep_label="No, keep it")
 
-        def _delete():
-            db.run("DELETE FROM jobs WHERE id=:j", j=int(job_id))
-            ss["job_forced"] = ss["job_mode"] = None
-        if st.button("Delete job", key=f"danger-delete-{job_id}", icon=":material/delete:", width="stretch"):
-            ui.confirm("Delete this job?", "The job and all of its tasks are permanently removed. This cannot be undone.",
-                       "Yes, delete the job", _delete, keep_label="No, keep it")
+            def _delete():
+                db.run("DELETE FROM jobs WHERE id=:j", j=int(job_id))
+                ss["job_forced"] = ss["job_mode"] = None
+            if st.button("Delete job", key=f"danger-delete-{job_id}", icon=":material/delete:", width="stretch"):
+                ui.confirm("Delete this job?", "The job and all of its tasks are permanently removed. This cannot be undone.",
+                           "Yes, delete the job", _delete, keep_label="No, keep it")
 if cancelled and not is_admin:
     st.caption("This job is cancelled. Only an administrator can reopen it.")
 

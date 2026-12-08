@@ -114,6 +114,7 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
 - The job bars of the Tree view are taller (about 4 rem, `.st-key-treejob-*`), so they are easy to tap on a phone and a long title has room; the job number and title are large and extra bold (1.3 rem, weight 800).
 - The Tree shows the **scope description** beside the scope name (on a phone it wraps under it); no description, nothing extra.
 - **Tree tasks are clickable:** a tap (or Enter) on a task of the Tree opens its job in the normal task list (the task cards) and scrolls to that task, which is outlined for a moment. Each task has a hidden button (`st-key-tt-<id>`, `display:none`) that one small script presses, so it is a normal move inside the app and not a page reload; the job is opened from the button's callback (`open_task`), so it runs the script once. *All jobs* goes back to the list as you left it (Tree or Cards).
+- On a phone the job's four buttons (*Add scope*, *Add task*, *Edit job*, *More*) are in **two columns** (two rows of two); on a computer they stay in one row (`.st-key-jobactions`).
 - Not scope-aware yet: My work, the Overview, the reports and the barcode label work per task and per job as before.
 
 ## Reports (admin and supervisor)
