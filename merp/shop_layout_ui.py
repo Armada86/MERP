@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from merp import auth, db, ui
+from merp import audit, auth, db, ui, util
 from merp.shop_editor import shop_editor
 
 ASSETS = Path(__file__).parent.parent / "assets"
@@ -77,12 +77,14 @@ def shop_layout_area():
             db.run("""INSERT INTO shop_layout (id, shapes, rev, updated_by) VALUES (1, CAST(:s AS jsonb), 1, :u)
                       ON CONFLICT (id) DO UPDATE SET shapes = EXCLUDED.shapes, rev = shop_layout.rev + 1, updated_at = now(), updated_by = EXCLUDED.updated_by""",
                    s=json.dumps(clean), u=user["id"])
+            audit.record("shop_layout.save", "shop_layout", 1, {"shapes": len(clean)})
             ss["shop_saved_id"] = value["id"]
             st.rerun()                                    # the editor gets the new revision
 
     if admin and rev:
         def _reset():
             db.run("DELETE FROM shop_layout WHERE id = 1")
+            audit.record("shop_layout.reset", "shop_layout", 1)
             ss.pop("shop_saved_id", None)
 
         if st.button("Back to the original drawing", icon=":material/history:",
@@ -116,12 +118,12 @@ def overview_plan() -> None:
     shapes, rev = (row.iloc[0]["shapes"], int(row.iloc[0]["rev"])) if not row.empty else (base["shapes"], 0)
     tasks = db.df("""
         SELECT t.department_id, t.station_id, d.name AS department, t.status, j.job_number, t.name AS task,
-               COALESCE(t.due_date < CURRENT_DATE, false) AS late, t.due_date,
+               COALESCE(t.due_date < :today, false) AS late, t.due_date,
                COALESCE((SELECT string_agg(e.full_name, ', ' ORDER BY e.full_name)
                          FROM task_assignments a JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id), '') AS people
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
         WHERE t.status <> 'completed' AND j.status <> 'cancelled'
-        ORDER BY j.job_number, t.sequence""")
+        ORDER BY j.job_number, t.sequence""", today=util.today())
     states = {}
     for s in shapes:
         d = s.get("dept")

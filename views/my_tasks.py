@@ -1,5 +1,3 @@
-from datetime import date
-
 import streamlit as st
 
 from merp import auth, db, label_ui, services, ui, util
@@ -39,6 +37,8 @@ queue = tasks[~is_mine]
 running = int((mine["status"] == "in_progress").sum())
 if st.session_state.get("_flash_err"):
     st.error(st.session_state.pop("_flash_err"))
+if st.session_state.get("_flash_warn"):
+    st.warning(st.session_state.pop("_flash_warn"))
 st.caption(f"{len(mine)} assigned to you" + (f", {running} running" if running else "") + ".")
 
 
@@ -59,8 +59,11 @@ def _start(task_id: int) -> None:
 
 def _finish(task_id: int, tm_ids: list, label: str) -> None:
     used = {i: st.session_state[f"used_{task_id}_{i}"] for i in tm_ids}
-    if services.complete_task(task_id, used, by=user["id"]):
+    done = services.complete_task(task_id, used, by=user["id"])
+    if done:
         st.session_state["label_offer"] = {"task_id": int(task_id), "name": label}
+        if done.short:
+            st.session_state["_flash_warn"] = ui.short_stock_message(done.short)
 
 
 def _add_material(task_id: int) -> None:
@@ -97,7 +100,7 @@ def materials_popover(t, tm):
 
 def card(t, is_queue: bool):
     due_val = util.nn(t.due_date)
-    late = due_val is not None and due_val < date.today()
+    late = due_val is not None and due_val < util.today()
     due = ("No due date" if due_val is None
            else f'<span class="{"late" if late else ""}">{"Late: was due" if late else "Due"} {due_val:%b %d}</span>')
     urgent = '<span class="t-urgent">URGENT</span>' if t.priority == "urgent" else ""
@@ -150,6 +153,9 @@ def card(t, is_queue: bool):
                 usage_inputs[int(r.id)] = st.number_input(
                     f"{r.name} ({r.unit})", min_value=0.0, value=float(r.qty_required), step=1.0,
                     format="%.3f", key=f"used_{t.id}_{r.id}")
+                if usage_inputs[int(r.id)] > float(r.stock_qty):
+                    st.warning(f"The system shows only {float(r.stock_qty):g} {r.unit} of {r.name} in stock. You can still finish; "
+                               "stock will show below zero until a supervisor checks the count.")
             if not len(tm):
                 st.caption("No materials recorded. Use the Materials button to add any you used.")
             st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch", on_click=_finish,

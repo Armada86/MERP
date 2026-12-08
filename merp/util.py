@@ -1,4 +1,26 @@
+import os
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
 import pandas as pd
+
+# The shop's time zone. "Today" (late tasks, label dates) and every time shown on screen use it, not the server's clock (which is UTC on most hosts).
+SHOP_TZ = ZoneInfo(os.environ.get("SHOP_TIMEZONE") or "America/Toronto")
+
+
+def today() -> date:
+    """Today's date at the shop. Pass it to SQL as a parameter instead of using CURRENT_DATE (which is the database server's date)."""
+    return datetime.now(SHOP_TZ).date()
+
+
+def local(ts) -> pd.Timestamp | None:
+    """A timestamp from the database in the shop's time zone (a value without a zone is taken as UTC); None for a missing value."""
+    if ts is None or pd.isna(ts):
+        return None
+    ts = pd.Timestamp(ts)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")
+    return ts.tz_convert(SHOP_TZ)
 
 
 def nn(value):

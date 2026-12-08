@@ -1,0 +1,39 @@
+"""The audit log: who did what, and when. Read on the Audit log page (administrators)."""
+import json
+
+import streamlit as st
+from sqlalchemy import text
+
+from . import db
+
+ACTION_LABEL = {
+    "auth.login": "Signed in", "auth.lockout": "Account locked (wrong passwords)", "auth.password_changed": "Chose a new password",
+    "auth.setup_admin": "First administrator created",
+    "account.add": "Account added", "account.edit": "Account changed", "account.switch_off": "Account switched off",
+    "account.activate": "Account activated", "account.unlock": "Account unlocked", "account.password_reset": "Password set by an administrator",
+    "account.delete": "Account deleted",
+    "employee.add": "Employee added", "employee.edit": "Employee changed", "employee.import": "Employees imported",
+    "employee.departments": "Departments set in bulk",
+    "department.add": "Department added", "department.edit": "Department changed",
+    "material.add": "Material added", "material.edit": "Material changed", "stock.adjust": "Stock adjusted",
+    "task.reopen": "Finished task reopened", "task.delete": "Task deleted",
+    "job.cancel": "Job cancelled", "job.reopen": "Job reopened", "job.delete": "Job deleted",
+    "shop_layout.save": "Shop plan saved", "shop_layout.reset": "Shop plan reset to the original drawing",
+}
+
+
+def record(action: str, entity: str = "", entity_id=None, detail: dict | None = None, *, conn=None, actor: dict | None = None) -> None:
+    """Write one line. The actor is the signed-in person unless given; pass conn to write inside a transaction that is already open."""
+    if actor is None:
+        try:
+            actor = st.session_state.get("user") or {}
+        except Exception:
+            actor = {}
+    params = dict(a=actor.get("id"), n=actor.get("full_name") or actor.get("username") or "", act=action, ent=entity,
+                  eid=None if entity_id is None else str(entity_id), d=None if detail is None else json.dumps(detail, default=str))
+    sql = ("INSERT INTO audit_log (actor_id, actor_name, action, entity, entity_id, detail) "
+           "VALUES (:a, :n, :act, :ent, :eid, CAST(:d AS jsonb))")
+    if conn is not None:
+        conn.execute(text(sql), params)
+    else:
+        db.run(sql, **params)

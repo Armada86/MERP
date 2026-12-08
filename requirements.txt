@@ -1,7 +1,11 @@
-streamlit>=1.55
-sqlalchemy>=2.0
-psycopg[binary]>=3.2
-bcrypt>=4.0
-pandas>=2.0
-openpyxl>=3.1
-python-barcode>=0.15
+# Ranges that include the versions the test suite runs on (tests/). The page CSS reaches into Streamlit's own markup (data-testid, st-key-*),
+# so a new Streamlit minor version is tried here and in a copy of the app before it is allowed: raise the upper limit only after that.
+streamlit>=1.55,<1.70
+sqlalchemy>=2.0,<2.2
+psycopg[binary]>=3.2,<3.4
+bcrypt>=4.0,<6
+pandas>=2.0,<4
+openpyxl>=3.1,<4
+python-barcode>=0.15,<0.17
+pillow>=10,<14          # app.py opens the favicon with it (Streamlit brings it in too)
+tzdata>=2024.1          # time zone data for America/Toronto where the system has none

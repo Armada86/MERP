@@ -13,14 +13,14 @@ within a `Time frame` (start / due date).
 | supervisor | create jobs/tasks, assign operators, manage materials, overview |
 | operator | sees only tasks assigned to them + unassigned tasks in their department (can claim); start / block / complete |
 
-Completing a task records the material actually used and deducts it from stock.
+Completing a task records the material actually used and takes it out of stock through the stock ledger (see *Stock ledger* below).
 A job's status is derived automatically from its tasks.
 
 ## Accounts (admin only)
 The **Accounts** page (menu: Reference > Accounts) gives the admin the same account options as the admin in NestoCAM:
 - a table of every account: role, department, status (Active / Switched off / Locked / Must choose a new password), assigned tasks, created, last sign-in;
 - **switch an account off / activate it** (a switched-off account cannot sign in and is signed out on every device; you cannot switch yourself off);
-- **unlock** an account that was locked after 5 wrong passwords (it unlocks by itself after 10 minutes anyway);
+- **unlock** an account that was locked after wrong passwords (it unlocks by itself, see *Sign-in and sessions*);
 - **set a new password**: the person must choose their own at the next sign-in (passwords are stored only as bcrypt hashes, nobody can read them);
 - **change name, role and department** (not your own role, so there is always an admin);
 - **add an account** (button *Add account*): an **office account** for a manager or another administrator who signs in to monitor the app and is not a person of the shop floor. The admin types the full name, username, e-mail, designation (position), role (Administrator, or Supervisor: jobs, tasks and materials but no Setups or Accounts) and a password; by default the person has to choose their own password at the first sign-in. Office accounts have no department, are not assigned to tasks and are not listed under Employees (Setups > Employees, the Employees page and the task assignment lists show shop-floor people only). E-mail and designation can be changed later in the same page;
@@ -29,7 +29,7 @@ The **Accounts** page (menu: Reference > Accounts) gives the admin the same acco
 In Setups > Employees an employee has only the full name, role and department (plus the initial password when the person is added); every later password change, switching off, unlocking and deleting is on the Accounts page only.
 
 Unlike NestoCAM, nobody registers on their own in MERP: the sign-in page has no create-account button, and every account is added by an administrator (shop-floor people in Setups > Employees, office accounts on the Accounts page), so there is no approval step. The e-mail is only stored (MERP sends no e-mail) and there is no G-code switch.
-Sign-in now also records the last sign-in and locks an account for 10 minutes after 5 wrong passwords. New columns on `employees` (`must_change`,
+Sign-in records the last sign-in and locks an account after wrong passwords (see *Sign-in and sessions*). New columns on `employees` (`must_change`,
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
 
 ## Barcode label for a skid
@@ -148,6 +148,55 @@ Every tap on a Streamlit page runs the whole script again, and each database rea
   from `st.session_state[key]`; use `st.rerun()` only inside a dialog or form that has to close. Not converted yet (rare admin actions): Accounts (unlock, switch off, activate),
   the batch department save in Setups, and the confirm dialogs (they close with one rerun).
 
+## Sign-in and sessions
+- **The session lives in a cookie only** (`merp_session`, 14 days at most, 4 days without use). The address bar never carries a token: older versions put one in
+  `?s=...`, which let anyone who saw the link sign in as that person. That parameter is now ignored and removed from the address. Where a host blocks cookies,
+  people sign in again after reloading the page. The cookie is set from the page, so it cannot be HttpOnly; the token behind it is random and stored only as a hash.
+- **Every click is checked against the database.** Switching an account off, *signing out everywhere* (a password reset does that) or changing a role or department
+  takes effect on that person's next click, not when they next reload (`auth.require_login` / `auth._check_session`).
+- **Wrong passwords:** every 5th wrong password in a row locks the account, for 1, 2, 4, 8 and then 15 minutes at most; a right password resets the count, and
+  an administrator can unlock on the Accounts page. An unknown username, a wrong password and a locked account get **the same message** (and the password is
+  checked in all three cases, so the time taken tells nothing). Limit: nothing stops someone who knows a username from keeping its account locked; an address-based
+  limit belongs in front of the app (the reverse proxy).
+- **The first administrator needs a setup code** when one is set: `setup_code` in the app's secrets, or the `SETUP_CODE` environment variable. Without it the
+  empty installation says so on the screen, and whoever opens it first becomes the administrator. Two people pressing the button together still make one account.
+
+## Audit log
+**Reference > Audit log** (administrators) lists who did what and when, Toronto time: sign-ins, locked accounts, accounts added / changed / switched off / unlocked /
+deleted, passwords set, employees, departments and materials added or changed, jobs cancelled / reopened / deleted, tasks reopened / deleted, and the shop plan saved
+or reset. Filter by action, person and period. Table `audit_log` (`merp/audit.py`: `audit.record(action, entity, id, detail)`); the name of the person is kept even if the
+account is deleted later. Stock changes are in the stock ledger.
+
+## Stock ledger
+Every change of a material's stock is one row of `stock_movements` (receipt, issue, task use, put back, opening balance; signed quantity, who, when, task, reason), written
+in the same transaction as the change of `raw_materials.stock_qty`, so the stock always equals the sum of its movements (`services.move_stock`). The first start after this
+update writes the stock of every material as an **opening balance**. On **Materials**, the new **History** tab shows a material's movements; **Adjust stock now needs a
+reason or reference** (delivery note, count ...). An administrator sees a warning if a stock number was changed outside MERP (it no longer matches its history).
+- **Stock may go below zero** (the work was done): the Finish menu warns when the quantity typed is more than is in stock, and after finishing a message says which material
+  is now below zero and that the count should be checked; the Materials list marks it *Below zero* and the Overview counts it as low stock.
+- **Reopen task** (administrators; *More* on a finished task): undoes *Mark as done*. The task becomes **Paused** with its time kept, and the material it used goes back into
+  stock (a `task_reopen` movement); finish it again when it is really done. Barcode labels already made stay valid.
+- **Deleting** a finished task, or a job with finished tasks, also puts the material they used back into stock (ledger and audit log say so), so a deletion no longer leaves
+  stock reduced for work that no longer exists.
+
+## Time zone
+"Today" is the date **in Toronto** (`util.today()`, `America/Toronto`; set `SHOP_TIMEZONE` to change it), not the server's: a task due today is late from the next day
+in Toronto, and the barcode label shows the Toronto date. Times on screen (audit log, stock history, last sign-in) are Toronto time (`util.local`). SQL gets today's date as a
+parameter (`:today`) instead of `CURRENT_DATE`, which is the database server's date.
+
+## Tests
+```bash
+pip install -r requirements-dev.txt
+createdb merp_test                                   # an empty database whose name ends in _test: its tables are emptied before each test
+TEST_DATABASE_URL=postgresql://localhost/merp_test python -m pytest -q
+ruff check app.py merp views tests tools
+```
+`tests/test_services.py` (stock ledger, reopen, deletes, job and task rules, audit log, time zone), `tests/test_auth.py` (sessions checked every time, lockouts, setup),
+`tests/test_pages.py` (every page opens for each role, the sign-in page, a switched-off account, with Streamlit's `AppTest`). Without `TEST_DATABASE_URL` the database tests are
+skipped. `.github/workflows/ci.yml` runs the same on every pull request against a PostgreSQL service. `requirements.txt` holds version ranges because the page CSS reaches into
+Streamlit's own markup: try a new Streamlit version in a copy before raising the upper limit. The font (Archivo, SIL Open Font License) is served from `static/fonts`
+(`server.enableStaticServing` in `.streamlit/config.toml`), so the page contacts no other host.
+
 ## Setup
 ```bash
 pip install -r requirements.txt
@@ -155,11 +204,12 @@ cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # paste your Neon U
 streamlit run app.py
 ```
 Tables are created automatically on first start (`merp/schema.sql`).
-On first run you'll be asked to create the admin account.
+On first run you'll be asked to create the admin account (set `setup_code` in the secrets first, see *Sign-in and sessions*).
 Alternatively set the `DATABASE_URL` environment variable. On Streamlit Community Cloud, put the
 same `[database]` block in the app's Secrets.
 
 ## Layout
 - `app.py` – login + role-based navigation
 - `merp/` – `db.py` (connection), `auth.py`, `services.py` (business logic), `schema.sql`
+- `tests/` – pytest suite; `static/fonts/` – the font; `merp/audit.py` – the audit log
 - `views/` – one file per page (`accounts.py`: the admin's account control; `merp/shop_layout_ui.py`: the shop plan editor, drawn by Setups)

@@ -6,13 +6,12 @@ straw -> bronze -> purple -> blue. A job's progress bar and every status chip us
 import base64
 import math
 import time
-from datetime import date
 from html import escape
 
 import pandas as pd
 import streamlit as st
 
-from . import live
+from . import live, util
 
 STATUS_LABEL = {
     "pending": "Not started", "in_progress": "In progress", "paused": "Paused", "blocked": "Blocked",
@@ -21,7 +20,13 @@ STATUS_LABEL = {
 PRIORITY_LABEL = {"low": "Low", "normal": "Normal", "high": "High", "urgent": "Urgent"}
 
 CSS = """
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&display=swap');
+/* Archivo (variable: weight and width), served by the app itself from static/fonts (server.enableStaticServing), not from Google */
+@font-face { font-family: 'Archivo'; font-style: normal; font-weight: 300 800; font-stretch: 62% 125%; font-display: swap;
+  src: url(/app/static/fonts/archivo-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Archivo'; font-style: normal; font-weight: 300 800; font-stretch: 62% 125%; font-display: swap;
+  src: url(/app/static/fonts/archivo-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 :root {
   --plate: #ECEEF0; --sheet: #FFFFFF; --ink: #1F2A33; --muted: #566470; --line: #CBD1D6;
@@ -416,7 +421,7 @@ def timer(elapsed_seconds: float, estimated_hours, status: str, running: bool, s
 
 def task_list(df: pd.DataFrame, show_job: bool = True) -> None:
     """Flat rows: job, task and who is on it, status, and the time bar."""
-    today = date.today()
+    today = util.today()
     for t in df.itertuples():
         c = st.columns([1.1, 3, 1.4, 3.4], vertical_alignment="center")
         if show_job:
@@ -530,7 +535,7 @@ def job_columns() -> list["Col"]:
 
     def due(r):
         d = r["due_date"]
-        return "" if pd.isna(d) else f'<span class="{"late" if d < date.today() and r["status"] not in ("completed", "cancelled") else ""}">{d:%b %d, %Y}</span>'
+        return "" if pd.isna(d) else f'<span class="{"late" if d < util.today() and r["status"] not in ("completed", "cancelled") else ""}">{d:%b %d, %Y}</span>'
 
     def progress(r):
         n = int(r["tasks"])
@@ -665,7 +670,7 @@ def task_state(status: str, due) -> str:
     """The plan colour state of one task (completed tasks keep their own blue)."""
     if status == "completed":
         return "completed"
-    return plan_state(status, bool(due is not None and not pd.isna(due) and due < date.today()))
+    return plan_state(status, bool(due is not None and not pd.isna(due) and due < util.today()))
 
 
 _URGENCY = [k for k, _, _ in PLAN_STATES] + ["completed"]
@@ -756,6 +761,13 @@ def bottom_nav(pages: list) -> None:
                 "var b=document.querySelector('[data-testid=\"stExpandSidebarButton\"]')"
                 "||document.querySelector('[data-testid=\"stSidebarCollapsedControl\"] button');if(b)b.click();});}</script>",
                 unsafe_allow_javascript=True)
+
+
+def short_stock_message(short) -> str:
+    """The warning shown after a task was finished and took stock below zero. short: [(material, stock now)]."""
+    items = ", ".join(f"{name}: {qty:g}" for name, qty in short)
+    return (f"The task is done. Stock is now below zero for {items}. The count is probably out of date: "
+            "ask a supervisor to check the stock of the material.")
 
 
 def e(value) -> str:

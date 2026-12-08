@@ -1,5 +1,3 @@
-from datetime import date
-
 import pandas as pd
 import streamlit as st
 
@@ -17,15 +15,15 @@ jobs = db.df("""
     ORDER BY CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
              j.due_date NULLS LAST, j.id""")
 tasks = db.df("""
-    SELECT d.name AS department, t.status, COALESCE(t.due_date < CURRENT_DATE, false) AS late
+    SELECT d.name AS department, t.status, COALESCE(t.due_date < :today, false) AS late
     FROM tasks t JOIN departments d ON d.id = t.department_id
     JOIN jobs j ON j.id = t.job_id
-    WHERE j.status <> 'cancelled'""")
+    WHERE j.status <> 'cancelled'""", today=util.today())
 overdue = db.df("""
     SELECT t.id, j.id AS job_id, j.job_number, t.name AS task, d.name AS department, t.due_date, t.status
     FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
-    WHERE t.status <> 'completed' AND j.status <> 'cancelled' AND t.due_date < CURRENT_DATE
-    ORDER BY t.due_date""")
+    WHERE t.status <> 'completed' AND j.status <> 'cancelled' AND t.due_date < :today
+    ORDER BY t.due_date""", today=util.today())
 unassigned = db.df("""
     SELECT t.id, j.id AS job_id, j.job_number, t.name AS task, d.name AS department, t.due_date, t.status
     FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
@@ -65,7 +63,7 @@ if len(overdue) or len(unassigned) or len(low):
                  ui.Col("Department", "department", width="1fr"),
                  ui.Col("Due", "due_date", kind="html", width="0.9fr",
                         fmt=lambda r: "" if pd.isna(r["due_date"]) else
-                        f'<span class="{"late" if r["due_date"] < date.today() else ""}">{r["due_date"]:%b %d}</span>')]
+                        f'<span class="{"late" if r["due_date"] < util.today() else ""}">{r["due_date"]:%b %d}</span>')]
     for title, df, key, why in [
             ("Late tasks", overdue, "ov_late", "Past their due date and not finished."),
             ("Not assigned to anyone", unassigned, "ov_free", "Nobody is on these yet. Open the job to assign someone.")]:

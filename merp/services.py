@@ -1,9 +1,73 @@
 """Business logic shared by the views."""
+from dataclasses import dataclass, field
+
 from sqlalchemy import text
 
-from . import db, util
+from . import audit, db, util
 
 TASK_STATUSES = ["pending", "in_progress", "paused", "blocked", "completed"]
+
+
+# ---- the stock ledger: every change of raw_materials.stock_qty is one row of stock_movements, so stock_qty = the sum of its movements ----
+def move_stock(conn, material_id: int, qty: float, kind: str, *, task_id: int | None = None, note: str | None = None,
+               by: int | None = None) -> float:
+    """Change a material's stock by qty (negative = out) and write it in the ledger, in the caller's transaction. Returns the new stock.
+    Stock is allowed to go below zero (the work was done); callers tell the person."""
+    qty = float(qty)
+    if qty != 0:
+        conn.execute(text("INSERT INTO stock_movements (material_id, qty, kind, task_id, note, created_by) "
+                          "VALUES (:m, :q, :k, :t, :n, :b)"), {"m": material_id, "q": qty, "k": kind, "t": task_id, "n": note or None, "b": by})
+    return float(conn.execute(text("UPDATE raw_materials SET stock_qty = stock_qty + :q WHERE id = :m RETURNING stock_qty"),
+                              {"q": qty, "m": material_id}).scalar())
+
+
+def adjust_stock(material_id: int, delta: float, note: str, by: int | None) -> float:
+    """Receive (positive) or issue (negative) stock by hand. A reason or reference is required. Returns the new stock."""
+    if not delta:
+        raise ValueError("Enter an amount other than zero.")
+    if not (note or "").strip():
+        raise ValueError("Write the reason or reference (a delivery note, a count, a PO number ...).")
+    with db.get_engine().begin() as conn:
+        return move_stock(conn, material_id, delta, "receipt" if delta > 0 else "issue", note=note.strip(), by=by)
+
+
+def create_material(name: str, unit: str, stock: float, reorder: float, type_id, category_id, substrate_id, thickness, length, width,
+                    by: int | None = None) -> int:
+    with db.get_engine().begin() as conn:
+        mid = conn.execute(text(
+            "INSERT INTO raw_materials (name, unit, stock_qty, reorder_level, type_id, category_id, substrate_id, thickness, length, width) "
+            "VALUES (:n, :u, 0, :r, :t, :c, :s, :th, :ln, :wd) RETURNING id"),
+            dict(n=name, u=unit, r=reorder, t=type_id, c=category_id, s=substrate_id, th=thickness, ln=length, wd=width)).scalar()
+        if stock:
+            move_stock(conn, mid, stock, "opening", note="Opening stock", by=by)
+        audit.record("material.add", "material", mid, {"name": name, "unit": unit, "opening_stock": stock}, conn=conn)
+    return mid
+
+
+def stock_mismatches():
+    """Materials whose stock_qty is not the sum of their ledger rows (someone changed the number outside the app)."""
+    return db.df_fresh("""SELECT m.id, m.name, m.unit, m.stock_qty, COALESCE(SUM(s.qty), 0) AS ledger_qty
+                          FROM raw_materials m LEFT JOIN stock_movements s ON s.material_id = m.id
+                          GROUP BY m.id HAVING m.stock_qty <> COALESCE(SUM(s.qty), 0) ORDER BY m.name""")
+
+
+@dataclass
+class Completion:
+    """What happened when a task was finished (None from complete_task means it was refused). short: (material, stock now) for materials that went below zero."""
+    short: list = field(default_factory=list)
+
+
+def _restore_task_stock(conn, task_ids, note: str, by: int | None) -> int:
+    """Put back into stock what finished tasks took out and forget the quantities used. Returns how many materials were restored."""
+    n = 0
+    rows = conn.execute(text("SELECT id, task_id, material_id, qty_used FROM task_materials WHERE task_id = ANY(:ids) AND qty_used IS NOT NULL "
+                             "ORDER BY id FOR UPDATE"), {"ids": list(task_ids)}).all()
+    for tm_id, task_id, mid, used in rows:
+        if used:
+            move_stock(conn, mid, used, "task_reopen", task_id=task_id, note=note, by=by)
+            n += 1
+        conn.execute(text("UPDATE task_materials SET qty_used = NULL WHERE id = :i"), {"i": tm_id})
+    return n
 
 
 def refresh_job_status(conn, job_id: int) -> None:
@@ -126,12 +190,51 @@ def delete_scope(scope_id: int) -> None:
     db.run("DELETE FROM scopes WHERE id = :s", s=scope_id)
 
 
-def delete_task(task_id: int) -> None:
+def delete_task(task_id: int, by: int | None = None) -> None:
+    """Delete a task. If it was finished, the material it used goes back into stock (and the ledger says so)."""
     with db.get_engine().begin() as conn:
+        info = conn.execute(text("SELECT t.name, t.status, j.job_number FROM tasks t JOIN jobs j ON j.id = t.job_id WHERE t.id = :t"),
+                            {"t": task_id}).first()
+        restored = _restore_task_stock(conn, [task_id], "Task deleted", by) if info and info[1] == "completed" else 0
         job_id = conn.execute(text("DELETE FROM tasks WHERE id = :t RETURNING job_id"),
                               {"t": task_id}).scalar()
         if job_id:
             refresh_job_status(conn, job_id)
+            audit.record("task.delete", "task", task_id, {"task": info[0], "job": info[2], "status": info[1], "materials_returned_to_stock": restored}, conn=conn)
+
+
+def delete_job(job_id: int, by: int | None = None) -> None:
+    """Delete a job with its tasks and scopes. Material used by its finished tasks goes back into stock."""
+    with db.get_engine().begin() as conn:
+        info = conn.execute(text("SELECT job_number, title FROM jobs WHERE id = :j"), {"j": job_id}).first()
+        if info is None:
+            return
+        done = [r[0] for r in conn.execute(text("SELECT id FROM tasks WHERE job_id = :j AND status = 'completed'"), {"j": job_id})]
+        restored = _restore_task_stock(conn, done, "Job deleted", by) if done else 0
+        conn.execute(text("DELETE FROM jobs WHERE id = :j"), {"j": job_id})
+        audit.record("job.delete", "job", job_id, {"job_number": info[0], "title": info[1], "materials_returned_to_stock": restored}, conn=conn)
+
+
+def reopen_job(job_id: int) -> None:
+    with db.get_engine().begin() as conn:
+        conn.execute(text("UPDATE jobs SET status = 'pending' WHERE id = :j"), {"j": job_id})
+        refresh_job_status(conn, job_id)
+        audit.record("job.reopen", "job", job_id, conn=conn)
+
+
+def reopen_task(task_id: int, by: int | None = None) -> bool:
+    """Undo 'Mark as done' (administrators): the task goes back to Paused with its time kept, and the material it used goes back into stock.
+    Returns False if the task was not finished."""
+    with db.get_engine().begin() as conn:
+        row = conn.execute(text("""
+            UPDATE tasks SET status = 'paused', completed_at = NULL, completed_by = NULL, run_started_at = NULL
+            WHERE id = :t AND status = 'completed' RETURNING job_id, name"""), {"t": task_id}).first()
+        if row is None:
+            return False
+        restored = _restore_task_stock(conn, [task_id], "Task reopened", by)
+        refresh_job_status(conn, row[0])
+        audit.record("task.reopen", "task", task_id, {"task": row[1], "materials_returned_to_stock": restored}, conn=conn)
+    return True
 
 
 # Adds the time since the clock started to worked_seconds and stops the clock.
@@ -168,6 +271,7 @@ def cancel_job(job_id: int) -> None:
                              status = CASE WHEN status = 'in_progress' THEN 'paused' ELSE status END
             WHERE job_id = :j AND run_started_at IS NOT NULL"""), {"j": job_id})
         conn.execute(text("UPDATE jobs SET status = 'cancelled' WHERE id = :j"), {"j": job_id})
+        audit.record("job.cancel", "job", job_id, conn=conn)
 
 
 def reset_task(task_id: int) -> None:
@@ -241,9 +345,11 @@ def claim_task(task_id: int, employee_id: int) -> None:
                      {"t": task_id, "e": employee_id})
 
 
-def complete_task(task_id: int, usage: dict[int, float], by: int | None = None) -> bool:
-    """Mark done (by = the employee who finished it), record qty_used per task_materials.id and deduct raw-material stock.
-    Returns False if the task was already completed."""
+def complete_task(task_id: int, usage: dict[int, float], by: int | None = None) -> Completion | None:
+    """Mark done (by = the employee who finished it), record qty_used per task_materials.id and take it out of stock through the ledger.
+    Stock may go below zero: the materials that did are listed in Completion.short so the person can be told. Returns None if the task
+    was already completed (or still waits for a prerequisite)."""
+    short = []
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
             UPDATE tasks SET status = 'completed', completed_at = now(),
@@ -253,16 +359,18 @@ def complete_task(task_id: int, usage: dict[int, float], by: int | None = None) 
                              run_started_at = NULL, completed_by = :by
             WHERE id = :t AND status <> 'completed' AND (started_at IS NOT NULL OR NOT """ + _WAITING + """) RETURNING job_id"""), {"t": task_id, "by": by}).scalar()
         if job_id is None:
-            return False
+            return None
         for tm_id, qty in usage.items():
             mid = conn.execute(text(
                 "UPDATE task_materials SET qty_used = :q WHERE id = :i AND task_id = :t "
                 "RETURNING material_id"), {"q": qty, "i": tm_id, "t": task_id}).scalar()
             if mid is not None:
-                conn.execute(text("UPDATE raw_materials SET stock_qty = stock_qty - :q WHERE id = :m"),
-                             {"q": qty, "m": mid})
+                now_qty = move_stock(conn, mid, -float(qty), "task_use", task_id=task_id, note="Task finished", by=by)
+                if now_qty < 0:
+                    name = conn.execute(text("SELECT name || ' (' || unit || ')' FROM raw_materials WHERE id = :m"), {"m": mid}).scalar()
+                    short.append((name, now_qty))
         refresh_job_status(conn, job_id)
-    return True
+    return Completion(short=short)
 
 
 def import_employees(rows: list[tuple[str, str]]) -> tuple[int, list[str]]:
@@ -284,6 +392,7 @@ def import_employees(rows: list[tuple[str, str]]) -> tuple[int, list[str]]:
                 "VALUES (:f, :n, :n, :p, 'operator')"),
                 {"f": name, "n": no, "p": auth.hash_password(secrets.token_urlsafe(16))})
             added += 1
+        audit.record("employee.import", "account", None, {"added": added, "skipped": len(skipped)}, conn=conn)
     return added, skipped
 
 
@@ -292,6 +401,7 @@ def set_departments(assignments: dict[int, int | None]) -> None:
     with db.get_engine().begin() as conn:
         for emp_id, dept_id in assignments.items():
             conn.execute(text("UPDATE employees SET department_id = :d WHERE id = :e"), {"d": dept_id, "e": emp_id})
+        audit.record("employee.departments", "account", None, {"changes": {str(k): v for k, v in assignments.items()}}, conn=conn)
 
 
 def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,

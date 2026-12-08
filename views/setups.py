@@ -3,7 +3,7 @@ The other pages show status; jobs and tasks are managed on the Jobs & tasks page
 import pandas as pd
 import streamlit as st
 
-from merp import auth, catalog, db, live, services, ui, util
+from merp import audit, auth, catalog, db, live, services, ui, util
 from merp.shop_layout_ui import shop_layout_area
 
 user = auth.current_user()
@@ -64,6 +64,7 @@ def employees_area():
                         "INSERT INTO employees (full_name, username, password_hash, role, department_id) "
                         "VALUES (:n, :u, :p, :r, :d) RETURNING id",
                         n=name.strip(), u=u, p=auth.hash_password(pw), r=role, d=dept)
+                    audit.record("employee.add", "account", new_id, {"username": u, "role": role, "department_id": dept})
                     ui.open_item("su_emp", new_id)
                     live.release()
                     st.rerun()
@@ -139,6 +140,9 @@ def employees_area():
                 else:
                     db.run("UPDATE employees SET full_name=:n, role=:r, department_id=:d WHERE id=:i",
                            n=name.strip(), r=role, d=dept, i=int(emp_id))
+                    audit.record("employee.edit", "account", int(emp_id), {"username": row["username"], "before": {
+                        "name": row["full_name"], "role": row["role"], "department_id": cur_dept},
+                        "after": {"name": name.strip(), "role": role, "department_id": dept}})
                     st.rerun()
 
 
@@ -157,9 +161,10 @@ def departments_area():
                 elif name.strip().lower() in depts["name"].str.lower().tolist():
                     st.error("A department with that name already exists.")
                 else:
-                    ui.open_item("su_dept", db.scalar(
-                        "INSERT INTO departments (name, description) VALUES (:n, :d) RETURNING id",
-                        n=name.strip(), d=desc.strip() or None))
+                    new_id = db.scalar("INSERT INTO departments (name, description) VALUES (:n, :d) RETURNING id",
+                                       n=name.strip(), d=desc.strip() or None)
+                    audit.record("department.add", "department", new_id, {"name": name.strip()})
+                    ui.open_item("su_dept", new_id)
                     live.release()
                     st.rerun()
 
@@ -180,6 +185,8 @@ def departments_area():
                 try:
                     db.run("UPDATE departments SET name=:n, description=:d, active=:a WHERE id=:i",
                            n=name.strip(), d=desc.strip() or None, a=active, i=int(dept_id))
+                    audit.record("department.edit", "department", int(dept_id), {"before": {"name": row["name"], "active": bool(row["active"])},
+                                                                                   "after": {"name": name.strip(), "active": active}})
                     st.rerun()
                 except Exception:
                     st.error("Could not save. Another department may already use that name.")
@@ -216,10 +223,8 @@ def materials_area():
                 if not name.strip():
                     st.error("Enter a name.")
                 else:
-                    ui.open_item("su_mat", db.scalar(
-                        "INSERT INTO raw_materials (name, unit, stock_qty, reorder_level, type_id, category_id, substrate_id, "
-                        "thickness, length, width) VALUES (:n, :u, :q, :r, :t, :c, :s, :th, :ln, :wd) RETURNING id",
-                        n=name.strip(), u=unit.strip() or "pcs", q=stock, r=reorder, t=tid, c=cid, s=sid, th=th, ln=ln, wd=wd))
+                    ui.open_item("su_mat", services.create_material(
+                        name.strip(), unit.strip() or "pcs", stock, reorder, tid, cid, sid, th, ln, wd, by=user["id"]))
                     live.release()
                     st.rerun()
 
@@ -253,6 +258,9 @@ def materials_area():
                        "substrate_id=:s, thickness=:th, length=:ln, width=:wd WHERE id=:i",
                        n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, t=tid, c=cid, s=sid,
                        th=th, ln=ln, wd=wd, i=int(mat_id))
+                audit.record("material.edit", "material", int(mat_id), {"before": {"name": row["name"], "unit": row["unit"], "reorder_level": float(row["reorder_level"]),
+                                                                                   "active": bool(row["active"])},
+                                                                         "after": {"name": name.strip(), "unit": unit.strip() or "pcs", "reorder_level": reorder, "active": active}})
                 st.rerun()
 
 

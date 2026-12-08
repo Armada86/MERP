@@ -1,6 +1,7 @@
+import pandas as pd
 import streamlit as st
 
-from merp import auth, catalog, db, ui, util
+from merp import auth, catalog, db, services, ui, util
 
 user = auth.current_user()
 st.title("Materials")
@@ -21,8 +22,17 @@ def stock(r):
 
 
 def level(r):
+    if float(r["stock_qty"]) < 0:
+        return '<span class="chip chip-blocked">Below zero</span>'
     return ('<span class="chip chip-blocked">Low stock</span>' if r["low_stock"]
             else '<span class="chip chip-completed">OK</span>')
+
+
+if user["role"] == "admin":
+    bad = services.stock_mismatches()
+    if not bad.empty:
+        st.warning("The stock of " + ", ".join(bad["name"].head(5)) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")
+                   + " does not match its stock history: someone changed the number outside MERP. Open the material and adjust it with a reason to bring them together.")
 
 
 shown = mats
@@ -50,7 +60,7 @@ if mat_id is not None:
     ui.detail_header("mat", f"{row['name']}", f"{catalog.describe(row['type_name'], util.nn(row['category_name']), util.nn(row['substrate_name']))}"
                      f"{(' · ' + catalog.dims(row)) if catalog.dims(row) else ''} · {float(row['stock_qty']):g} {row['unit']} in stock",
                      edit_area="Materials", item_id=mat_id)
-    tab_used, tab_adj = st.tabs(["Used by tasks", "Adjust stock"])
+    tab_used, tab_adj, tab_hist = st.tabs(["Used by tasks", "Adjust stock", "History"])
 
     with tab_used:
         used = db.df("""
@@ -73,9 +83,31 @@ if mat_id is not None:
     with tab_adj:
         with st.form(f"adjust_{mat_id}"):
             delta = st.number_input("Change (positive to receive, negative to issue)", step=1.0, format="%.3f")
+            note = st.text_input("Reason or reference", placeholder="Delivery note 4471, stock count, scrapped sheet ...",
+                                 help="Required. It is kept with the change in the History tab.")
             if st.form_submit_button("Update stock", type="primary"):
-                if delta == 0:
-                    st.error("Enter an amount other than zero.")
-                else:
-                    db.run("UPDATE raw_materials SET stock_qty = stock_qty + :d WHERE id = :i", d=delta, i=int(mat_id))
+                try:
+                    services.adjust_stock(int(mat_id), float(delta), note, user["id"])
                     st.rerun()
+                except ValueError as ex:
+                    st.error(str(ex))
+
+    with tab_hist:
+        hist = db.df("""
+            SELECT s.created_at, s.kind, s.qty, s.note, e.full_name AS who, j.job_number, t.name AS task
+            FROM stock_movements s LEFT JOIN employees e ON e.id = s.created_by
+                 LEFT JOIN tasks t ON t.id = s.task_id LEFT JOIN jobs j ON j.id = t.job_id
+            WHERE s.material_id = :m ORDER BY s.created_at DESC, s.id DESC LIMIT 300""", m=int(mat_id))
+        if hist.empty:
+            ui.empty_state("No stock changes yet", "Every receipt, issue and task that used this material is listed here.")
+        else:
+            kinds = {"opening": "Opening stock", "receipt": "Received", "issue": "Issued", "adjustment": "Adjusted",
+                     "task_use": "Used by a task", "task_reopen": "Put back (task reopened or deleted)"}
+            st.dataframe(pd.DataFrame({
+                "When": hist["created_at"].map(lambda t: util.local(t).strftime("%Y-%m-%d %H:%M")),
+                "What": hist["kind"].map(kinds), "Change": hist["qty"].astype(float),
+                "Job": hist["job_number"].fillna(""), "Task": hist["task"].fillna(""),
+                "By": hist["who"].fillna(""), "Reason": hist["note"].fillna("")}),
+                hide_index=True, width="stretch", column_config={"Change": st.column_config.NumberColumn(format="%+.3f")})
+            if len(hist) == 300:
+                st.caption("The latest 300 changes.")

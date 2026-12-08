@@ -1,0 +1,4 @@
+# Only real mistakes (unused names, undefined names, bad comparisons); the code is not reformatted.
+line-length = 160
+[lint]
+select = ["F", "E9", "B006", "B008"]
