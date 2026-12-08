@@ -127,14 +127,33 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
   expected hours the needle is in the green, close to them in the orange, over them in the red (the needle stops at the end of the dial). With no expected
   hours the dial is grey. The dial is an image made in `ui.gauge_row` (`st.html` removes inline SVG).
 - **How it is counted:** *clock hours* are the time on the task clocks (`worked_seconds`, plus the run in progress, so a running task is counted up to
-  the moment the page was drawn). *Man-hours* = clock hours x the people **assigned** to the task now (nobody assigned counts as one person). The app
-  does not record who was at the machine when, so a person added to a task later counts for the whole time of that task.
+  the moment the page was drawn). *Man-hours* add up the time **each person was on the task's clock** (see Time tracking below). Time counted before
+  people clocked themselves is kept as it was (clock hours x the people assigned) in `tasks.legacy_seconds`. Opening a job shows **who worked on it**, per person.
 - **Material consumption** (second tab): for every material used in a **finished** task, the **expected** quantity (what was planned on the tasks), the
   quantity **used** (what was written down when the task was finished, material an operator added by hand included), the difference and a bar that is full
   at 150% of the expected quantity (tick = 100%; green within, orange above 80%, red over). Two tiles count the materials used and those over expected.
   Tapping a material shows a dial for it and the finished tasks behind it, task by task. Quantities are per material in its own unit, so there is no
   total over all materials. Tasks that are not finished yet are left out, because their used quantity does not exist yet.
+- **Excel and CSV** buttons under the job list, the job's tasks and the material table (`merp/export.py`). Text that starts with `=`, `+`, `-`, `@` is written
+  as text so a spreadsheet never runs it as a formula; times are Toronto time; the CSV has a byte-order mark so Excel shows accents correctly.
 - Code: `views/reports.py`; it only reads, nothing is changed by looking at it.
+
+## Time tracking (each person clocks themselves)
+A task is running exactly while at least one person is **on its clock** (`time_entries`: task, person, start, end). In **My work** a person taps **Start/Resume**,
+**Join** a task that is already running (only people assigned to it), **Stop my time** (others stay on it) or **Pause** (when alone). A person is on **one task at a
+time**: starting another takes them off the first, and the app says so (the first task pauses if nobody is left). **Jobs & tasks > Start** (supervisor) puts everybody
+assigned on the clock, or one unnamed person when nobody is assigned. Finishing, reporting a problem, resetting or cancelling takes everybody off. Switching off or deleting
+an account takes the person off the clock; their hours stay (as *Not named* after a delete). A person left on the clock for 12 hours raises a notification.
+
+## Notifications (administrators and supervisors, in the app only)
+**Work > Notifications** (the menu shows how many are not read): a task reported as blocked, a task that became late, stock that ran low or went below zero, a person left
+on a clock for over 12 hours. Written when the event happens (blocked, stock) or by a check that runs at most once a minute while an office page is open (late, long run).
+Each event is told once (`dedupe_key`); read marks are per person; the last 30 days are shown. Code: `merp/notifications.py`, `views/notifications.py`.
+
+## Database changes (migrations)
+`merp/schema.sql` is the baseline (safe to run again). Later changes are numbered files in `merp/migrations/` (`002_time_entries.sql`, ...) run **once each, in order, in one
+transaction** at start-up (under an advisory lock, so two servers starting together do not collide) and remembered in `schema_migrations`. **Take a backup before the first
+start with a new migration.** Add a change as the next number; never edit one that has run.
 
 ## Speed (why opening a job was slow)
 Every tap on a Streamlit page runs the whole script again, and each database read is a round trip to Neon. Opening a job used to run the script **twice** (the tap, then a `st.rerun()` to show the job) with about a dozen reads each time.
@@ -192,6 +211,7 @@ TEST_DATABASE_URL=postgresql://localhost/merp_test python -m pytest -q
 ruff check app.py merp views tests tools
 ```
 `tests/test_services.py` (stock ledger, reopen, deletes, job and task rules, audit log, time zone), `tests/test_auth.py` (sessions checked every time, lockouts, setup),
+`tests/test_time.py` (per-person clock, man-hours), `tests/test_notifications.py`, `tests/test_export.py`, `tests/test_migrations.py`,
 `tests/test_pages.py` (every page opens for each role, the sign-in page, a switched-off account, with Streamlit's `AppTest`). Without `TEST_DATABASE_URL` the database tests are
 skipped. `.github/workflows/ci.yml` runs the same on every pull request against a PostgreSQL service. `requirements.txt` holds version ranges because the page CSS reaches into
 Streamlit's own markup: try a new Streamlit version in a copy before raising the upper limit. The font (Archivo, SIL Open Font License) is served from `static/fonts`
@@ -210,6 +230,6 @@ same `[database]` block in the app's Secrets.
 
 ## Layout
 - `app.py` – login + role-based navigation
-- `merp/` – `db.py` (connection), `auth.py`, `services.py` (business logic), `schema.sql`
+- `merp/` – `db.py` (connection, migrations), `auth.py`, `services.py` (business logic), `notifications.py`, `export.py`, `schema.sql`, `migrations/`
 - `tests/` – pytest suite; `static/fonts/` – the font; `merp/audit.py` – the audit log
 - `views/` – one file per page (`accounts.py`: the admin's account control; `merp/shop_layout_ui.py`: the shop plan editor, drawn by Setups)
