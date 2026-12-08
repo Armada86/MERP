@@ -11,7 +11,7 @@ from html import escape
 import pandas as pd
 import streamlit as st
 
-from . import live, util
+from . import export, live, util
 
 STATUS_LABEL = {
     "pending": "Not started", "in_progress": "In progress", "paused": "Paused", "blocked": "Blocked",
@@ -761,6 +761,15 @@ def bottom_nav(pages: list) -> None:
                 "var b=document.querySelector('[data-testid=\"stExpandSidebarButton\"]')"
                 "||document.querySelector('[data-testid=\"stSidebarCollapsedControl\"] button');if(b)b.click();});}</script>",
                 unsafe_allow_javascript=True)
+
+
+def export_buttons(df: pd.DataFrame, name: str, key: str, sheet: str = "Report") -> None:
+    """Two download buttons (Excel and CSV) for a table. Downloading does not rerun the page."""
+    a, b, _ = st.columns([1, 1, 3])
+    a.download_button("Excel", export.xlsx_bytes(df, sheet), export.filename(name, "xlsx"), icon=":material/download:", key=f"{key}_xlsx", width="stretch",
+                      mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", on_click="ignore")
+    b.download_button("CSV", export.csv_bytes(df), export.filename(name, "csv"), icon=":material/download:", key=f"{key}_csv", width="stretch",
+                      mime="text/csv", on_click="ignore")
 
 
 def short_stock_message(short) -> str:

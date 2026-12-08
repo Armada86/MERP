@@ -31,10 +31,14 @@ def _database_url() -> str:
 READ_TTL = 5      # seconds; opening a page runs the script twice (a click, then the page itself), the second run reuses the reads
 
 
+def _freeze(v):
+    return tuple(v) if isinstance(v, list) else v         # a list in a query (ANY(:ids)) has to be hashable to be part of the cache key
+
+
 @st.cache_data(ttl=READ_TTL, show_spinner=False)
 def _cached_df(sql: str, params: tuple) -> pd.DataFrame:
     with get_engine().connect() as conn:
-        return pd.read_sql(text(sql), conn, params=dict(params))
+        return pd.read_sql(text(sql), conn, params={k: list(v) if isinstance(v, tuple) else v for k, v in params})
 
 
 @st.cache_resource(show_spinner="Connecting to database…")
@@ -49,8 +53,29 @@ def get_engine():
             _cached_df.clear()
     schema = (Path(__file__).parent / "schema.sql").read_text()
     with engine.begin() as conn:
+        conn.exec_driver_sql(f"SELECT pg_advisory_xact_lock({INIT_LOCK})")      # two copies of the app starting together set up one after the other
         conn.exec_driver_sql(schema)
+        apply_migrations(conn)
     return engine
+
+
+INIT_LOCK = 727002
+MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+
+
+def apply_migrations(conn, directory: Path = MIGRATIONS_DIR) -> list[str]:
+    """Run every NNN_name.sql of the folder that has not run yet, in order, once each (recorded in schema_migrations), in the caller's transaction:
+    a migration that fails undoes itself and the app does not start on a half-changed database. schema.sql is the baseline (safe to run again at
+    every start); every change after it is a new numbered file here, never an edit of one that has run. Returns the names that ran."""
+    conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+    done = {r[0] for r in conn.exec_driver_sql("SELECT name FROM schema_migrations")}
+    ran = []
+    for f in sorted(directory.glob("[0-9][0-9][0-9]_*.sql")):
+        if f.name not in done:
+            conn.exec_driver_sql(f.read_text())
+            conn.execute(text("INSERT INTO schema_migrations (name) VALUES (:n)"), {"n": f.name})
+            ran.append(f.name)
+    return ran
 
 
 def df_fresh(sql: str, **params) -> pd.DataFrame:
@@ -63,7 +88,7 @@ def df(sql: str, **params) -> pd.DataFrame:
     """A read. Reused for a few seconds (and dropped by any write), except where the query uses now(), which must stay exact (timers)."""
     if "now()" in sql.lower():
         return df_fresh(sql, **params)
-    return _cached_df(sql, tuple(sorted(params.items()))).copy()
+    return _cached_df(sql, tuple(sorted((k, _freeze(v)) for k, v in params.items()))).copy()
 
 
 def run(sql: str, **params) -> None:

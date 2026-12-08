@@ -1,9 +1,10 @@
+import logging
 import time
 
 import streamlit as st
 from PIL import Image
 
-from merp import auth, live, ui
+from merp import auth, live, notifications, ui, util
 
 st.set_page_config(page_title="MERP", page_icon=Image.open("assets/favicon.png"), layout="wide")
 ui.inject()
@@ -25,11 +26,19 @@ PAGES = {
     "accounts": st.Page("views/accounts.py", title="Accounts", icon=":material/manage_accounts:"),
     "audit": st.Page("views/audit.py", title="Audit log", icon=":material/history:"),
 }
+if user["role"] in notifications.OFFICE:
+    try:
+        notifications.sync_throttled(str(util.today()))      # tasks that became late, people left on a clock (at most once a minute)
+    except Exception:
+        logging.getLogger("merp").exception("The notifications could not be updated")
+    unread = notifications.unread_count(user["id"])
+    PAGES["notifications"] = st.Page("views/notifications.py", title="Notifications" + (f" ({unread})" if unread else ""),
+                                     icon=":material/notifications:", url_path="notifications")
 # The menu has two groups: what you do all day, and the reference lists behind it.
 MENU = {
-    "admin": {"Work": ["overview", "jobs", "my_tasks"],
+    "admin": {"Work": ["overview", "jobs", "my_tasks", "notifications"],
               "Reference": ["employees", "departments", "materials", "reports", "setups", "accounts", "audit"]},
-    "supervisor": {"Work": ["overview", "jobs", "my_tasks"],
+    "supervisor": {"Work": ["overview", "jobs", "my_tasks", "notifications"],
                    "Reference": ["employees", "departments", "materials", "reports"]},
     "operator": {"": ["my_tasks"]},
 }
