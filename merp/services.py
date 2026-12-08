@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import text
 
-from . import audit, db, util
+from . import audit, db, notifications, util
 
 TASK_STATUSES = ["pending", "in_progress", "paused", "blocked", "completed"]
 
@@ -17,8 +17,16 @@ def move_stock(conn, material_id: int, qty: float, kind: str, *, task_id: int | 
     if qty != 0:
         conn.execute(text("INSERT INTO stock_movements (material_id, qty, kind, task_id, note, created_by) "
                           "VALUES (:m, :q, :k, :t, :n, :b)"), {"m": material_id, "q": qty, "k": kind, "t": task_id, "n": note or None, "b": by})
-    return float(conn.execute(text("UPDATE raw_materials SET stock_qty = stock_qty + :q WHERE id = :m RETURNING stock_qty"),
-                              {"q": qty, "m": material_id}).scalar())
+    row = conn.execute(text("UPDATE raw_materials SET stock_qty = stock_qty + :q WHERE id = :m RETURNING stock_qty, reorder_level, name, unit"),
+                       {"q": qty, "m": material_id}).first()
+    new, reorder = round(float(row[0]), 3), float(row[1])
+    old = round(new - qty, 3)
+    if qty < 0 and old >= 0 > new:
+        notifications.notify(conn, "negative_stock", f"Stock below zero: {row[2]}", f"Now {new:g} {row[3]}. The count is probably out of date: check it.",
+                             material_id=material_id)
+    elif qty < 0 and old > reorder >= new:
+        notifications.notify(conn, "low_stock", f"Low stock: {row[2]}", f"{new:g} {row[3]} left (reorder at {reorder:g}).", material_id=material_id)
+    return new
 
 
 def adjust_stock(material_id: int, delta: float, note: str, by: int | None) -> float:
@@ -49,6 +57,14 @@ def stock_mismatches():
     return db.df_fresh("""SELECT m.id, m.name, m.unit, m.stock_qty, COALESCE(SUM(s.qty), 0) AS ledger_qty
                           FROM raw_materials m LEFT JOIN stock_movements s ON s.material_id = m.id
                           GROUP BY m.id HAVING m.stock_qty <> COALESCE(SUM(s.qty), 0) ORDER BY m.name""")
+
+
+# Man-hours of a task (SQL expression, alias t = tasks): the time each person was on its clock (a running entry counts up to now), plus the time counted
+# before people clocked themselves, kept as it was counted then (clock time x the people assigned, frozen in tasks.legacy_seconds).
+MAN_HOURS_SQL = """(
+    (t.legacy_seconds::float8 / 3600) * GREATEST(1, (SELECT COUNT(*) FROM task_assignments a WHERE a.task_id = t.id))
+    + COALESCE((SELECT SUM(EXTRACT(EPOCH FROM COALESCE(e.ended_at, now()) - e.started_at)) FROM time_entries e WHERE e.task_id = t.id), 0)::float8 / 3600
+)"""
 
 
 @dataclass
@@ -242,9 +258,91 @@ _STOP_CLOCK = ("worked_seconds = worked_seconds + CASE WHEN run_started_at IS NO
                "THEN ROUND(EXTRACT(EPOCH FROM now() - run_started_at))::int ELSE 0 END")
 
 
-def set_task_status(task_id: int, status: str) -> bool:
+# ---- per-person time: a task runs exactly while somebody is on its clock (an open row of time_entries), and a person is on one task at a time ----
+def _close_entries(conn, *, task_id: int | None = None, employee_id: int | None = None) -> list[int]:
+    """Take people off the clock: every open entry of a task, or of a person. Returns the tasks that lost somebody."""
+    assert task_id is not None or employee_id is not None
+    rows = conn.execute(text("UPDATE time_entries SET ended_at = now() WHERE ended_at IS NULL "
+                             "AND (CAST(:t AS int) IS NULL OR task_id = :t) AND (CAST(:e AS int) IS NULL OR employee_id = :e) RETURNING task_id"),
+                        {"t": task_id, "e": employee_id}).all()
+    return sorted({r[0] for r in rows})
+
+
+def _pause_if_idle(conn, task_id: int) -> str | None:
+    """A task with nobody left on its clock stops: paused, clock stopped. Returns its name if it was paused."""
+    if conn.execute(text("SELECT 1 FROM time_entries WHERE task_id = :t AND ended_at IS NULL LIMIT 1"), {"t": task_id}).scalar():
+        return None
+    row = conn.execute(text(f"UPDATE tasks SET {_STOP_CLOCK}, run_started_at = NULL, status = 'paused' "
+                            "WHERE id = :t AND status = 'in_progress' RETURNING job_id, name"), {"t": task_id}).first()
+    if row is None:
+        return None
+    refresh_job_status(conn, row[0])
+    return row[1]
+
+
+def _put_on_clock(conn, task_id: int, employee_id: int | None) -> list[str]:
+    """Put a person (None: an unnamed person) on a task's clock. Their entry on another task ends there (and that task is paused if they were the
+    only one). Returns the names of the tasks they were taken off."""
+    if employee_id is None:
+        conn.execute(text("INSERT INTO time_entries (task_id, employee_id) SELECT :t, NULL "
+                          "WHERE NOT EXISTS (SELECT 1 FROM time_entries WHERE task_id = :t AND employee_id IS NULL AND ended_at IS NULL)"), {"t": task_id})
+        return []
+    if conn.execute(text("SELECT 1 FROM time_entries WHERE task_id = :t AND employee_id = :e AND ended_at IS NULL"), {"t": task_id, "e": employee_id}).scalar():
+        return []
+    left = [t for t in _close_entries(conn, employee_id=employee_id) if t != task_id]
+    names = [conn.execute(text("SELECT name FROM tasks WHERE id = :t"), {"t": t}).scalar() for t in left]
+    for t in left:
+        _pause_if_idle(conn, t)
+    conn.execute(text("INSERT INTO time_entries (task_id, employee_id) VALUES (:t, :e)"), {"t": task_id, "e": employee_id})
+    return names
+
+
+def clock_in(task_id: int, employee_id: int) -> dict:
+    """A person starts the work on a task, or joins it if somebody else already started it (only people assigned to it can join).
+    Returns {"result": "started" | "joined" | "waiting" | "refused", "left": [names of the tasks they were taken off]}."""
+    status = db.scalar("SELECT status FROM tasks WHERE id = :t", t=task_id)
+    if status == "in_progress":
+        with db.get_engine().begin() as conn:
+            if not conn.execute(text("SELECT 1 FROM task_assignments WHERE task_id = :t AND employee_id = :e"), {"t": task_id, "e": employee_id}).scalar():
+                return {"result": "refused", "left": []}
+            return {"result": "joined", "left": _put_on_clock(conn, task_id, employee_id)}
+    if status in (None, "completed"):
+        return {"result": "refused", "left": []}
+    left: list[str] = []
+    ok = set_task_status(task_id, "in_progress", by=employee_id, _left=left)
+    return {"result": "started" if ok else ("waiting" if waiting_on(task_id) else "refused"), "left": left}
+
+
+def clock_out(task_id: int, employee_id: int) -> bool:
+    """A person stops their own time on a task. The task is paused if they were the last one on its clock. False if they were not on it."""
+    with db.get_engine().begin() as conn:
+        if not _close_entries(conn, task_id=task_id, employee_id=employee_id):
+            return False
+        _pause_if_idle(conn, task_id)
+    return True
+
+
+def stop_work_of(employee_id: int) -> None:
+    """A person leaves (switched off or deleted): take them off every clock, and pause the tasks that had nobody else."""
+    with db.get_engine().begin() as conn:
+        for t in _close_entries(conn, employee_id=employee_id):
+            _pause_if_idle(conn, t)
+
+
+def on_the_clock(task_ids) -> dict[int, list[str]]:
+    """{task id: names of the people on its clock right now} (an unnamed person shows as 'Someone')."""
+    d = db.df_fresh("SELECT e.task_id, COALESCE(p.full_name, 'Someone') AS who FROM time_entries e LEFT JOIN employees p ON p.id = e.employee_id "
+                    "WHERE e.ended_at IS NULL AND e.task_id = ANY(:ids) ORDER BY e.started_at", ids=[int(i) for i in task_ids])
+    out: dict[int, list[str]] = {}
+    for r in d.itertuples():
+        out.setdefault(int(r.task_id), []).append(r.who)
+    return out
+
+
+def set_task_status(task_id: int, status: str, by: int | None = None, crew: bool = False, _left: list | None = None) -> bool:
     """Start / resume (in_progress), pause, or flag as blocked. The clock runs only while in_progress.
-    Starting is refused (returns False) while a prerequisite task is unfinished.
+    Starting is refused (returns False) while a prerequisite task is unfinished. Starting puts `by` on the task's clock (or, with crew=True or no `by`,
+    everybody assigned to the task; an unnamed person if nobody is); every other status takes everybody off the clock.
     Use complete_task() for completion (handles stock) and reset_task() to cancel."""
     assert status in ("pending", "in_progress", "paused", "blocked")
     with db.get_engine().begin() as conn:
@@ -258,6 +356,21 @@ def set_task_status(task_id: int, status: str) -> bool:
               AND (:s <> 'in_progress' OR NOT {_WAITING}) RETURNING job_id"""),
             {"s": status, "t": task_id}).scalar()
         if job_id:
+            if status == "in_progress":
+                if by is not None and not crew:
+                    people = [by]
+                else:
+                    people = [r[0] for r in conn.execute(text("SELECT employee_id FROM task_assignments WHERE task_id = :t ORDER BY employee_id"), {"t": task_id})] or [None]
+                for p in people:
+                    names = _put_on_clock(conn, task_id, p)
+                    if _left is not None:
+                        _left.extend(names)
+            else:
+                _close_entries(conn, task_id=task_id)
+            if status == "blocked":
+                info = conn.execute(text("SELECT t.name, j.job_number, j.id FROM tasks t JOIN jobs j ON j.id = t.job_id WHERE t.id = :t"), {"t": task_id}).first()
+                notifications.notify(conn, "blocked", f"Blocked: {info[0]} ({info[1] or 'job'})", "A problem was reported on this task. The timer stopped.",
+                                     job_id=info[2], task_id=task_id)
             refresh_job_status(conn, job_id)
     return job_id is not None
 
@@ -270,6 +383,7 @@ def cancel_job(job_id: int) -> None:
             UPDATE tasks SET {_STOP_CLOCK}, run_started_at = NULL,
                              status = CASE WHEN status = 'in_progress' THEN 'paused' ELSE status END
             WHERE job_id = :j AND run_started_at IS NOT NULL"""), {"j": job_id})
+        conn.execute(text("UPDATE time_entries SET ended_at = now() WHERE ended_at IS NULL AND task_id IN (SELECT id FROM tasks WHERE job_id = :j)"), {"j": job_id})
         conn.execute(text("UPDATE jobs SET status = 'cancelled' WHERE id = :j"), {"j": job_id})
         audit.record("job.cancel", "job", job_id, conn=conn)
 
@@ -278,10 +392,11 @@ def reset_task(task_id: int) -> None:
     """Cancel the work done so far: back to 'not started' with the clock at zero."""
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
-            UPDATE tasks SET status = 'pending', worked_seconds = 0, run_started_at = NULL,
+            UPDATE tasks SET status = 'pending', worked_seconds = 0, legacy_seconds = 0, run_started_at = NULL,
                              started_at = NULL, completed_at = NULL
             WHERE id = :t AND status <> 'completed' RETURNING job_id"""), {"t": task_id}).scalar()
         if job_id:
+            conn.execute(text("DELETE FROM time_entries WHERE task_id = :t"), {"t": task_id})
             refresh_job_status(conn, job_id)
 
 
@@ -360,6 +475,7 @@ def complete_task(task_id: int, usage: dict[int, float], by: int | None = None) 
             WHERE id = :t AND status <> 'completed' AND (started_at IS NOT NULL OR NOT """ + _WAITING + """) RETURNING job_id"""), {"t": task_id, "by": by}).scalar()
         if job_id is None:
             return None
+        _close_entries(conn, task_id=task_id)
         for tm_id, qty in usage.items():
             mid = conn.execute(text(
                 "UPDATE task_materials SET qty_used = :q WHERE id = :i AND task_id = :t "

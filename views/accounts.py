@@ -10,7 +10,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, db, live, ui, util
+from merp import audit, auth, db, live, services, ui, util
 
 user = auth.current_user()
 if user["role"] != "admin":
@@ -136,6 +136,7 @@ with left:
                      help="You cannot switch yourself off." if mine else "It cannot sign in any more (its tasks and history stay)."):
             db.run("UPDATE employees SET active = FALSE WHERE id = :i", i=int(pick))
             auth.revoke_sessions(int(pick))
+            services.stop_work_of(int(pick))
             audit.record("account.switch_off", "account", int(pick), {"username": u["username"]})
             ss["acc_msg"] = f"{u['username']} was switched off and signed out everywhere."
             live.release()
@@ -210,6 +211,7 @@ with right:
                    + "? This cannot be undone. To keep the history, switch the account off instead.", icon=":material/warning:")
         c1, c2 = st.columns(2)
         if c1.button("Yes, delete it", key="acc_delete_yes", type="primary", width="stretch"):
+            services.stop_work_of(int(pick))
             db.run("DELETE FROM employees WHERE id = :i", i=int(pick))
             audit.record("account.delete", "account", int(pick), {"username": u["username"], "name": u["full_name"], "assignments": n})
             ss.pop("acc_confirm_delete", None)

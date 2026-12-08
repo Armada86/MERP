@@ -48,7 +48,7 @@ def signed_in(page: str, user_id: int, token=None) -> AppTest:
     return at
 
 
-ALL_PAGES = ["overview", "jobs", "my_tasks", "employees", "departments", "materials", "reports"]
+ALL_PAGES = ["overview", "jobs", "my_tasks", "employees", "departments", "materials", "reports", "notifications"]
 ADMIN_ONLY = ["setups", "accounts", "audit"]
 
 
@@ -209,3 +209,64 @@ def test_the_first_administrator_needs_the_setup_code_when_one_is_set(monkeypatc
     assert any("setup code" in e.value.lower() for e in at.error)
     fill("open-sesame")
     assert db.scalar("SELECT COUNT(*) FROM employees") == 1
+
+
+# ---------------------------------------------------------------- per-person time, notifications, exports
+def test_notifications_page_refuses_an_operator_and_lists_what_happened_for_the_office(shop):
+    at = signed_in("views/notifications.py", shop["operator"]).run()
+    assert not at.exception and at.error and "administrators and supervisors" in at.error[0].value
+    from merp import notifications, util
+    db.run("UPDATE tasks SET due_date = CURRENT_DATE - 3 WHERE id = :t", t=shop["tasks"][1])        # the running one is late too
+    notifications.sync(util.today())                       # (paint going below zero is already in)
+    at = signed_in("views/notifications.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any(x.label == "Open material" for x in at.button)          # the paint that went below zero
+    assert any(x.label == "Open job" for x in at.button)               # the late task
+    assert any(b.label == "Mark all as read" and not b.disabled for b in at.button)
+    at.button(key="notif_all").click().run()
+    assert not at.exception
+    assert notifications.unread_count(shop["admin"]) == 0
+
+
+def test_opening_the_app_as_office_writes_the_late_notice_once_and_an_operator_writes_none(shop):
+    import streamlit as st
+    st.cache_data.clear()                                  # (the check runs at most once a minute per server: forget an earlier test's run)
+    op = signed_in("app.py", shop["operator"], token="tok-n2").run()
+    assert not op.exception, [e.value for e in op.exception]
+    assert db.scalar("SELECT COUNT(*) FROM notifications WHERE kind = 'late'") == 0          # only the office's pages look for late tasks
+    db.run("UPDATE tasks SET due_date = CURRENT_DATE - 3 WHERE id = :t", t=shop["tasks"][1])        # the running one is late (the finished one is not news)
+    for _ in range(2):
+        boss = signed_in("app.py", shop["admin"], token="tok-n1").run()
+        assert not boss.exception, [e.value for e in boss.exception]
+    assert db.scalar("SELECT COUNT(*) FROM notifications WHERE kind = 'late'") == 1
+
+
+def test_an_operator_on_the_clock_can_stop_their_own_time_and_pause_when_alone(shop):
+    b = shop["tasks"][1]
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("On the clock" in c.value for c in at.markdown) or any("On the clock" in c.value for c in at.caption)
+    assert "pause_" + str(b) in [x.key for x in at.button]
+
+
+def test_two_people_on_a_task_each_see_join_and_stop_my_time(shop):
+    dept = db.scalar("SELECT department_id FROM employees WHERE id = :i", i=shop["operator"])
+    other = f.employee("olga", "operator", dept=dept)
+    b = shop["tasks"][1]
+    db.run("INSERT INTO task_assignments (task_id, employee_id) VALUES (:t, :e) ON CONFLICT DO NOTHING", t=b, e=other)
+    at = signed_in("views/my_tasks.py", other, token="tok-olga").run()
+    assert not at.exception, [e.value for e in at.exception]
+    keys = [x.key for x in at.button]
+    assert f"join_{b}" in keys and f"stop_{b}" not in keys and f"pause_{b}" not in keys            # not on the clock yet: can join, nothing to stop
+    at.button(key=f"join_{b}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert db.scalar("SELECT COUNT(*) FROM time_entries WHERE task_id = :t AND ended_at IS NULL", t=b) == 2
+    assert f"stop_{b}" in [x.key for x in at.button] and f"join_{b}" not in [x.key for x in at.button]
+    at.button(key=f"stop_{b}").click().run()
+    assert db.scalar("SELECT COUNT(*) FROM time_entries WHERE task_id = :t AND ended_at IS NULL", t=b) == 1
+
+
+def test_the_reports_page_has_downloads_and_the_per_person_table(shop):
+    at = signed_in("views/reports.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error

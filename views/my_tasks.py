@@ -12,6 +12,7 @@ tasks = db.df("""
            d.name AS department, t.status, t.start_date, t.due_date, t.estimated_hours,
            (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
            (t.run_started_at IS NOT NULL) AS running,
+           EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = t.id AND e.employee_id = :uid AND e.ended_at IS NULL) AS me_on,
            EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid) AS mine,
            (SELECT string_agg(e.full_name, ', ') FROM task_assignments a
               JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id) AS team,
@@ -30,6 +31,12 @@ tasks = db.df("""
              t.due_date NULLS LAST, j.id, t.sequence""",
     uid=user["id"], dept=user["department_id"])
 catalog = db.df("SELECT id, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
+# the materials of all the tasks on the page and who is on each clock: one query each (it used to be one per task)
+task_ids = [int(i) for i in tasks["id"]]
+tm_all = db.df("""SELECT tm.task_id, tm.id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
+                  FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
+                  WHERE tm.task_id = ANY(:ids) ORDER BY m.name""", ids=task_ids)
+clock = services.on_the_clock(task_ids)
 
 is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
 mine = tasks[is_mine]
@@ -53,8 +60,18 @@ def _claim(task_id: int) -> None:
 
 
 def _start(task_id: int) -> None:
-    if not services.set_task_status(task_id, "in_progress"):
+    res = services.clock_in(task_id, user["id"])
+    if res["result"] == "waiting":
         _flash("A task before this one is not finished yet.")
+    elif res["result"] == "refused":
+        _flash("You cannot start this task now: it may be finished, or you are not assigned to it.")
+    if res["left"]:
+        st.session_state["_flash_warn"] = ("You can be on one task at a time, so " + ", ".join(f"“{n}”" for n in res["left"])
+                                           + " was taken off your clock.")
+
+
+def _stop_my_time(task_id: int) -> None:
+    services.clock_out(task_id, user["id"])
 
 
 def _finish(task_id: int, tm_ids: list, label: str) -> None:
@@ -109,9 +126,8 @@ def card(t, is_queue: bool):
     team = f" · With {ui.e(team_txt)}" if team_txt else ""
     kind = "queue" if is_queue else t.status
     waiting = list(t.waiting_on)
-    tm = db.df("""SELECT tm.id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
-                  FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
-                  WHERE tm.task_id = :t ORDER BY m.name""", t=t.id)
+    tm = tm_all[tm_all["task_id"] == t.id]
+    on_clock = clock.get(int(t.id), [])
 
     with st.container(key=f"ticket-{kind}-{t.id}"):
         mats = "".join(
@@ -125,6 +141,7 @@ def card(t, is_queue: bool):
             f'<div>{urgent} {"" if is_queue else ui.chip(t.status)}</div></div>'
             f'<div class="t-name">{ui.e(t.name)}</div>'
             f'<div class="t-meta">{ui.e(t.department)} · {due}{prio}{team}</div>'
+            + (f'<div class="t-meta"><b>On the clock:</b> {ui.e(", ".join(on_clock))}</div>' if on_clock else "")
             + (f'<p class="t-wait"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</p>' if waiting else "")
             + (f'<p>{ui.e(desc_txt)}</p>' if desc_txt else "")
             + (f'<ul class="t-mats">{mats}</ul>' if mats else ""),
@@ -142,10 +159,15 @@ def card(t, is_queue: bool):
         if t.status in ("pending", "paused", "blocked"):
             cols[0].button("Resume" if t.status == "paused" else "Start", key=f"start_{t.id}", type="primary",
                            icon=":material/play_arrow:", width="stretch", disabled=bool(waiting), on_click=_start, args=(t.id,))
-        if t.status == "in_progress" and cols[0].button(
-                "Pause", key=f"pause_{t.id}", icon=":material/pause:", width="stretch"):
+        elif t.status == "in_progress" and not t.me_on:       # somebody else started it: join the work (your own time is counted from now)
+            cols[0].button("Join", key=f"join_{t.id}", type="primary", icon=":material/group_add:", width="stretch",
+                           help="Others are on this task. Join to count your own time.", on_click=_start, args=(t.id,))
+        elif t.status == "in_progress" and len(on_clock) > 1:  # others stay on it: only your time stops
+            cols[0].button("Stop my time", key=f"stop_{t.id}", icon=":material/person_remove:", width="stretch",
+                           help="The task keeps running for the others.", on_click=_stop_my_time, args=(t.id,))
+        elif t.status == "in_progress" and cols[0].button("Pause", key=f"pause_{t.id}", icon=":material/pause:", width="stretch"):
             ui.confirm("Pause this task?", f"The timer for “{t.name}” will stop until you resume it.",
-                       "Yes, pause", lambda: services.set_task_status(t.id, "paused"))
+                       "Yes, pause", lambda: services.clock_out(t.id, user["id"]))
         with cols[1].popover("Finish task", icon=":material/check_circle:", width="stretch",
                              disabled=bool(waiting) and t.status == "pending", key=f"finish-{'primary' if t.status == 'in_progress' else 'plain'}-{t.id}"):
             st.caption("Confirm the material you actually used. It is taken out of stock.")

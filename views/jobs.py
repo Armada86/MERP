@@ -336,6 +336,7 @@ def tree_view():
                          WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
         FROM tasks t JOIN departments d ON d.id = t.department_id ORDER BY t.job_id, t.sequence""")
     st.html(TREE_CLICK_JS, unsafe_allow_javascript=True)
+    all_scopes = db.df("SELECT id, job_id, name, description FROM scopes ORDER BY job_id, sequence")      # one query, not one per job
     for j in jobs.to_dict("records"):
         title = " · ".join(x for x in [j["job_number"], util.nn(j["title"])] if x)
         with st.expander(title, icon=":material/account_tree:", key=f"treejob-{j['id']}"):
@@ -347,7 +348,7 @@ def tree_view():
                 st.caption("No tasks yet.")
             else:
                 by_id = {t["id"]: t for t in jt}
-                scs = db.df("SELECT id, name, description FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(j["id"])).to_dict("records")
+                scs = all_scopes[all_scopes["job_id"] == j["id"]][["id", "name", "description"]].to_dict("records")
                 known = {sc["id"] for sc in scs}
                 groups = [(sc, [t for t in jt if t["scope_id"] == sc["id"]]) for sc in scs]
                 loose = [t for t in jt if not (util.nn(t["scope_id"]) and t["scope_id"] in known)]
@@ -459,6 +460,7 @@ task_mats = db.df("""
     FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
     WHERE tm.task_id IN (SELECT id FROM tasks WHERE job_id = :j) ORDER BY m.name""", j=int(job_id))
 
+clock = services.on_the_clock(tasks["id"].tolist())       # who is on each task's clock (one query for the whole job)
 st.html(f'<p class="sec">Tasks ({len(tasks)})</p>')
 if tasks.empty:
     ui.empty_state("No tasks yet", "Use Add task to split this job into steps.")
@@ -478,6 +480,8 @@ def task_card(t):
     if hrs:
         meta.append(f"{float(hrs):g} h allocated")
     waiting = list(t["waiting_on"]) if t["status"] != "completed" else []
+    if clock.get(int(t["id"])):
+        meta.append("On the clock: " + ui.e(", ".join(clock[int(t["id"])])))
     mine = task_mats[task_mats["task_id"] == t["id"]]
     mat_line = "; ".join(f'{float(r.qty_required):g} {ui.e(r.unit)} {ui.e(r.name)}' + (" (operator)" if r.by_operator else "")
                          for r in mine.itertuples())
@@ -498,8 +502,8 @@ def task_card(t):
             else:
                 c1.button("Resume" if t["status"] == "paused" else "Start", key=f"jstart_{t['id']}", type="primary",
                           icon=":material/play_arrow:", width="stretch", disabled=bool(waiting),
-                          help=f"Waiting for: {', '.join(waiting)}" if waiting else None,
-                          on_click=services.set_task_status, args=(int(t["id"]), "in_progress"))
+                          help=f"Waiting for: {', '.join(waiting)}" if waiting else "Puts the people assigned to the task on its clock.",
+                          on_click=services.set_task_status, args=(int(t["id"]), "in_progress"), kwargs={"crew": True})
             with c2.popover("Finish task", icon=":material/stop_circle:", width="stretch", key=f"jfin-pop-{t['id']}",
                             disabled=bool(waiting) and t["status"] == "pending"):
                 st.caption("Stops the timer and marks the task done. Confirm the material actually used; it is taken out of stock.")
