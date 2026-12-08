@@ -117,14 +117,16 @@ def test_an_administrator_unlocking_clears_the_count_and_the_password_check_stil
 
 
 # ---------------------------------------------------------------- the first administrator
-def test_the_first_administrator_is_made_once_even_if_two_people_try_together():
+def test_the_first_administrator_is_made_once_even_if_several_people_try_together():
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(2) as pool:
-        ids = list(pool.map(lambda n: auth.create_first_admin(f"Admin {n}", f"admin{n}", "long enough pw"), range(2)))
-    assert db.scalar("SELECT COUNT(*) FROM employees") == 1
-    assert sorted(i is None for i in ids) == [False, True]
+    for round_ in range(10):                                  # a race shows up only some of the time, so try it several times
+        db.run("TRUNCATE employees RESTART IDENTITY CASCADE")
+        with ThreadPoolExecutor(8) as pool:
+            ids = list(pool.map(lambda n: auth.create_first_admin(f"Admin {n}", f"admin{n}", "long enough pw"), range(8)))
+        assert db.scalar("SELECT COUNT(*) FROM employees") == 1, f"round {round_}: more than one administrator was made"
+        assert sum(i is not None for i in ids) == 1
     assert db.scalar("SELECT role FROM employees") == "admin"
-    assert db.scalar("SELECT action FROM audit_log") == "auth.setup_admin"
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'auth.setup_admin'") == 1      # (the truncate each round also clears the log: this is the last round's)
     assert auth.create_first_admin("Late", "late", "long enough pw") is None
 
 

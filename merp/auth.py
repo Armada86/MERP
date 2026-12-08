@@ -8,6 +8,7 @@ from pathlib import Path
 
 import bcrypt
 import streamlit as st
+from sqlalchemy import text
 
 from . import audit, db, util
 
@@ -145,14 +146,21 @@ def register_failure(employee_id: int) -> dict | None:
         i=employee_id, n=MAX_ATTEMPTS, cap=MAX_LOCK_MINUTES)
 
 
+_FIRST_ADMIN_LOCK = 727001      # any fixed number: whoever creates the first administrator holds it until the transaction ends
+
+
 def create_first_admin(name: str, username: str, password: str) -> int | None:
-    """The administrator of an empty installation. Only while there is no account at all: two people pressing the button together create one."""
-    new_id = db.scalar(
-        "INSERT INTO employees (full_name, username, password_hash, role) "
-        "SELECT :n, :u, :p, 'admin' WHERE NOT EXISTS (SELECT 1 FROM employees) RETURNING id",
-        n=name.strip(), u=username.strip().lower(), p=hash_password(password))
-    if new_id:
-        audit.record("auth.setup_admin", "account", new_id, {"username": username.strip().lower()}, actor={"id": new_id, "full_name": name.strip()})
+    """The administrator of an empty installation. Only while there is no account at all. The check and the insert run one person at a time
+    (an advisory lock): "insert unless an account exists" alone lets two requests at the same moment both pass the check."""
+    with db.get_engine().begin() as conn:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _FIRST_ADMIN_LOCK})
+        new_id = conn.execute(text(
+            "INSERT INTO employees (full_name, username, password_hash, role) "
+            "SELECT :n, :u, :p, 'admin' WHERE NOT EXISTS (SELECT 1 FROM employees) RETURNING id"),
+            {"n": name.strip(), "u": username.strip().lower(), "p": hash_password(password)}).scalar()
+        if new_id:
+            audit.record("auth.setup_admin", "account", new_id, {"username": username.strip().lower()},
+                         conn=conn, actor={"id": new_id, "full_name": name.strip()})
     return new_id
 
 
