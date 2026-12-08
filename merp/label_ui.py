@@ -1,10 +1,9 @@
 """Print barcode: the dialog that makes the label of a skid from a finished task, and the offer that shows up when a task has just been finished."""
-from datetime import datetime
 
 import streamlit as st
 import streamlit.components.v1 as components
 
-from merp import auth, labels, live, services, ui
+from merp import auth, labels, live, services, ui, util
 
 
 def offer(where: str) -> None:
@@ -71,7 +70,7 @@ def _dialog(task_id: int) -> None:
     with right:
         made = ss.get(k("made"))
         if made:
-            f["date"] = datetime.now().strftime("%Y-%m-%d")
+            f["date"] = util.today().strftime("%Y-%m-%d")
             html, height = labels.label_html(made["code"], f, size, int(copies))
             st.success(f"Skid {made['code']}: the label is ready. Press Print below the label.")
             components.html(html, height=height)

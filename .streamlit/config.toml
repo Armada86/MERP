@@ -15,3 +15,6 @@ primaryColor = "#FFFFFF"
 
 [client]
 toolbarMode = "minimal"
+
+[server]
+enableStaticServing = true      # serves ./static (the Archivo font) at /app/static, so the page needs nothing from Google

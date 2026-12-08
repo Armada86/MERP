@@ -53,11 +53,16 @@ def get_engine():
     return engine
 
 
+def df_fresh(sql: str, **params) -> pd.DataFrame:
+    """A read that is never kept: for security checks (who is signed in, and as what) and anything that must be exact."""
+    with get_engine().connect() as conn:
+        return pd.read_sql(text(sql), conn, params=params)
+
+
 def df(sql: str, **params) -> pd.DataFrame:
     """A read. Reused for a few seconds (and dropped by any write), except where the query uses now(), which must stay exact (timers)."""
     if "now()" in sql.lower():
-        with get_engine().connect() as conn:
-            return pd.read_sql(text(sql), conn, params=params)
+        return df_fresh(sql, **params)
     return _cached_df(sql, tuple(sorted(params.items()))).copy()
 
 
@@ -70,3 +75,10 @@ def scalar(sql: str, **params):
     """Execute (read or write with RETURNING) and return the first column of the first row."""
     with get_engine().begin() as conn:
         return conn.execute(text(sql), params).scalar()
+
+
+def one(sql: str, **params) -> dict | None:
+    """Execute (read or write with RETURNING) in its own transaction and return the first row as a dict, or None."""
+    with get_engine().begin() as conn:
+        row = conn.execute(text(sql), params).mappings().first()
+        return None if row is None else dict(row)

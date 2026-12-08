@@ -1,6 +1,5 @@
 import pandas as pd
 import streamlit as st
-from sqlalchemy import text
 
 from merp import auth, db, label_ui, live, services, shop_layout_ui, ui, util
 
@@ -9,6 +8,8 @@ is_admin = user["role"] == "admin"
 st.title("Jobs & tasks")
 st.caption("Tap a job card to open it: its task cards are under it, where you can add tasks or assign operators.")
 label_ui.offer("jobs")
+if ss_flash := st.session_state.pop("_flash_warn", None):
+    st.warning(ss_flash)
 
 PRIORITIES = ["low", "normal", "high", "urgent"]
 ss = st.session_state
@@ -289,8 +290,11 @@ def tree_node(t, kids, by_id) -> str:
 # st.rerun() ran the whole page twice (two blinks, seconds on a slow database).
 def _finish_task(task_id: int, tm_ids: list, label: str) -> None:
     used = {i: ss[f"jused_{task_id}_{i}"] for i in tm_ids}
-    if services.complete_task(task_id, used, by=user["id"]):
+    done = services.complete_task(task_id, used, by=user["id"])
+    if done:
         ss["label_offer"] = {"task_id": int(task_id), "name": label}
+        if done.short:
+            ss["_flash_warn"] = ui.short_stock_message(done.short)
 
 
 def _save_assignees(task_id: int) -> None:
@@ -298,9 +302,7 @@ def _save_assignees(task_id: int) -> None:
 
 
 def _reopen_job(job_id: int) -> None:
-    with db.get_engine().begin() as conn:
-        conn.execute(text("UPDATE jobs SET status='pending' WHERE id=:j"), {"j": job_id})
-        services.refresh_job_status(conn, job_id)
+    services.reopen_job(job_id)
 
 
 def open_task(job_id: int, task_id: int) -> None:
@@ -431,10 +433,11 @@ with st.container(key="jobactions"):         # two columns on a phone (CSS in ui
                            "Yes, cancel the job", lambda: services.cancel_job(int(job_id)), keep_label="No, keep it")
 
             def _delete():
-                db.run("DELETE FROM jobs WHERE id=:j", j=int(job_id))
+                services.delete_job(int(job_id), by=user["id"])
                 ss["job_forced"] = ss["job_mode"] = None
             if st.button("Delete job", key=f"danger-delete-{job_id}", icon=":material/delete:", width="stretch"):
-                ui.confirm("Delete this job?", "The job and all of its tasks are permanently removed. This cannot be undone.",
+                ui.confirm("Delete this job?", "The job and all of its tasks are permanently removed. This cannot be undone. "
+                           "Material that its finished tasks took out of stock is put back.",
                            "Yes, delete the job", _delete, keep_label="No, keep it")
 if cancelled and not is_admin:
     st.caption("This job is cancelled. Only an administrator can reopen it.")
@@ -452,7 +455,7 @@ tasks = db.df("""
     FROM tasks t JOIN departments d ON d.id = t.department_id
     WHERE t.job_id = :j ORDER BY t.sequence""", j=int(job_id))
 task_mats = db.df("""
-    SELECT tm.id AS tm_id, tm.task_id, m.name, m.unit, tm.qty_required, tm.added_by IS NOT NULL AS by_operator
+    SELECT tm.id AS tm_id, tm.task_id, m.name, m.unit, m.stock_qty, tm.qty_required, tm.added_by IS NOT NULL AS by_operator
     FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
     WHERE tm.task_id IN (SELECT id FROM tasks WHERE job_id = :j) ORDER BY m.name""", j=int(job_id))
 
@@ -504,6 +507,9 @@ def task_card(t):
                 for r in mine.itertuples():
                     used[int(r.tm_id)] = st.number_input(f"{r.name} ({r.unit})", min_value=0.0, value=float(r.qty_required),
                                                          step=1.0, format="%.3f", key=f"jused_{t['id']}_{r.tm_id}")
+                    if used[int(r.tm_id)] > float(r.stock_qty):
+                        st.warning(f"The system shows only {float(r.stock_qty):g} {r.unit} of {r.name} in stock. You can still finish; "
+                                   "stock will show below zero until the count is checked.")
                 if mine.empty:
                     st.caption("No materials recorded for this task.")
                 st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch", on_click=_finish_task,
@@ -517,18 +523,23 @@ def task_card(t):
             everyone = st.toggle("Show everyone", key=f"anyd_{t['id']}", help="By default only people in the task's department are listed.")
             eligible = (emps["id"] if everyone else emps[emps["department_id"] == t["department_id"]]["id"]).tolist()
             current = [int(e) for e in t["assignee_ids"]]
-            picked = st.multiselect("Assigned to", list(dict.fromkeys(eligible + current)), default=current,
+            st.multiselect("Assigned to", list(dict.fromkeys(eligible + current)), default=current,
                                     key=f"asg_{t['id']}", format_func=person,
                                     help="Leave empty to put the task in the department queue.")
             st.button("Save assignees", key=f"sv_{t['id']}", type="primary", width="stretch", on_click=_save_assignees, args=(int(t["id"]),))
         with b2.popover("More", icon=":material/more_horiz:", width="stretch", key=f"more-pop-{t['id']}"):
             if t["status"] == "completed":
                 st.caption("Finished tasks can't be edited.")
+                if is_admin and st.button("Reopen task", key=f"danger-reopen-{t['id']}", icon=":material/undo:", width="stretch"):
+                    ui.confirm("Reopen this task?", f"“{t['name']}” goes back to Paused with its time kept, and the material it used is put back into stock. "
+                               "Finish it again when it is really done.", "Yes, reopen the task",
+                               lambda tid=int(t["id"]): services.reopen_task(tid, by=user["id"]), keep_label="No, keep it done")
             elif st.button("Edit task", key=f"edtask_{t['id']}", icon=":material/edit:", width="stretch"):
                 ui.show_dialog(edit_task_dialog, t)
             if st.button("Delete task", key=f"danger-deltask-{t['id']}", icon=":material/delete:", width="stretch"):
-                ui.confirm("Delete this task?", f"“{t['name']}” and its timer are permanently removed.",
-                           "Yes, delete the task", lambda tid=int(t["id"]): services.delete_task(tid), keep_label="No, keep it")
+                ui.confirm("Delete this task?", f"“{t['name']}” and its timer are permanently removed."
+                           + (" The material it used is put back into stock." if t["status"] == "completed" else ""),
+                           "Yes, delete the task", lambda tid=int(t["id"]): services.delete_task(tid, by=user["id"]), keep_label="No, keep it")
 
 
 # a job with scopes lists its tasks under each scope (tasks without a scope last); a job without scopes is the flat list as before

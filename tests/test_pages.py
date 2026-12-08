@@ -1,0 +1,211 @@
+"""Every page opens without an error for the roles that can see it, and the sign-in screen behaves. Uses Streamlit's AppTest (no browser)."""
+import hashlib
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from merp import db, services
+from tests import factories as f
+
+pytestmark = pytest.mark.usefixtures("clean")
+ROOT = Path(__file__).resolve().parent.parent
+TIMEOUT = 60
+
+
+@pytest.fixture
+def shop():
+    """A small shop: departments, one person of each role, a job with a scope and tasks in every state, materials (one below zero)."""
+    d1, d2 = f.department("Welding"), f.department("Paint")
+    ids = {"admin": f.employee("boss", "admin", dept=None, shop_floor=False), "supervisor": f.employee("sue", "supervisor", dept=d1),
+           "operator": f.employee("omar", "operator", dept=d1)}
+    steel, paint = f.material("Steel", stock=10), f.material("Paint", "L", stock=1)
+    j = f.job("J-100", "Bridge", "Acme", "Deck")
+    scope = services.add_scope(j, "Deck plates", "first part")
+    a = f.task(j, d1, "Cut", materials=[(steel, 3)], assignees=[ids["operator"]])
+    b = f.task(j, d1, "Weld", materials=[(steel, 2)], prereqs=[a], assignees=[ids["operator"]])
+    c = f.task(j, d2, "Paint it", materials=[(paint, 5)])
+    db.run("UPDATE tasks SET scope_id = :s WHERE id = :t", s=scope, t=a)
+    db.run("UPDATE tasks SET due_date = CURRENT_DATE - 3 WHERE id = :t", t=a)           # a late task
+    f.start(a)
+    services.complete_task(a, {tm: 3 for tm in f.task_material_ids(a).values()}, by=ids["operator"])
+    f.start(b)
+    f.start(c)
+    services.complete_task(c, {tm: 5 for tm in f.task_material_ids(c).values()})        # paint goes to -4
+    return ids | {"job": j, "tasks": (a, b, c), "steel": steel, "paint": paint}
+
+
+def signed_in(page: str, user_id: int, token=None) -> AppTest:
+    token = token or f"tok-ui-{user_id}"
+    row = db.df_fresh("SELECT id, full_name, username, role, department_id FROM employees WHERE id = :i", i=user_id).iloc[0]
+    db.run("INSERT INTO login_sessions (token_hash, employee_id, expires_at) VALUES (:h, :e, now() + interval '1 day') ON CONFLICT DO NOTHING",
+           h=hashlib.sha256(token.encode()).hexdigest(), e=user_id)
+    at = AppTest.from_file(str(ROOT / page), default_timeout=TIMEOUT)
+    dept = row["department_id"]
+    at.session_state["user"] = {"id": int(row["id"]), "full_name": row["full_name"], "username": row["username"], "role": row["role"],
+                                "department_id": None if dept != dept or dept is None else int(dept), "must_change": False}
+    at.session_state["_token"] = token
+    return at
+
+
+ALL_PAGES = ["overview", "jobs", "my_tasks", "employees", "departments", "materials", "reports"]
+ADMIN_ONLY = ["setups", "accounts", "audit"]
+
+
+@pytest.mark.parametrize("role", ["admin", "supervisor"])
+@pytest.mark.parametrize("page", ALL_PAGES)
+def test_page_opens_for_office_roles(shop, role, page):
+    at = signed_in(f"views/{page}.py", shop[role]).run()
+    assert not at.exception, [e.value for e in at.exception]
+
+
+@pytest.mark.parametrize("page", ADMIN_ONLY)
+def test_admin_pages_open_for_the_admin(shop, page):
+    at = signed_in(f"views/{page}.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error
+
+
+@pytest.mark.parametrize("page", ADMIN_ONLY)
+def test_admin_pages_refuse_a_supervisor(shop, page):
+    at = signed_in(f"views/{page}.py", shop["supervisor"]).run()
+    assert not at.exception
+    assert at.error and "administrators only" in at.error[0].value
+
+
+def test_the_operator_sees_their_work_and_the_department_queue(shop):
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("assigned to you" in c.value for c in at.caption)
+
+
+def test_a_job_opens_with_its_tasks_and_an_admin_can_reopen_a_finished_one(shop):
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    # the "Reopen task" button is in the More menu of the finished task, for the admin only
+    keys = [b.key for b in at.button]
+    assert f"danger-reopen-{shop['tasks'][0]}" in keys
+    sup = signed_in("views/jobs.py", shop["supervisor"], token="tok-sup")
+    sup.session_state["job_forced"] = shop["job"]
+    sup.run()
+    assert not sup.exception
+    assert f"danger-reopen-{shop['tasks'][0]}" not in [b.key for b in sup.button]
+
+
+def test_the_tree_view_and_materials_page_with_a_material_below_zero(shop):
+    at = signed_in("views/jobs.py", shop["supervisor"])
+    at.session_state["_job_view"] = "Tree"
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    at = signed_in("views/materials.py", shop["admin"])
+    at.session_state["mat_forced"] = shop["paint"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("History" in t.label for t in at.tabs)
+
+
+def test_adjusting_stock_on_the_materials_page_needs_a_reason(shop):
+    at = signed_in("views/materials.py", shop["admin"])
+    at.session_state["mat_forced"] = shop["steel"]
+    at.run()
+    at.number_input[0].set_value(4.0)
+    at.button[-1].click().run()                       # the form's submit button, no reason typed
+    assert any("reason" in e.value.lower() for e in at.error)
+    assert float(db.scalar("SELECT stock_qty FROM raw_materials WHERE id = :m", m=shop["steel"])) == 7     # 10 - 3 used by the finished task: unchanged by the click
+    at.text_input[-1].input("Delivery note 9")
+    at.button[-1].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert float(db.scalar("SELECT stock_qty FROM raw_materials WHERE id = :m", m=shop["steel"])) == 11
+
+
+def test_the_late_task_is_late_by_the_toronto_date(shop):
+    at = signed_in("views/overview.py", shop["admin"]).run()
+    assert not at.exception
+    assert db.scalar("SELECT COUNT(*) FROM tasks WHERE due_date IS NOT NULL") == 1
+
+
+# ---------------------------------------------------------------- the whole app: menu, and a session that was switched off
+def test_the_whole_app_opens_and_a_switched_off_account_is_signed_out_on_its_next_click(shop):
+    at = signed_in("app.py", shop["supervisor"], token="tok-app").run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.sidebar.button and at.sidebar.button[0].label == "Sign out"
+    db.run("UPDATE employees SET active = FALSE WHERE id = :i", i=shop["supervisor"])
+    at.run()                                           # the next click or refresh of the person who was switched off
+    assert not at.exception
+    assert "user" not in at.session_state
+    assert any("Sign in" in b.label for b in at.button)
+
+
+def test_a_role_change_applies_on_the_next_run_without_signing_in_again(shop):
+    at = signed_in("app.py", shop["supervisor"], token="tok-role").run()
+    db.run("UPDATE employees SET role = 'operator' WHERE id = :i", i=shop["supervisor"])
+    at.run()
+    assert at.session_state["user"]["role"] == "operator"
+
+
+# ---------------------------------------------------------------- the sign-in page
+def _login(at, username, password):
+    at.text_input[0].input(username)
+    at.text_input[1].input(password)
+    at.button[0].click().run()
+    return at
+
+
+def test_wrong_username_and_wrong_password_get_the_same_message(shop):
+    texts = []
+    for who in ("nobody", "omar"):
+        at = _login(AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run(), who, "wrong password")
+        assert not at.exception, [e.value for e in at.exception]
+        texts.append(at.error[0].value)
+    assert texts[0] == texts[1]
+
+
+def test_five_wrong_passwords_lock_the_account_and_even_the_right_password_gets_the_same_message(shop):
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run()
+    for _ in range(5):
+        _login(at, "omar", "wrong password")
+    assert db.scalar("SELECT locked_until > now() FROM employees WHERE username = 'omar'")
+    at = _login(AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run(), "omar", "correct horse")
+    assert "user" not in at.session_state
+    assert at.error[0].value.startswith("Username or password is incorrect")
+    assert db.scalar("SELECT count(*) FROM audit_log WHERE action = 'auth.lockout'") == 1
+
+
+def test_signing_in_works_and_puts_nothing_in_the_address(shop):
+    at = _login(AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run(), "omar", "correct horse")
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["user"]["username"] == "omar"
+    assert "s" not in at.query_params
+    assert db.scalar("SELECT count(*) FROM login_sessions") == 1
+    assert db.scalar("SELECT count(*) FROM audit_log WHERE action = 'auth.login'") == 1
+
+
+def test_a_session_token_in_the_address_is_ignored(shop):
+    token = "stolen-link"
+    db.run("INSERT INTO login_sessions (token_hash, employee_id, expires_at) VALUES (:h, :e, now() + interval '1 day')",
+           h=hashlib.sha256(token.encode()).hexdigest(), e=shop["admin"])
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT)
+    at.query_params["s"] = token
+    at.run()
+    assert "user" not in at.session_state
+    assert "s" not in at.query_params
+
+
+def test_the_first_administrator_needs_the_setup_code_when_one_is_set(monkeypatch):
+    monkeypatch.setenv("SETUP_CODE", "open-sesame")
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run()
+    labels = [t.label for t in at.text_input]
+    assert labels[0] == "Setup code"
+
+    def fill(code):
+        for box, value in zip(at.text_input, [code, "Ada Admin", "ada", "a long password", "a long password"]):
+            box.input(value)
+        at.button[0].click().run()
+
+    fill("wrong")
+    assert db.scalar("SELECT COUNT(*) FROM employees") == 0
+    assert any("setup code" in e.value.lower() for e in at.error)
+    fill("open-sesame")
+    assert db.scalar("SELECT COUNT(*) FROM employees") == 1

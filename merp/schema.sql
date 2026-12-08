@@ -213,6 +213,41 @@ CREATE TABLE IF NOT EXISTS shop_layout (
     updated_by INTEGER REFERENCES employees(id) ON DELETE SET NULL
 );
 
+-- ---- v4: idle sessions, the audit log and the stock ledger ----
+ALTER TABLE login_sessions ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ NOT NULL DEFAULT now();
+
+-- who did what and when (accounts, passwords, stock, deletions, reopened tasks, the shop plan ...); actor_name is kept even if the account is deleted later
+CREATE TABLE IF NOT EXISTS audit_log (
+    id         BIGSERIAL PRIMARY KEY,
+    at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor_id   INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+    actor_name TEXT NOT NULL DEFAULT '',
+    action     TEXT NOT NULL,
+    entity     TEXT NOT NULL DEFAULT '',
+    entity_id  TEXT,
+    detail     JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log (at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log (entity, entity_id);
+
+-- every change of raw_materials.stock_qty is one row here (qty is signed): stock_qty always equals the sum of its movements
+CREATE TABLE IF NOT EXISTS stock_movements (
+    id          BIGSERIAL PRIMARY KEY,
+    material_id INTEGER NOT NULL REFERENCES raw_materials(id) ON DELETE CASCADE,
+    qty         NUMERIC(14,3) NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('opening', 'receipt', 'issue', 'adjustment', 'task_use', 'task_reopen')),
+    task_id     INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    note        TEXT,
+    created_by  INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_material ON stock_movements (material_id, created_at DESC);
+-- stock that exists before its first movement is written down as an opening balance (runs once per material)
+INSERT INTO stock_movements (material_id, qty, kind, note)
+SELECT m.id, m.stock_qty, 'opening', 'Stock when the stock ledger started'
+FROM raw_materials m
+WHERE m.stock_qty <> 0 AND NOT EXISTS (SELECT 1 FROM stock_movements s WHERE s.material_id = m.id);
+
 CREATE TABLE IF NOT EXISTS app_state (
     id      INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     version BIGINT NOT NULL DEFAULT 0

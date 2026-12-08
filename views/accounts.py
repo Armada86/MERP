@@ -10,7 +10,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from merp import auth, db, live, ui, util
+from merp import audit, auth, db, live, ui, util
 
 user = auth.current_user()
 if user["role"] != "admin":
@@ -94,6 +94,7 @@ def add_dialog():
                 "INSERT INTO employees (full_name, username, email, designation, password_hash, role, shop_floor, must_change) "
                 "VALUES (:n, :u, :e, :d, :p, :r, FALSE, :m) RETURNING id",
                 n=name, u=username, e=email, d=designation.strip(), p=auth.hash_password(pw), r=role, m=must)
+            audit.record("account.add", "account", int(new_id), {"username": username, "role": role, "must_change": must})
             ss["acc_pick_pending"] = int(new_id)
             ss["acc_msg"] = f"The account {username} was added."
             live.release()
@@ -106,9 +107,9 @@ st.dataframe(pd.DataFrame({
     "Full name": rows["full_name"], "Username": rows["username"], "Designation": rows["designation"], "E-mail": rows["email"],
     "Type": rows["shop_floor"].map({True: "Shop floor", False: "Office"}), "Role": rows["role"].map(ROLE_LABEL),
     "Department": rows["department"].fillna(""), "Status": rows["status"], "Assigned tasks": rows["tasks"].astype(int),
-    "Created": rows["created_at"].map(lambda t: "" if pd.isna(t) else t.strftime("%Y-%m-%d")),
+    "Created": rows["created_at"].map(lambda t: "" if pd.isna(t) else util.local(t).strftime("%Y-%m-%d")),
     # (map, not .dt: while nobody has signed in yet the column is all empty and pandas does not treat it as dates)
-    "Last sign-in": rows["last_login"].map(lambda t: "never" if pd.isna(t) else t.strftime("%Y-%m-%d %H:%M"))}),
+    "Last sign-in": rows["last_login"].map(lambda t: "never" if pd.isna(t) else util.local(t).strftime("%Y-%m-%d %H:%M"))}),
     hide_index=True, width="stretch")
 
 labels = {int(r["id"]): f"{r['username']} ({r['full_name']})" for _, r in rows.iterrows()}
@@ -127,6 +128,7 @@ with left:
         st.success(msg)
     if u["locked"] and st.button("Unlock this account", key="acc_unlock", icon=":material/lock_open:", width="stretch"):
         db.run("UPDATE employees SET locked_until = NULL, failed_attempts = 0 WHERE id = :i", i=int(pick))
+        audit.record("account.unlock", "account", int(pick), {"username": u["username"]})
         ss["acc_msg"] = f"{u['username']} was unlocked."
         st.rerun()
     if u["active"]:
@@ -134,11 +136,13 @@ with left:
                      help="You cannot switch yourself off." if mine else "It cannot sign in any more (its tasks and history stay)."):
             db.run("UPDATE employees SET active = FALSE WHERE id = :i", i=int(pick))
             auth.revoke_sessions(int(pick))
+            audit.record("account.switch_off", "account", int(pick), {"username": u["username"]})
             ss["acc_msg"] = f"{u['username']} was switched off and signed out everywhere."
             live.release()
             st.rerun()
     elif st.button("Activate this account", key="acc_on", type="primary", width="stretch"):
         db.run("UPDATE employees SET active = TRUE WHERE id = :i", i=int(pick))
+        audit.record("account.activate", "account", int(pick), {"username": u["username"]})
         ss["acc_msg"] = f"{u['username']} is active now."
         live.release()
         st.rerun()
@@ -152,6 +156,7 @@ with left:
             st.error(problems[0])
         else:
             auth.set_password(int(pick), temp, must_change=not mine)
+            audit.record("account.password_reset", "account", int(pick), {"username": u["username"], "must_change": not mine})
             ss["acc_msg"] = (f"The password of {u['username']} was set; it has to be changed at the next sign-in." if not mine
                              else "Your password was changed. Other devices have to sign in again.")
             st.rerun()
@@ -186,6 +191,9 @@ with right:
         if not problems:
             db.run("UPDATE employees SET full_name = :n, role = :r, department_id = :d, email = :e, designation = :g WHERE id = :i",
                    n=name.strip(), r=u["role"] if mine else role, d=dept, e=email.strip(), g=desig.strip(), i=int(pick))
+            audit.record("account.edit", "account", int(pick), {"username": u["username"], "before": {
+                "name": u["full_name"], "role": u["role"], "department_id": cur_dept, "email": u["email"]},
+                "after": {"name": name.strip(), "role": u["role"] if mine else role, "department_id": dept, "email": email.strip()}})
             ss["acc_pick_pending"] = int(pick)
             ss["acc_msg"] = f"The details of {u['username']} were saved."
             st.rerun()
@@ -203,6 +211,7 @@ with right:
         c1, c2 = st.columns(2)
         if c1.button("Yes, delete it", key="acc_delete_yes", type="primary", width="stretch"):
             db.run("DELETE FROM employees WHERE id = :i", i=int(pick))
+            audit.record("account.delete", "account", int(pick), {"username": u["username"], "name": u["full_name"], "assignments": n})
             ss.pop("acc_confirm_delete", None)
             ss["acc_msg"] = f"The account {u['username']} was deleted."
             live.release()
