@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from merp import auth, catalog, db, services, ui, util
+from merp import auth, catalog, db, lots_ui, services, ui, util
 
 user = auth.current_user()
 st.title("Materials")
@@ -53,6 +53,7 @@ mat_id, mode = ui.master_detail(
      ui.Col("In stock", kind="html", fmt=stock, width="1fr"),
      ui.Col("Reorder at", kind="html", fmt=lambda r: f'{float(r["reorder_level"]):g} {ui.e(r["unit"])}', width="1fr", mobile=False),
      ui.Col("Status", kind="html", fmt=level, width=".9fr")],
+    actions={"receive": ("Receive material", lambda: lots_ui.open_receive())},
     empty=("No materials yet", "An administrator adds materials in Setups."), back="All materials")
 
 if mat_id is not None:
@@ -60,7 +61,10 @@ if mat_id is not None:
     ui.detail_header("mat", f"{row['name']}", f"{catalog.describe(row['type_name'], util.nn(row['category_name']), util.nn(row['substrate_name']))}"
                      f"{(' · ' + catalog.dims(row)) if catalog.dims(row) else ''} · {float(row['stock_qty']):g} {row['unit']} in stock",
                      edit_area="Materials", item_id=mat_id)
-    tab_used, tab_adj, tab_hist = st.tabs(["Used by tasks", "Adjust stock", "History"])
+    tab_used, tab_lots, tab_adj, tab_hist = st.tabs(["Used by tasks", "Lots", "Adjust stock", "History"])
+
+    with tab_lots:
+        lots_ui.lots_tab(int(mat_id), user)
 
     with tab_used:
         used = db.df("""
@@ -94,19 +98,20 @@ if mat_id is not None:
 
     with tab_hist:
         hist = db.df("""
-            SELECT s.created_at, s.kind, s.qty, s.note, e.full_name AS who, j.job_number, t.name AS task
-            FROM stock_movements s LEFT JOIN employees e ON e.id = s.created_by
+            SELECT s.created_at, s.kind, s.qty, s.note, e.full_name AS who, j.job_number, t.name AS task, l.code AS lot
+            FROM stock_movements s LEFT JOIN material_lots l ON l.id = s.lot_id LEFT JOIN employees e ON e.id = s.created_by
                  LEFT JOIN tasks t ON t.id = s.task_id LEFT JOIN jobs j ON j.id = t.job_id
             WHERE s.material_id = :m ORDER BY s.created_at DESC, s.id DESC LIMIT 300""", m=int(mat_id))
         if hist.empty:
             ui.empty_state("No stock changes yet", "Every receipt, issue and task that used this material is listed here.")
         else:
             kinds = {"opening": "Opening stock", "receipt": "Received", "issue": "Issued", "adjustment": "Adjusted",
-                     "task_use": "Used by a task", "task_reopen": "Put back (task reopened or deleted)"}
+                     "task_use": "Used by a task", "task_reopen": "Put back (task reopened or deleted)",
+                     "lot_draw": "Taken from a lot by a task", "lot_return": "Put back into a lot", "relabel": "Given a lot label"}
             st.dataframe(pd.DataFrame({
                 "When": hist["created_at"].map(lambda t: util.local(t).strftime("%Y-%m-%d %H:%M")),
                 "What": hist["kind"].map(kinds), "Change": hist["qty"].astype(float),
-                "Job": hist["job_number"].fillna(""), "Task": hist["task"].fillna(""),
+                "Lot": hist["lot"].fillna(""), "Job": hist["job_number"].fillna(""), "Task": hist["task"].fillna(""),
                 "By": hist["who"].fillna(""), "Reason": hist["note"].fillna("")}),
                 hide_index=True, width="stretch", column_config={"Change": st.column_config.NumberColumn(format="%+.3f")})
             if len(hist) == 300:

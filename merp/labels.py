@@ -20,13 +20,32 @@ def _row(name: str, value: str) -> str:
 
 def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
     """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, title, scope (optional), task, department, finished_by, date, parts."""
-    w, h, px, bh = SIZES.get(size, SIZES[DEFAULT_SIZE])
+    bh = SIZES.get(size, SIZES[DEFAULT_SIZE])[3]
     parts = [p.strip() for p in str(f.get("parts") or "").replace(",", "\n").splitlines() if p.strip()]
     label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>
 <div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
 <div class="job"><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>
 {_row("PROJECT", f.get("project"))}{_row("TITLE", f.get("title"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{_row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
 <div class="parts"><span>PART NUMBERS</span><div>{escape(" · ".join(parts))}</div></div></div>"""
+    return _page(label, size, copies)
+
+
+def lot_label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
+    """The label of a received lot (a delivery of raw material): barcode, material, size, quantity, supplier, reference, date.
+    f: material, dims, qty (text with its unit), supplier, reference, note, date."""
+    note = str(f.get("note") or "").strip()
+    label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>
+<div class="bc" style="height:{SIZES.get(size, SIZES[DEFAULT_SIZE])[3]}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
+<div class="job"><span>MATERIAL</span><b style="font-size:1.5em">{escape(f.get("material") or "")}</b></div>
+{_row("SIZE", f.get("dims"))}<div class="job" style="border-top:0;padding-top:0"><span>QUANTITY</span><b>{escape(f.get("qty") or "")}</b></div>
+{_row("SUPPLIER", f.get("supplier"))}{_row("REFERENCE", f.get("reference"))}{_row("RECEIVED BY", f.get("received_by"))}
+<div class="parts"><span>NOTES</span><div>{escape(note)}</div></div></div>"""
+    return _page(label, size, copies)
+
+
+def _page(label: str, size: str, copies: int) -> tuple[str, int]:
+    """Wrap one label into the printable page (the label at its real size, `copies` times, with the Print button)."""
+    w, h, px, bh = SIZES.get(size, SIZES[DEFAULT_SIZE])
     page = f"""<!doctype html><html><head><meta charset="utf-8"><style>
 @page{{size:{w}in {h}in;margin:0}}
 *{{box-sizing:border-box}}
