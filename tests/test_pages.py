@@ -110,12 +110,13 @@ def test_adjusting_stock_on_the_materials_page_needs_a_reason(shop):
     at = signed_in("views/materials.py", shop["admin"])
     at.session_state["mat_forced"] = shop["steel"]
     at.run()
-    at.number_input[0].set_value(4.0)
-    at.button[-1].click().run()                       # the form's submit button, no reason typed
+    by_label = lambda els, text: next(e for e in els if e.label.startswith(text))      # noqa: E731  (the Lots tab has boxes of its own)
+    by_label(at.number_input, "Change (positive").set_value(4.0)
+    by_label(at.button, "Update stock").click().run()                       # the form's submit button, no reason typed
     assert any("reason" in e.value.lower() for e in at.error)
     assert float(db.scalar("SELECT stock_qty FROM raw_materials WHERE id = :m", m=shop["steel"])) == 7     # 10 - 3 used by the finished task: unchanged by the click
-    at.text_input[-1].input("Delivery note 9")
-    at.button[-1].click().run()
+    by_label(at.text_input, "Reason or reference").input("Delivery note 9")
+    by_label(at.button, "Update stock").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert float(db.scalar("SELECT stock_qty FROM raw_materials WHERE id = :m", m=shop["steel"])) == 11
 
@@ -270,3 +271,49 @@ def test_the_reports_page_has_downloads_and_the_per_person_table(shop):
     at = signed_in("views/reports.py", shop["admin"]).run()
     assert not at.exception, [e.value for e in at.exception]
     assert not at.error
+
+
+# ---------------------------------------------------------------- material lots
+def test_the_lots_tab_lists_deliveries_and_offers_to_label_loose_stock(shop):
+    lot = services.receive_lot(shop["steel"], 40, "Metals Inc", "DN-1", by=shop["admin"])
+    at = signed_in("views/materials.py", shop["admin"])
+    at.session_state["mat_forced"] = shop["steel"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("Lots" in t.label for t in at.tabs)
+    assert any(b.key == f"rcv_open_{shop['steel']}" for b in at.button)
+    assert any(lot["code"] in str(d.value) for d in at.dataframe)
+    assert any("not in a lot" in i.value for i in at.info)                        # the steel counted before lots (7 sheets) can be labelled
+    at.button(key=f"rcv_open_{shop['steel']}").click().run()                        # the Receive material dialog opens
+    assert not at.exception, [e.value for e in at.exception]
+
+
+def test_materials_list_has_a_receive_button(shop):
+    at = signed_in("views/materials.py", shop["supervisor"]).run()
+    assert not at.exception and any(b.key == "mat_act_receive" for b in at.button)
+
+
+def test_an_operator_takes_material_from_a_lot_on_my_work_and_the_card_shows_it(shop):
+    lot = services.receive_lot(shop["steel"], 30, by=shop["admin"])
+    b = shop["tasks"][1]
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.text_input(key=f"lotcode_{b}").set_value(lot["code"])
+    at.number_input(key=f"lotqty_{b}").set_value(4.0)
+    at.button(key=f"lottake_{b}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert float(services.lot_info(code=lot["code"])["qty_left"]) == 26
+    assert any("Took from lot" in s.value for s in at.success)
+    assert any(lot["code"] in m.value and "Taken from lots" in m.value for m in at.markdown)
+    at.text_input(key=f"lotcode_{b}").set_value("LT999999")
+    at.button(key=f"lottake_{b}").click().run()
+    assert at.error and "No lot with the code LT999999" in at.error[0].value
+
+
+def test_the_job_page_shows_what_a_task_took_from_a_lot(shop):
+    lot = services.receive_lot(shop["steel"], 30, by=shop["admin"])
+    services.draw_from_lot(shop["tasks"][1], lot["code"], 2, shop["operator"])
+    at = signed_in("views/jobs.py", shop["supervisor"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]

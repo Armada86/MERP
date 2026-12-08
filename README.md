@@ -198,6 +198,18 @@ reason or reference** (delivery note, count ...). An administrator sees a warnin
 - **Deleting** a finished task, or a job with finished tasks, also puts the material they used back into stock (ledger and audit log say so), so a deletion no longer leaves
   stock reduced for work that no longer exists.
 
+## Material lots (receiving and scanning)
+**Materials > Receive material** records a delivery: material, quantity (the whole delivery: a crate of 100 sheets is 100), supplier, delivery note or PO, notes. It becomes a **lot** with its
+own code (`LT000123`) and barcode label (`merp/lots_ui.py`, `labels.lot_label_html`), and goes into stock at the same time. One label per delivery, whatever its size.
+- **Taking material:** on **My work > Materials > Take from a lot** the task holder scans the label (a keyboard-style scanner types the code; or type it), says how much they take, and it
+  comes out of that lot and the material's stock **at that moment**, before or after the task has started. A material the task did not list is added to it as the person's own addition.
+  A lot may go below zero (the work was done); the person is told. **Put some back** undoes a scan. Only people assigned to the task, and not once it is finished.
+- **Finishing:** the *Finish task* boxes start at what was taken from lots (or at the planned quantity when nothing was scanned, as before). Only the difference moves at that moment:
+  extra used comes out of the material's unlabelled stock; less than was taken goes back to the lot. Reopening, cancel-and-reset and deleting a task or job give lot material back to its lot.
+- **Stock that is not in a lot** (counted before lots existed, or adjusted by hand) is *unlabelled*; the material's **Lots** tab offers to make a lot and a label from it, so it can be scanned too.
+- **Ledger:** `stock_movements.lot_id` ties each movement to its lot (kinds `lot_draw`, `lot_return`, `relabel`); a lot's quantity left is the sum of its rows, and the material's stock is still the sum of all rows.
+- Not built yet (waiting for your decisions): offcuts, and the label of the parts a finished task makes. Scanning with a phone camera comes with phase 4.
+
 ## Time zone
 "Today" is the date **in Toronto** (`util.today()`, `America/Toronto`; set `SHOP_TIMEZONE` to change it), not the server's: a task due today is late from the next day
 in Toronto, and the barcode label shows the Toronto date. Times on screen (audit log, stock history, last sign-in) are Toronto time (`util.local`). SQL gets today's date as a
@@ -211,7 +223,7 @@ TEST_DATABASE_URL=postgresql://localhost/merp_test python -m pytest -q
 ruff check app.py merp views tests tools
 ```
 `tests/test_services.py` (stock ledger, reopen, deletes, job and task rules, audit log, time zone), `tests/test_auth.py` (sessions checked every time, lockouts, setup),
-`tests/test_time.py` (per-person clock, man-hours), `tests/test_notifications.py`, `tests/test_export.py`, `tests/test_migrations.py`,
+`tests/test_time.py` (per-person clock, man-hours), `tests/test_lots.py` (lots and scanning), `tests/test_notifications.py`, `tests/test_export.py`, `tests/test_migrations.py`,
 `tests/test_pages.py` (every page opens for each role, the sign-in page, a switched-off account, with Streamlit's `AppTest`). Without `TEST_DATABASE_URL` the database tests are
 skipped. `.github/workflows/ci.yml` runs the same on every pull request against a PostgreSQL service. `requirements.txt` holds version ranges because the page CSS reaches into
 Streamlit's own markup: try a new Streamlit version in a copy before raising the upper limit. The font (Archivo, SIL Open Font License) is served from `static/fonts`

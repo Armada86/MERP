@@ -456,11 +456,12 @@ tasks = db.df("""
     FROM tasks t JOIN departments d ON d.id = t.department_id
     WHERE t.job_id = :j ORDER BY t.sequence""", j=int(job_id))
 task_mats = db.df("""
-    SELECT tm.id AS tm_id, tm.task_id, m.name, m.unit, m.stock_qty, tm.qty_required, tm.added_by IS NOT NULL AS by_operator
+    SELECT tm.id AS tm_id, tm.task_id, tm.material_id, m.name, m.unit, m.stock_qty, tm.qty_required, tm.added_by IS NOT NULL AS by_operator
     FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
     WHERE tm.task_id IN (SELECT id FROM tasks WHERE job_id = :j) ORDER BY m.name""", j=int(job_id))
 
 clock = services.on_the_clock(tasks["id"].tolist())       # who is on each task's clock (one query for the whole job)
+draws_all = services.lot_draws(tasks["id"].tolist())      # what the tasks took from lots (their labels were scanned)
 st.html(f'<p class="sec">Tasks ({len(tasks)})</p>')
 if tasks.empty:
     ui.empty_state("No tasks yet", "Use Add task to split this job into steps.")
@@ -483,6 +484,7 @@ def task_card(t):
     if clock.get(int(t["id"])):
         meta.append("On the clock: " + ui.e(", ".join(clock[int(t["id"])])))
     mine = task_mats[task_mats["task_id"] == t["id"]]
+    my_draws = draws_all[draws_all["task_id"] == t["id"]]
     mat_line = "; ".join(f'{float(r.qty_required):g} {ui.e(r.unit)} {ui.e(r.name)}' + (" (operator)" if r.by_operator else "")
                          for r in mine.itertuples())
     desc = util.nn(t["description"])
@@ -491,7 +493,9 @@ def task_card(t):
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
                 + (f'<div class="jt-meta"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</div>' if waiting else "")
-                + (f'<div class="jt-meta"><b>Materials:</b> {mat_line}</div>' if mat_line else ""))
+                + (f'<div class="jt-meta"><b>Materials:</b> {mat_line}</div>' if mat_line else "")
+                + (f'<div class="jt-meta"><b>Taken from lots:</b> {ui.e(", ".join(f"{r.code} ({float(r.qty):g} {r.unit})" for r in my_draws.itertuples()))}</div>'
+                   if len(my_draws) else ""))
         if t["status"] != "pending" or t["elapsed_seconds"]:
             ui.timer(t["elapsed_seconds"], t["estimated_hours"], t["status"], bool(t["running"]))
         if t["status"] != "completed" and not cancelled:
@@ -506,12 +510,14 @@ def task_card(t):
                           on_click=services.set_task_status, args=(int(t["id"]), "in_progress"), kwargs={"crew": True})
             with c2.popover("Finish task", icon=":material/stop_circle:", width="stretch", key=f"jfin-pop-{t['id']}",
                             disabled=bool(waiting) and t["status"] == "pending"):
-                st.caption("Stops the timer and marks the task done. Confirm the material actually used; it is taken out of stock.")
+                st.caption("Stops the timer and marks the task done. Confirm the material actually used. What was taken from lots is already out of stock; the rest is taken out now.")
                 used = {}
+                start, covered = services.finish_defaults([(int(r.tm_id), int(r.material_id), r.qty_required) for r in mine.itertuples()],
+                                                          {int(m): float(q) for m, q in my_draws.groupby("material_id")["qty"].sum().items()})
                 for r in mine.itertuples():
-                    used[int(r.tm_id)] = st.number_input(f"{r.name} ({r.unit})", min_value=0.0, value=float(r.qty_required),
+                    used[int(r.tm_id)] = st.number_input(f"{r.name} ({r.unit})", min_value=0.0, value=start[int(r.tm_id)],
                                                          step=1.0, format="%.3f", key=f"jused_{t['id']}_{r.tm_id}")
-                    if used[int(r.tm_id)] > float(r.stock_qty):
+                    if used[int(r.tm_id)] - covered[int(r.tm_id)] > float(r.stock_qty):
                         st.warning(f"The system shows only {float(r.stock_qty):g} {r.unit} of {r.name} in stock. You can still finish; "
                                    "stock will show below zero until the count is checked.")
                 if mine.empty:

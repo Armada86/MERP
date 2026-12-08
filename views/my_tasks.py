@@ -33,10 +33,11 @@ tasks = db.df("""
 catalog = db.df("SELECT id, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
 # the materials of all the tasks on the page and who is on each clock: one query each (it used to be one per task)
 task_ids = [int(i) for i in tasks["id"]]
-tm_all = db.df("""SELECT tm.task_id, tm.id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
+tm_all = db.df("""SELECT tm.task_id, tm.id, tm.material_id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
                   FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
                   WHERE tm.task_id = ANY(:ids) ORDER BY m.name""", ids=task_ids)
 clock = services.on_the_clock(task_ids)
+draws_all = services.lot_draws(task_ids)                           # what each task has taken from lots (the labels that were scanned)
 
 is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
 mine = tasks[is_mine]
@@ -46,6 +47,8 @@ if st.session_state.get("_flash_err"):
     st.error(st.session_state.pop("_flash_err"))
 if st.session_state.get("_flash_warn"):
     st.warning(st.session_state.pop("_flash_warn"))
+if st.session_state.get("_flash_ok"):
+    st.success(st.session_state.pop("_flash_ok"))
 st.caption(f"{len(mine)} assigned to you" + (f", {running} running" if running else "") + ".")
 
 
@@ -83,6 +86,31 @@ def _finish(task_id: int, tm_ids: list, label: str) -> None:
             st.session_state["_flash_warn"] = ui.short_stock_message(done.short)
 
 
+def _take_lot(task_id: int) -> None:
+    ss = st.session_state
+    res = services.draw_from_lot(task_id, ss.get(f"lotcode_{task_id}", ""), ss.get(f"lotqty_{task_id}", 0), user["id"])
+    if not res["ok"]:
+        _flash(res["error"])
+        return
+    ss[f"lotcode_{task_id}"] = ""
+    ss[f"lotqty_{task_id}"] = 1.0
+    msg = f"Took from lot {res['lot']}: {res['material']}. {res['left']:g} {res['unit']} left in the lot." + (" Added to this task's materials." if res["added"] else "")
+    if res["left"] < 0:
+        ss["_flash_warn"] = (f"Lot {res['lot']} now shows {res['left']:g} {res['unit']}: more was taken than it held. "
+                             "Tell your supervisor so the count is checked.")
+    else:
+        ss["_flash_ok"] = msg
+
+
+def _put_back(task_id: int) -> None:
+    ss = st.session_state
+    pick = ss.get(f"lotback_{task_id}")
+    if pick is None or not services.put_back_to_lot(task_id, int(pick), ss.get(f"lotbackqty_{task_id}", 0), user["id"]):
+        _flash("That could not be put back: it is more than was taken, or the task is finished.")
+    else:
+        ss[f"lotback_{task_id}"] = None
+
+
 def _add_material(task_id: int) -> None:
     pick, qty = st.session_state.get(f"mpick_{task_id}"), st.session_state.get(f"mqty_{task_id}")
     if pick is None or not qty or not services.add_task_material(task_id, int(pick), float(qty), user["id"]):
@@ -98,6 +126,23 @@ def _remove_material(task_id: int) -> None:
 def materials_popover(t, tm):
     """Let the operator record a material they are using that was not planned."""
     with st.popover("Materials", icon=":material/inventory_2:", width="stretch"):
+        st.markdown("**Take from a lot**")
+        st.caption("Scan the barcode on the material's label (or type its code), say how much you take, and it comes out of that lot.")
+        st.text_input("Lot code", key=f"lotcode_{t.id}", placeholder="LT000123", max_chars=20)
+        st.number_input("Quantity taken", min_value=0.0, value=1.0, step=1.0, format="%.3f", key=f"lotqty_{t.id}")
+        st.button("Take from lot", key=f"lottake_{t.id}", type="primary", width="stretch", on_click=_take_lot, args=(t.id,))
+        mine_draws = draws_all[draws_all["task_id"] == t.id]
+        if not mine_draws.empty:
+            for r in mine_draws.itertuples():
+                st.caption(f"{r.code}: {r.material}, {float(r.qty):g} {r.unit} taken")
+            back = st.selectbox("Put some back", mine_draws["lot_id"].astype(int).tolist(), index=None, key=f"lotback_{t.id}", placeholder="Choose a lot",
+                                format_func=lambda i: mine_draws.set_index("lot_id").loc[i, "code"])
+            if back is not None:
+                top = float(mine_draws.set_index("lot_id").loc[back, "qty"])
+                st.number_input("Quantity to put back", min_value=0.0, max_value=top, value=top, step=1.0, format="%.3f", key=f"lotbackqty_{t.id}")
+                st.button("Put back", key=f"lotput_{t.id}", width="stretch", on_click=_put_back, args=(t.id,))
+        st.divider()
+        st.markdown("**Another material**")
         if catalog.empty:
             st.caption("There are no materials in inventory yet.")
         else:
@@ -128,6 +173,7 @@ def card(t, is_queue: bool):
     waiting = list(t.waiting_on)
     tm = tm_all[tm_all["task_id"] == t.id]
     on_clock = clock.get(int(t.id), [])
+    my_draws = draws_all[draws_all["task_id"] == t.id]
 
     with st.container(key=f"ticket-{kind}-{t.id}"):
         mats = "".join(
@@ -142,6 +188,8 @@ def card(t, is_queue: bool):
             f'<div class="t-name">{ui.e(t.name)}</div>'
             f'<div class="t-meta">{ui.e(t.department)} · {due}{prio}{team}</div>'
             + (f'<div class="t-meta"><b>On the clock:</b> {ui.e(", ".join(on_clock))}</div>' if on_clock else "")
+            + (f'<div class="t-meta"><b>Taken from lots:</b> {ui.e(", ".join(f"{r.code} ({float(r.qty):g} {r.unit})" for r in my_draws.itertuples()))}</div>'
+               if len(my_draws) else "")
             + (f'<p class="t-wait"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</p>' if waiting else "")
             + (f'<p>{ui.e(desc_txt)}</p>' if desc_txt else "")
             + (f'<ul class="t-mats">{mats}</ul>' if mats else ""),
@@ -170,12 +218,14 @@ def card(t, is_queue: bool):
                        "Yes, pause", lambda: services.clock_out(t.id, user["id"]))
         with cols[1].popover("Finish task", icon=":material/check_circle:", width="stretch",
                              disabled=bool(waiting) and t.status == "pending", key=f"finish-{'primary' if t.status == 'in_progress' else 'plain'}-{t.id}"):
-            st.caption("Confirm the material you actually used. It is taken out of stock.")
+            st.caption("Confirm the material you actually used. What you took from lots is already out of stock; the rest is taken out now.")
+            start, covered = services.finish_defaults([(int(r.id), int(r.material_id), r.qty_required) for r in tm.itertuples()],
+                                                      {int(m): float(q) for m, q in my_draws.groupby("material_id")["qty"].sum().items()})
             for r in tm.itertuples():
                 usage_inputs[int(r.id)] = st.number_input(
-                    f"{r.name} ({r.unit})", min_value=0.0, value=float(r.qty_required), step=1.0,
+                    f"{r.name} ({r.unit})", min_value=0.0, value=start[int(r.id)], step=1.0,
                     format="%.3f", key=f"used_{t.id}_{r.id}")
-                if usage_inputs[int(r.id)] > float(r.stock_qty):
+                if usage_inputs[int(r.id)] - covered[int(r.id)] > float(r.stock_qty):
                     st.warning(f"The system shows only {float(r.stock_qty):g} {r.unit} of {r.name} in stock. You can still finish; "
                                "stock will show below zero until a supervisor checks the count.")
             if not len(tm):
