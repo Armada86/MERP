@@ -580,3 +580,23 @@ def test_only_a_line_inside_another_item_has_take_out_in_its_menu_and_taking_it_
     items.unlink(sa, p1)
     assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=p1) == 1        # still in the scope, now at the top
     assert items.violations() == []
+
+
+def test_the_tree_editor_opens_when_an_item_goes_into_two_places_and_its_parts_are_listed_under_each(shop):
+    new = services.add_scope(shop["job"], "8", "Shared sub-assembly", "")
+    nodes, errors = items.parse_tree("A1, 2\n  S1, 2\n    P1, 3\nA2, 1\n  S1, 1")           # S1 (and so P1 under it) is listed twice
+    assert not errors
+    items.add_tree(new, nodes)
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"items-edit-tree-{new}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    s1 = db.scalar("SELECT id FROM scope_items WHERE scope_id = :s AND part_number = 'S1'", s=new)
+    p1 = db.scalar("SELECT id FROM scope_items WHERE scope_id = :s AND part_number = 'P1'", s=new)
+    keys = [b.key for b in at.button if b.key and b.key.startswith(f"ie{new}_{s1}_{p1}")]
+    assert len(keys) == 2                                                                    # P1 is listed under S1 twice, each with its own menu
+    first = next(b for b in at.button if b.key and b.key.startswith(f"ip{new}_") and b.key.endswith(f"_{s1}"))
+    first.click().run()                                                                      # a plus on a repeated item shows ONE form
+    assert not at.exception, [e.value for e in at.exception]
+    assert len([t for t in at.text_input if t.key == f"ian{new}"]) == 1
