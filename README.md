@@ -208,6 +208,12 @@ Every tap on a Streamlit page runs the whole script again, and each database rea
 - A row of the lists (`ui.item_list(open_key=...)`) and the Back button now set the screen in the button's **callback**, so a tap runs the script **once**.
 - `db.df` keeps a read for **5 seconds** (`db.READ_TTL`) and **any write drops all kept reads** (an event on the engine sees every statement that is not a read, also the ones the services send), so what you just saved is always shown. Reads that use `now()` (timers) and the polling `live.current_version` are never kept. Someone else's change shows after at most 5 seconds on a server that is not shared; the live refresh still works.
 
+- **One round trip per read (the 5-second wait):** the cost of a page is its number of database round trips times the distance to Neon. A plain read used to cost **four** trips: a ping (`pool_pre_ping`), `BEGIN`, the query,
+  and `ROLLBACK` when the connection went back to the pool; a tap runs about twenty reads, so about eighty trips. Now: reads (`db.df`, `db.df_fresh`, `db.read_scalar`, all through `db.read_connection()`) run in **autocommit**, so there is no
+  BEGIN and no ROLLBACK; a connection is **tested only when it has been unused for 5 seconds** (`db.PING_AFTER`; Neon closes idle ones), not at every checkout; and a read whose connection turns out to be dead (closed by the server a moment
+  after its last use) is **run once more on a fresh one** (`db._read`), so nobody sees an error for it. Writes are unchanged (`get_engine().begin()`: one transaction, rolled back as a whole). Measured with a proxy that adds 40 ms per trip:
+  opening a job 2.4-3.5 s before, about 1.0 s now; back to all jobs 1.9 s, now 0.44 s. `pd.read_sql` is also `pd.read_sql_query` now (the first one runs an extra catalog query to check whether the text is a table name).
+  Rules for new code: a read that runs on every tap uses `db.df`, `db.df_fresh` or `db.read_scalar`, never `db.scalar` / `db.one` (those open a transaction); do not add `pool_pre_ping`.
 - **Actions run once (no double blink):** Start, Pause, Resume, Mark as done, Claim, Save assignees, material add/remove, Reopen job, Open job and the rows of the lists are
   button **callbacks** (`on_click`). Streamlit runs a callback *before* it draws the page again, so a tap runs the page once and shows the result. The old way (do the work
   after the click, then `st.rerun()`) ran the whole page twice: two blinks, and seconds on a slow database. A message for a refused action (a task before this one is not
