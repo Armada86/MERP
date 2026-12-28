@@ -147,6 +147,9 @@ def save_item(item_id: int, level: str, number: str, description: str, qty_neede
         raise ValueError("Enter a part number.")
     qty_needed = _check_qty(qty_needed, number)
     with db.get_engine().begin() as conn:
+        sid = conn.execute(text("SELECT scope_id FROM scope_items WHERE id = :i"), {"i": item_id}).scalar()
+        if sid is not None:
+            conn.execute(text("SELECT id FROM scopes WHERE id = :s FOR UPDATE"), {"s": sid})                  # the scope first, as the tree changes do
         cur = conn.execute(text("SELECT scope_id, level, part_number FROM scope_items WHERE id = :i FOR UPDATE"), {"i": item_id}).first()
         if cur is None:
             raise ValueError("This item no longer exists.")
@@ -173,6 +176,7 @@ def save_item(item_id: int, level: str, number: str, description: str, qty_neede
         for cid, qty in components.items():
             conn.execute(text("INSERT INTO item_components (scope_id, item_id, component_id, qty_per) VALUES (:s, :i, :c, :q)"),
                          {"s": scope_id, "i": item_id, "c": cid, "q": int(qty)})
+        _recalc(conn, scope_id)                          # an item inside another gets its quantity from it; what it is made of gets its quantity from this one
         audit.record("item.edit", "scope_item", item_id, {"part_number": number, "level": level, "qty_needed": qty_needed,
                                                           "made_of": {str(k): v for k, v in components.items()}}, conn=conn)
 
@@ -197,8 +201,12 @@ def delete_item(item_id: int) -> None:
     if db.scalar("SELECT EXISTS (SELECT 1 FROM item_movements WHERE item_id = :i)", i=int(item_id)):
         raise ValueError("Pieces of it have been counted (made, used or scrapped), so it cannot be deleted.")
     with db.get_engine().begin() as conn:
+        sid = conn.execute(text("SELECT scope_id FROM scope_items WHERE id = :i"), {"i": item_id}).scalar()
+        if sid is not None:
+            conn.execute(text("SELECT id FROM scopes WHERE id = :s FOR UPDATE"), {"s": sid})
         row = conn.execute(text("DELETE FROM scope_items WHERE id = :i RETURNING scope_id, part_number"), {"i": item_id}).first()
         if row:
+            _recalc(conn, row[0])                        # what was inside it is now at the top and keeps the quantity it had
             audit.record("item.delete", "scope", row[0], {"part_number": row[1]}, conn=conn)
 
 
@@ -263,7 +271,21 @@ def violations() -> list[str]:
             SELECT u.id FROM item_movements u JOIN item_movements o ON o.id = u.undo_of
             WHERE u.qty <> -o.qty OR u.kind <> o.kind OR u.item_id <> o.item_id OR u.task_id IS DISTINCT FROM o.task_id""",
     }
-    return [name for name, sql in q.items() if not db.df_fresh(sql).empty]
+    found = [name for name, sql in q.items() if not db.df_fresh(sql).empty]
+    rows = db.df_fresh("SELECT id, scope_id, level, part_number, qty_needed FROM scope_items WHERE scope_id IN (SELECT DISTINCT scope_id FROM item_components)")
+    links = db.df_fresh("SELECT scope_id, item_id, component_id, qty_per FROM item_components")
+    for sid, grp in rows.groupby("scope_id"):
+        lk = links[links["scope_id"] == sid]
+        try:
+            want = expected_needs([(int(r.id), r.level, r.part_number, int(r.qty_needed)) for r in grp.itertuples()],
+                                  [(int(r.item_id), int(r.component_id), int(r.qty_per)) for r in lk.itertuples()])
+        except ValueError:
+            found.append("a tree needs more than the largest quantity allowed")
+            break
+        if any(want[int(r.id)] != int(r.qty_needed) for r in grp.itertuples()):
+            found.append("an item inside another has a quantity that does not match the tree")
+            break
+    return found
 
 
 # ---------------------------------------------------------------- counting what was really made, used and scrapped
@@ -412,3 +434,254 @@ def history(item_id: int, limit: int = 30) -> pd.DataFrame:
         SELECT m.created_at, m.kind, m.qty, m.note, t.name AS task, e.full_name AS person
         FROM item_movements m LEFT JOIN tasks t ON t.id = m.task_id LEFT JOIN employees e ON e.id = m.created_by
         WHERE m.item_id = :i ORDER BY m.id DESC LIMIT :n""", i=int(item_id), n=limit)
+
+
+# ---------------------------------------------------------------- the assembly tree
+# Assemblies at the top, what goes into each below it (sub-assemblies and parts) with the quantity in ONE of its parent, and so on. The quantity
+# typed for an item at the top of the tree is what the scope needs; every other item's quantity is calculated: what it needs = the sum over the
+# items it goes into of (what that one needs x quantity in one of it). scope_items.qty_needed holds that total (typed for the top, calculated below).
+LEVEL_WORDS = {"part": "part", "sub": "subassembly", "sub-assembly": "subassembly", "subassembly": "subassembly", "assembly": "assembly"}
+_DEPTH_LEVEL = {0: "assembly", 1: "subassembly", 2: "part"}                  # a pasted line's level when it does not say, by how far it is indented
+
+
+def links_df(scope_ids: list[int]) -> pd.DataFrame:
+    """What goes into what, for the scopes: item_id (the parent), component_id (what goes into it), qty_per (in one of the parent)."""
+    return db.df("SELECT scope_id, item_id, component_id, qty_per FROM item_components WHERE scope_id = ANY(:ids)", ids=[int(s) for s in scope_ids])
+
+
+def parents_of(item_id: int) -> dict[int, int]:
+    """The items this one goes into, {parent id: quantity in one of it}."""
+    d = db.df_fresh("SELECT item_id, qty_per FROM item_components WHERE component_id = :i", i=int(item_id))
+    return {int(r.item_id): int(r.qty_per) for r in d.itertuples()}
+
+
+def tree_order(df: pd.DataFrame, links: pd.DataFrame) -> list[dict]:
+    """The items of ONE scope as the rows of the tree, depth first: assemblies, sub-assemblies and parts that are not inside anything are at the top
+    (assemblies first), and under each item what goes into it. An item that goes into several places is listed under each; first=False on the
+    repeats. Each row: {"row": the item, "depth", "qty_per" (None at the top), "parent" (id or None), "first"}."""
+    by_id = {int(r.id): r for r in df.itertuples()}
+    kids: dict[int, list[tuple[int, int]]] = {}
+    inside = set()
+    for r in links.itertuples():
+        if int(r.item_id) in by_id and int(r.component_id) in by_id:
+            kids.setdefault(int(r.item_id), []).append((int(r.component_id), int(r.qty_per)))
+            inside.add(int(r.component_id))
+
+    def key(i: int):
+        return (-RANK[by_id[i].level], by_id[i].part_number.lower())
+    out, shown = [], set()
+
+    def walk(i: int, depth: int, qty, parent, path: tuple):
+        out.append({"row": by_id[i], "depth": depth, "qty_per": qty, "parent": parent, "first": i not in shown})
+        shown.add(i)
+        for c, q in sorted(kids.get(i, []), key=lambda cq: key(cq[0])):
+            if c not in path:                                                 # (the level rule makes a loop impossible; this is only a guard)
+                walk(c, depth + 1, q, i, path + (i,))
+    for i in sorted((i for i in by_id if i not in inside), key=key):
+        walk(i, 0, None, None, ())
+    return out
+
+
+def expected_needs(rows: list[tuple], links: list[tuple]) -> dict[int, int]:
+    """What every item of a scope needs. rows: (id, level, part_number, qty_needed); links: (parent id, component id, qty per one parent).
+    An item that is not inside another keeps its typed quantity; the others are calculated from the items they go into. ValueError when a
+    total is more than MAX_QTY."""
+    parents: dict[int, list[tuple[int, int]]] = {}
+    for item, comp, q in links:
+        parents.setdefault(comp, []).append((item, q))
+    total: dict[int, int] = {}
+    for iid, level, number, typed in sorted(rows, key=lambda r: -RANK[r[1]]):               # parents are of a higher level: already worked out
+        if iid not in parents:
+            total[iid] = int(typed)
+        else:
+            total[iid] = sum(total.get(p, 0) * int(q) for p, q in parents[iid])
+            if total[iid] > MAX_QTY:
+                raise ValueError(f"{number}: the tree needs {total[iid]:,} of it in all, more than the {MAX_QTY:,} allowed. Check the quantities above it.")
+    return total
+
+
+def _recalc(conn, scope_id: int) -> list[tuple[int, str, int, int]]:
+    """Write the calculated totals of a scope (inside the caller's transaction). Returns [(item id, part number, was, now)] for those that changed."""
+    rows = [tuple(r) for r in conn.execute(text("SELECT id, level, part_number, qty_needed FROM scope_items WHERE scope_id = :s"), {"s": scope_id})]
+    links = [tuple(r) for r in conn.execute(text("SELECT item_id, component_id, qty_per FROM item_components WHERE scope_id = :s"), {"s": scope_id})]
+    want, changed = expected_needs(rows, links), []
+    for iid, _level, number, typed in rows:
+        if want[iid] != typed:
+            conn.execute(text("UPDATE scope_items SET qty_needed = :q WHERE id = :i"), {"q": want[iid], "i": iid})
+            changed.append((iid, number, int(typed), want[iid]))
+    return changed
+
+
+def parse_tree(raw: str) -> tuple[list[dict], list[str]]:
+    """An indented list: one item per line as 'part number, quantity, description' (description optional; comma, semicolon or tab between), each line
+    indented under the one it goes into (tabs, spaces or '-' bullets). The quantity of a top line is what the scope needs, of an indented line what is in
+    ONE of the line above it. A line can end with ', part', ', sub-assembly' or ', assembly' to say what it is; otherwise it is an assembly at the top,
+    a sub-assembly one step in and a part two steps in. Returns ([{line, depth, number, qty, desc, level, parent}], [what is wrong, by line])
+    where parent is the index of the line it goes into (None at the top)."""
+    nodes, errors, stack, seen = [], [], [], set()
+    for n, line in enumerate(raw.splitlines(), 1):
+        if not line.strip():
+            continue
+        body = line.lstrip(" \t")
+        indent = len(line[:len(line) - len(body)].replace("\t", "    "))
+        body = body.lstrip("-*•·> ").strip()
+        prev = stack[-1][0] if stack else None
+        while stack and stack[-1][0] > indent:
+            stack.pop()
+        if nodes and not stack:
+            errors.append(f"Line {n}: this line is less indented than the first one.")
+            continue
+        if prev is not None and indent < prev and stack[-1][0] != indent:
+            errors.append(f"Line {n}: the indentation does not line up with any line above it.")
+            continue
+        fields = [p.strip() for p in (body.split("\t", 2) if "\t" in body else re.split(r"[;,]", body, maxsplit=2))]
+        number, qty_text, rest = fields[0], (fields[1] if len(fields) > 1 else ""), (fields[2] if len(fields) > 2 else "")
+        level = None
+        m = re.search(r"(?:^|[;,\t])\s*(part|sub-?assembly|sub|assembly)\s*$", rest, re.I)
+        if m:
+            level = LEVEL_WORDS[m.group(1).lower()]
+            rest = rest[:m.start()].strip()
+        if not number:
+            errors.append(f"Line {n}: there is no part number.")
+            continue
+        if len(number) > 60:
+            errors.append(f"Line {n}: the part number is too long (60 characters at most).")
+            continue
+        if not re.fullmatch(r"\d{1,7}", qty_text) or not 1 <= int(qty_text) <= MAX_QTY:
+            errors.append(f"Line {n}: {number}: the quantity must be a whole number from 1 to {MAX_QTY:,} (for example: {number}, 2, Base plate).")
+            continue
+        if stack and stack[-1][0] == indent:
+            depth = len(stack) - 1
+            stack[-1] = (indent, len(nodes))
+        else:
+            depth = len(stack)
+            stack.append((indent, len(nodes)))
+        parent = stack[depth - 1][1] if depth else None
+        pair = (None if parent is None else nodes[parent]["number"].lower(), number.lower())
+        if pair in seen:
+            errors.append(f"Line {n}: {number} is listed twice " + ("at the top." if parent is None else f"under {nodes[parent]['number']}."))
+            continue
+        seen.add(pair)
+        nodes.append({"line": n, "depth": depth, "number": number, "qty": int(qty_text), "desc": rest, "level": level, "parent": parent})
+    return nodes, errors
+
+
+def _apply(conn, scope_id: int, wanted: dict[str, dict], links: list[tuple], roots: dict[str, int]) -> dict:
+    """Create what is missing and link everything, inside the caller's transaction (all or none: a ValueError rolls it back).
+    wanted: {part number lower: {number, level (for a new item), desc, explicit (the level the person wrote, or None)}};
+    links: [(parent key, child key, quantity in one parent, 'Line 4: ' or '')]; roots: {key: quantity needed} for items at the top.
+    An item that already exists keeps its level; its description is filled in when it has none."""
+    conn.execute(text("SELECT id FROM scopes WHERE id = :s FOR UPDATE"), {"s": scope_id})                   # one change to a scope's tree at a time
+    have = {r[1].lower(): {"id": r[0], "number": r[1], "level": r[2], "desc": r[3], "qty": r[4]} for r in conn.execute(text(
+        "SELECT id, part_number, level, description, qty_needed FROM scope_items WHERE scope_id = :s"), {"s": scope_id})}
+    inside = {r[0] for r in conn.execute(text("SELECT component_id FROM item_components WHERE scope_id = :s"), {"s": scope_id})}
+    level, number = {}, {}
+    for key, w in wanted.items():
+        cur = have.get(key)
+        if cur and w.get("explicit") and w["explicit"] != cur["level"]:
+            raise ValueError(f"{cur['number']} is already in this scope as a {LEVEL_LABEL[cur['level']].lower()}, not a {LEVEL_LABEL[w['explicit']].lower()}.")
+        level[key] = cur["level"] if cur else w["level"]
+        number[key] = cur["number"] if cur else w["number"]
+    for pk, ck, q, where in links:
+        _check_qty(q, number[ck])
+        if RANK[level[ck]] >= RANK[level[pk]]:
+            raise ValueError(f"{where}{number[ck]} ({LEVEL_LABEL[level[ck]].lower()}) cannot go into {number[pk]} ({LEVEL_LABEL[level[pk]].lower()}): "
+                             "a part goes into a sub-assembly or assembly, a sub-assembly into an assembly.")
+    inside_now = {ck for _, ck, _, _ in links}
+    for key, q in roots.items():
+        _check_qty(q, number[key])
+        if key in inside_now:
+            raise ValueError(f"{number[key]} is listed at the top and also inside another item. Its quantity is calculated from the item it goes into, so list it only there.")
+        if key in have and have[key]["id"] in inside:
+            raise ValueError(f"{number[key]} already goes into another item, so its quantity is calculated from that one. Add it under the item it goes into instead of at the top.")
+    ids, created = {}, []
+    for key, w in wanted.items():
+        if key in have:
+            ids[key] = have[key]["id"]
+            if (w.get("desc") or "").strip() and not (have[key]["desc"] or "").strip():
+                conn.execute(text("UPDATE scope_items SET description = :d WHERE id = :i"), {"d": w["desc"].strip(), "i": ids[key]})
+        else:
+            ids[key] = conn.execute(text("INSERT INTO scope_items (scope_id, level, part_number, description, qty_needed) VALUES (:s, :l, :n, :d, :q) RETURNING id"),
+                                    {"s": scope_id, "l": level[key], "n": w["number"].strip(), "d": (w.get("desc") or "").strip() or None, "q": roots.get(key, 1)}).scalar()
+            created.append(w["number"].strip())
+    for key, q in roots.items():
+        if key in have:
+            conn.execute(text("UPDATE scope_items SET qty_needed = :q WHERE id = :i"), {"q": int(q), "i": ids[key]})
+    for pk, ck, q, _ in links:
+        conn.execute(text("""INSERT INTO item_components (scope_id, item_id, component_id, qty_per) VALUES (:s, :p, :c, :q)
+                             ON CONFLICT (item_id, component_id) DO UPDATE SET qty_per = EXCLUDED.qty_per"""),
+                     {"s": scope_id, "p": ids[pk], "c": ids[ck], "q": int(q)})
+    changed = [c for c in _recalc(conn, scope_id) if c[0] in {have[k]["id"] for k in have if k in wanted}]          # a new item's first total is no news
+    audit.record("item.tree", "scope", scope_id, {"created": created[:50], "linked": len(links), "top": len(roots)}, conn=conn)
+    return {"created": created, "linked": len(links), "top": len(roots), "changed": [(n, was, now) for _, n, was, now in changed]}
+
+
+def add_under(scope_id: int, parent_id: int | None, level: str, rows: list[tuple[str, int, str]], existing: dict[int, int] | None = None) -> dict:
+    """Add items under one parent (parent_id None = the top of the tree). rows: [(part number, quantity, description)] typed in; a number the scope
+    already has is linked, not created again. existing: {item id: quantity} of items already in the scope to put under the parent. The quantity is
+    what is in ONE parent, or what the scope needs when at the top. level: the level of the items that are new. Returns {created, linked, top, changed}
+    where changed is [(part number, was, now)] for items that already existed and whose total changed. Raises ValueError."""
+    existing = existing or {}
+    if level not in RANK:
+        raise ValueError("Choose what you are adding: assemblies, sub-assemblies or parts.")
+    with db.get_engine().begin() as conn:
+        pk = None
+        wanted: dict[str, dict] = {}
+        if parent_id is not None:
+            p = conn.execute(text("SELECT part_number, level FROM scope_items WHERE id = :i AND scope_id = :s"), {"i": int(parent_id), "s": scope_id}).first()
+            if p is None:
+                raise ValueError("The item you are adding under no longer exists.")
+            if p[1] == "part":
+                raise ValueError(f"{p[0]} is a part: nothing goes into a part.")
+            pk = p[0].lower()
+            wanted[pk] = {"number": p[0], "level": p[1], "desc": ""}
+        picked = {}
+        if existing:
+            for r in conn.execute(text("SELECT id, part_number, level FROM scope_items WHERE id = ANY(:ids) AND scope_id = :s"), {"ids": list(existing), "s": scope_id}):
+                picked[r[1]] = (r[0], r[2])
+            if len(picked) != len(existing):
+                raise ValueError("One of the items you picked is no longer in this scope.")
+        entries = [(n, q, d) for n, q, d in rows] + [(num, existing[iid], "") for num, (iid, _) in picked.items()]
+        links, roots = [], {}
+        for number, qty, desc in entries:
+            key = number.strip().lower()
+            if key in wanted and key == pk:
+                raise ValueError(f"{number} cannot go into itself.")
+            wanted.setdefault(key, {"number": number.strip(), "level": level, "desc": desc})
+            if pk is None:
+                roots[key] = int(qty)
+            else:
+                links.append((pk, key, int(qty), ""))
+        return _apply(conn, scope_id, wanted, links, roots)
+
+
+def add_tree(scope_id: int, nodes: list[dict]) -> dict:
+    """Add a whole pasted tree (nodes from parse_tree), all or none. Levels not written are taken from how far a line is indented, unless the scope
+    already has that part number (its level stays). Returns the same as add_under. Raises ValueError, with the line number where it can."""
+    if not nodes:
+        raise ValueError("Type at least one line.")
+    wanted: dict[str, dict] = {}
+    for nd in nodes:
+        key = nd["number"].lower()
+        if nd["depth"] > 2 and not nd["level"]:
+            raise ValueError(f"Line {nd['line']}: {nd['number']} is too far in. The tree has three levels: assembly, sub-assembly, part.")
+        lvl = nd["level"]
+        guess = lvl or _DEPTH_LEVEL.get(nd["depth"], "part")
+        w = wanted.setdefault(key, {"number": nd["number"], "level": guess, "desc": nd["desc"], "explicit": lvl})
+        if lvl and w["explicit"] and lvl != w["explicit"]:
+            raise ValueError(f"Line {nd['line']}: {nd['number']} is given as both a {LEVEL_LABEL[w['explicit']].lower()} and a {LEVEL_LABEL[lvl].lower()}.")
+        if lvl and not w["explicit"]:
+            w["explicit"] = w["level"] = lvl
+        if not w["explicit"] and RANK[guess] > RANK[w["level"]]:
+            w["level"] = guess
+        if not w["desc"] and nd["desc"]:
+            w["desc"] = nd["desc"]
+    links, roots = [], {}
+    for nd in nodes:
+        key = nd["number"].lower()
+        if nd["parent"] is None:
+            roots[key] = nd["qty"]
+        else:
+            links.append((nodes[nd["parent"]]["number"].lower(), key, nd["qty"], f"Line {nd['line']}: "))
+    with db.get_engine().begin() as conn:
+        return _apply(conn, scope_id, wanted, links, roots)

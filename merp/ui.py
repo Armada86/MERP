@@ -239,12 +239,23 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .itbl td { padding: .45rem .5rem; border-bottom: 1px solid var(--line, #dfe4e8); vertical-align: top; }
 .itbl .n { text-align: right; }
 .itbl td[data-l="Made"], .itbl td[data-l="Planned"] { white-space: nowrap; }
+.itbl td.item .arr { color: var(--muted, #5b6770); margin-right: .3rem; }
+.itbl td.item .lvl { font-size: .66rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #5b6770); margin-left: .45rem; }
+.itbl td.item .d { color: var(--muted, #5b6770); font-size: .8rem; }
+.itbl tr.top td { border-top: 2px solid var(--line, #cfd6db); }
+.itbl tr.rep td.item b { font-weight: 500; }
+.itbl td.per { white-space: nowrap; font-weight: 600; }
 .itbl td.ok { color: #1f7a4d; } .itbl td.warn { color: #a65b00; font-weight: 600; }
 @media (max-width: 640px) {
   .itbl thead { display: none; }
   .itbl tr { display: block; border: 1px solid var(--line, #dfe4e8); border-radius: 4px; margin-bottom: .4rem; padding: .3rem .5rem; background: var(--sheet, #fff); }
   .itbl td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .15rem 0; text-align: right; }
   .itbl td:empty { display: none; }
+  .itbl tr { margin-left: calc(var(--d, 0) * .9rem); }
+  .itbl td.item { display: block; text-align: left; padding-bottom: .25rem; }
+  .itbl td.item::before { display: none; }
+  .itbl td.item .ind { padding-left: 0 !important; }
+  .itbl tr.top td { border-top: 0; }
   .itbl td::before { content: attr(data-l); font-size: .72rem; text-transform: uppercase; color: var(--muted, #5b6770); text-align: left; }
 }
 /* the job's four buttons (Add scope, Add task, Edit job, More): two columns on a phone */
