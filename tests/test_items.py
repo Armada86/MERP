@@ -91,7 +91,8 @@ def test_saving_an_item_replaces_its_recipe_and_can_rename_it():
     items.save_item(x["sa"], "subassembly", "SA-01B", "welded", 7, {x["p1"]: 3})
     assert items.components_of(x["sa"]) == {x["p1"]: 3}
     r = db.df_fresh("SELECT part_number, description, qty_needed FROM scope_items WHERE id = :i", i=x["sa"]).iloc[0]
-    assert (r.part_number, r.description, r.qty_needed) == ("SA-01B", "welded", 7)
+    assert (r.part_number, r.description) == ("SA-01B", "welded")
+    assert r.qty_needed == 2                                      # the 7 typed is ignored: SA-01 goes into an assembly, so its quantity is calculated from that
 
 
 def test_the_level_of_an_item_that_is_in_a_recipe_or_a_task_cannot_change():

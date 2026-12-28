@@ -623,6 +623,7 @@ if scopes.empty:
 else:
     groups = [(sc, tasks[tasks["scope_id"] == sc["id"]]) for sc in scopes.to_dict("records")]
     all_items = items.items_df(scopes["id"].tolist())                  # the parts of every scope of the job, one query
+    all_links = items.links_df(scopes["id"].tolist())                  # what goes into what
     loose = tasks[tasks["scope_id"].isna()]
     for sc, grp in groups + ([(None, loose)] if not loose.empty else []):
         done = int((grp["status"] == "completed").sum())
@@ -642,7 +643,7 @@ else:
                         ui.confirm("Delete this scope?", f"“{ui.scope_name(sc['number'], sc['title'])}” is removed with its list of parts and assemblies; its tasks are kept and go directly under the job.",
                                    "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it")
         if sc:
-            items_ui.items_section(sc, all_items[all_items["scope_id"] == sc["id"]])
+            items_ui.items_section(sc, all_items[all_items["scope_id"] == sc["id"]], all_links[all_links["scope_id"] == sc["id"]])
         if grp.empty:
             st.caption("No tasks in this scope yet.")
         for t in sorted(grp.to_dict("records"), key=lambda t: (ui.urgency(t["status"], util.nn(t["due_date"])), t["sequence"])):

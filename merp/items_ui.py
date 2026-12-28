@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from merp import items, live, ui, util
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
+PLURAL = {"part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies"}
 
 
 def _plan(r) -> str:
@@ -24,25 +25,43 @@ def _made(r) -> str:
     return f"{int(r.made)} of {int(r.qty_needed)}" + (f" · {int(r.scrap)} scrapped" if int(r.scrap) else "")
 
 
-def items_section(sc: dict, df: pd.DataFrame) -> None:
-    """The list of a scope as a table; pick an item below it to edit or delete it. Add parts opens the dialog that takes pasted lines."""
+def _tree_rows(df: pd.DataFrame, links: pd.DataFrame) -> str:
+    """The rows of the tree table: each assembly with what goes into it below, indented; progress only on the first time an item is listed."""
+    number = {int(r.id): r.part_number for r in df.itertuples()}
+    out = []
+    for x in items.tree_order(df, links):
+        r, d, first = x["row"], x["depth"], x["first"]
+        desc = util.nn(r.description) or ""
+        per = (f'<td class="per n" data-l="In one {ui.e(number.get(x["parent"], ""))}">× {int(x["qty_per"])}</td>' if x["qty_per"] else '<td class="n"></td>')
+        item = (f'<td class="item" data-l="Item"><span class="ind" style="padding-left:{d * 1.4:.1f}rem">{"<span class=arr>↳</span>" if d else ""}'
+                f'<b>{ui.e(r.part_number)}</b><span class="lvl">{ui.e(LABEL[r.level])}</span></span>'
+                + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(desc)}</div>' if desc else "") + "</td>")
+        if first:
+            cells = (f'<td data-l="Needed" class="n">{int(r.qty_needed)}</td>'
+                     f'<td data-l="Planned" class="{"ok" if int(r.planned) == int(r.qty_needed) else "warn"}">{ui.e(_plan(r))}</td>'
+                     f'<td data-l="Made" class="{"ok" if int(r.made) >= int(r.qty_needed) else ""}">{ui.e(_made(r))}</td>'
+                     f'<td data-l="Available" class="n {"warn" if int(r.made) - int(r.used) < 0 else ""}">'
+                     f'{int(r.made) - int(r.used) if (int(r.made) or int(r.used)) else ""}</td>')
+        else:
+            cells = '<td class="n"></td><td></td><td></td><td class="n"></td>'
+        out.append(f'<tr class="{"top" if d == 0 else ""}{" rep" if not first else ""}" style="--d:{d}">{item}{per}{cells}</tr>')
+    return "".join(out)
+
+
+def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
+    """A scope's assembly tree as a table (assemblies, what goes into them, and so on, with the quantity in one of the item above and the total
+    needed); pick an item below it to edit or delete it. Add to the tree opens the builder."""
     sid = int(sc["id"])
     ss = st.session_state
     name = ui.scope_name(sc["number"], sc["title"])
-    with st.expander(f"Parts and assemblies ({len(df)})", expanded=len(df) > 0, icon=":material/category:", key=f"items-exp-{sid}"):
+    with st.expander(f"Parts and assemblies ({len(df)})", expanded=True, icon=":material/category:", key=f"items-exp-{sid}"):
         picked = None
         if df.empty:
-            st.caption("Nothing listed yet. Add the parts of this scope with their quantities, then the sub-assemblies and assemblies they go into.")
+            st.caption("Nothing listed yet. Start with the assemblies and how many of each this scope needs, then add what goes into each one: "
+                       "sub-assemblies, and under them the parts, with how many go into ONE of the item above.")
         else:
-            body = "".join(
-                f'<tr><td data-l="Level">{ui.e(LABEL[r.level])}</td><td data-l="Part number"><b>{ui.e(r.part_number)}</b></td>'
-                f'<td data-l="Description">{ui.e(util.nn(r.description) or "")}</td><td data-l="Needed" class="n">{int(r.qty_needed)}</td>'
-                f'<td data-l="Planned" class="{"ok" if int(r.planned) == int(r.qty_needed) else "warn"}">{ui.e(_plan(r))}</td>'
-                f'<td data-l="Made" class="{"ok" if int(r.made) >= int(r.qty_needed) else ""}">{ui.e(_made(r))}</td>'
-                f'<td data-l="Available" class="n {"warn" if int(r.made) - int(r.used) < 0 else ""}">{int(r.made) - int(r.used) if (int(r.made) or int(r.used)) else ""}</td>'
-                f'<td data-l="Made of (per one)">{ui.e(r.made_of)}</td></tr>' for r in df.itertuples())
-            st.html('<div class="itbl"><table><thead><tr><th>Level</th><th>Part number</th><th>Description</th><th class="n">Needed</th>'
-                    f'<th>Planned</th><th>Made</th><th class="n">Available</th><th>Made of (per one)</th></tr></thead><tbody>{body}</tbody></table></div>')
+            st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
+                    f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links)}</tbody></table></div>')
             ids = [int(i) for i in df["id"]]
             names = {int(r.id): f"{r.part_number} · {LABEL[r.level]}" for r in df.itertuples()}
             pk = f"items-pick-{sid}"
@@ -51,9 +70,9 @@ def items_section(sc: dict, df: pd.DataFrame) -> None:
             pick = st.selectbox("Edit or delete an item", ids, index=None, format_func=names.get, key=pk, placeholder="Pick an item")
             picked = None if pick is None else df[df["id"] == pick].iloc[0]
         c1, c2, c3 = st.columns(3)
-        if c1.button("Add parts", key=f"items-add-{sid}", icon=":material/add:", width="stretch",
-                     help="Type or paste a list: part number, quantity, description."):
-            ui.show_dialog(add_items_dialog, sid, name)
+        if c1.button("Add to the tree", key=f"items-add-{sid}", icon=":material/account_tree:", width="stretch",
+                     help="Add assemblies, then what goes into them, with quantities. Step by step, or paste an indented list."):
+            ui.show_dialog(tree_dialog, sid, name)
         if picked is not None:
             if c2.button(f"Edit {picked['part_number']}", key=f"items-edit-{sid}", icon=":material/edit:", width="stretch"):
                 ui.show_dialog(edit_item_dialog, int(picked["id"]), sid)
@@ -62,43 +81,135 @@ def items_section(sc: dict, df: pd.DataFrame) -> None:
                 if where:
                     ss[f"_items_err_{sid}"] = f"{picked['part_number']} is still used in " + " and in ".join(where) + ". Take it out there first."
                 else:
-                    ui.confirm(f"Delete {picked['part_number']}?", "It is removed from the scope's list (and its own recipe with it).", "Yes, delete it",
+                    ui.confirm(f"Delete {picked['part_number']}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
                                lambda i=int(picked["id"]): items.delete_item(i), keep_label="No, keep it")
         err = ss.pop(f"_items_err_{sid}", None)
         if err:
             st.error(err)
 
 
-@st.dialog("Add parts and assemblies", width="large")
-def add_items_dialog(scope_id: int, scope_name: str) -> None:
-    st.caption(f"Scope {scope_name}")
-    with st.form(f"add_items_{scope_id}"):
-        level = st.selectbox("What are you adding?", items.LEVELS, format_func=LABEL.get,
-                             help="Add the parts first, then the sub-assemblies, then the assemblies. A recipe (what a sub-assembly or assembly is made of) is set by editing it.")
-        raw = st.text_area("One per line: part number, quantity, description (optional)", height=220,
-                           placeholder="P001, 10, Base plate\nP002, 20, Side bracket",
-                           help="Separate the three with commas, semicolons or tabs, so a list copied from Excel can be pasted as it is.")
-        if st.form_submit_button("Add", type="primary"):
-            rows, errors = items.parse_item_lines(raw)
-            if errors:
-                for e in errors[:8]:
-                    st.error(e)
-                if len(errors) > 8:
-                    st.caption(f"... and {len(errors) - 8} more lines to fix.")
-                return
-            if not rows:
-                st.error("Type at least one line.")
-                return
-            try:
-                items.add_items(scope_id, level, rows)
-            except ValueError as ex:
-                st.error(str(ex))
-                return
-            except IntegrityError:                          # somebody added one of these part numbers a moment ago
-                st.error("One of these part numbers was added a moment ago by someone else. Open the list again and check.")
-                return
-            live.release()
-            st.rerun()
+# ---------------------------------------------------------------- adding to the tree
+def _summary(res: dict, parent: str | None) -> str:
+    """The message after an add: what is new, and which existing items got a calculated quantity."""
+    n = len(res["created"])
+    new = f"{n} new ({', '.join(res['created'][:6])}{', ...' if n > 6 else ''})" if n else "nothing new, the quantities were saved"
+    msg = f"Saved{' under ' + parent if parent else ''}: {new}."
+    if res["changed"]:
+        msg += " Quantities now calculated from the tree: " + ", ".join(f"{x} {was} → {now}" for x, was, now in res["changed"][:6]) + \
+               (" ..." if len(res["changed"]) > 6 else "") + "."
+    return msg
+
+
+def _do_add(sid: int, parent: int | None, parent_label: str | None) -> None:
+    """Callback of the builder's Add button."""
+    ss = st.session_state
+    rk = f"tb{sid}_raw"
+    rows, errors = items.parse_item_lines(ss.get(rk, ""))
+    picks = {int(i): int(ss.get(f"tb{sid}_exq_{parent}_{i}", 1)) for i in ss.get(f"tb{sid}_ex_{parent}", [])}
+    if errors:
+        ss[f"tb{sid}_err"] = "\n\n".join(errors[:8]) + (f"\n\n... and {len(errors) - 8} more lines to fix." if len(errors) > 8 else "")
+        return
+    if not rows and not picks:
+        ss[f"tb{sid}_err"] = "Type at least one line, or pick an item that is already in the scope."
+        return
+    try:
+        res = items.add_under(sid, parent, ss.get(f"tb{sid}_lvl_{parent}") or "assembly", rows, picks)
+    except ValueError as ex:
+        ss[f"tb{sid}_err"] = str(ex)
+        return
+    except IntegrityError:                                  # somebody added one of these part numbers a moment ago
+        ss[f"tb{sid}_err"] = "One of these part numbers was added a moment ago by someone else. Check the list and try again."
+        return
+    ss[rk] = ""
+    ss[f"tb{sid}_ex_{parent}"] = []
+    ss[f"tb{sid}_ok"] = _summary(res, parent_label)
+
+
+def _do_paste(sid: int) -> None:
+    """Callback of the paste tab's button."""
+    ss = st.session_state
+    nodes, errors = items.parse_tree(ss.get(f"tp{sid}_raw", ""))
+    if errors:
+        ss[f"tb{sid}_err"] = "\n\n".join(errors[:8]) + (f"\n\n... and {len(errors) - 8} more lines to fix." if len(errors) > 8 else "")
+        return
+    try:
+        res = items.add_tree(sid, nodes)
+    except ValueError as ex:
+        ss[f"tb{sid}_err"] = str(ex)
+        return
+    except IntegrityError:
+        ss[f"tb{sid}_err"] = "One of these part numbers was added a moment ago by someone else. Check the list and try again."
+        return
+    ss[f"tp{sid}_raw"] = ""
+    ss[f"tb{sid}_ok"] = _summary(res, None)
+
+
+def _builder(sid: int) -> None:
+    ss = st.session_state
+    df, links = items.items_df([sid]), items.links_df([sid])
+    by_id = {int(r.id): r for r in df.itertuples()}
+    holders = [int(x["row"].id) for x in items.tree_order(df, links) if x["first"] and RANK[x["row"].level] >= 1]
+    options = [None] + holders
+    pk = f"tb{sid}_parent"
+    if ss.get(pk) not in options:
+        ss.pop(pk, None)
+    parent = st.selectbox("Add under", options, format_func=lambda i: "Top of the tree (nothing above it)" if i is None
+                          else f"{by_id[i].part_number} · {LABEL[by_id[i].level]}", key=pk,
+                          help="Start at the top with the assemblies. Then choose an assembly and add its sub-assemblies and parts, then a sub-assembly and add its parts.")
+    plabel = by_id[parent].part_number if parent is not None else None
+    top_rank = RANK[by_id[parent].level] if parent is not None else len(items.LEVELS)
+    lvls = [lv for lv in reversed(items.LEVELS) if RANK[lv] < top_rank]
+    st.selectbox("What are you adding?", lvls, format_func=PLURAL.get, key=f"tb{sid}_lvl_{parent}")
+    if parent is not None:
+        cands = df[(df["level"].map(RANK) < top_rank) & ~df["id"].isin(links[links["item_id"] == parent]["component_id"])]
+        cands_ids = [int(i) for i in cands["id"]]
+        if cands_ids:
+            names = {int(r.id): f"{r.part_number} · {LABEL[r.level]}" for r in cands.itertuples()}
+            ek = f"tb{sid}_ex_{parent}"
+            ss.setdefault(ek, [])
+            chosen = st.multiselect(f"Items already in this scope that go into {plabel}", cands_ids, format_func=names.get, key=ek,
+                                    placeholder="Pick items you added before")
+            for iid in chosen:
+                qk = f"tb{sid}_exq_{parent}_{iid}"
+                ss.setdefault(qk, 1)
+                st.number_input(f"{names[iid].split(' · ')[0]}: quantity in ONE {plabel}", min_value=1, max_value=items.MAX_QTY, step=1, key=qk)
+    st.text_area(("New ones, one per line: part number, quantity needed, description (optional)" if parent is None else
+                  f"New ones, one per line: part number, quantity in ONE {plabel}, description (optional)"),
+                 key=f"tb{sid}_raw", height=170, placeholder="A001, 6, Frame\nA002, 4, Gate" if parent is None else
+                 ("SA001, 2, Weldment\nSA002, 1" if top_rank >= 2 else "P001, 3, Base plate\nP002, 1, Side bracket"),
+                 help="Separate the three with commas, semicolons or tabs, so a list copied from Excel can be pasted as it is. A number the scope "
+                      "already has is linked, not added twice.")
+    st.button("Add", key=f"tb{sid}_add", type="primary", width="stretch", on_click=_do_add, args=(sid, parent, plabel))
+
+
+def _paster(sid: int) -> None:
+    st.caption("Paste or type the whole tree. Indent what goes into an item under it (a tab, or spaces). The quantity of a top line is what the scope "
+               "needs; the quantity of an indented line is how many go into ONE of the line above.")
+    st.code("A001, 6, Frame\n  SA001, 2, Weldment\n    P001, 3, Base plate\n    P002, 1, Side bracket\n  P009, 4, Loose bracket, part\nA002, 4, Gate\n  SA001, 1",
+            language=None)
+    st.caption("Top lines are assemblies, one step in are sub-assemblies, two steps in are parts. To say otherwise end the line with `, part`, "
+               "`, sub-assembly` or `, assembly`. A part number the scope already has keeps its level and is linked, not added twice. "
+               "An item that goes into several places is simply listed under each.")
+    st.text_area("The tree", key=f"tp{sid}_raw", height=260, label_visibility="collapsed")
+    st.button("Add the tree", key=f"tp{sid}_add", type="primary", width="stretch", on_click=_do_paste, args=(sid,))
+
+
+@st.dialog("Add to the assembly tree", width="large")
+def tree_dialog(scope_id: int, scope_name: str) -> None:
+    ss = st.session_state
+    st.caption(f"Scope {scope_name}. Each press of Add is saved at once; press Done when you have finished.")
+    if ss.get(f"tb{scope_id}_err"):
+        st.error(ss.pop(f"tb{scope_id}_err"))
+    if ss.get(f"tb{scope_id}_ok"):
+        st.success(ss.pop(f"tb{scope_id}_ok"))
+    t1, t2 = st.tabs(["Step by step", "Paste a tree"])
+    with t1:
+        _builder(scope_id)
+    with t2:
+        _paster(scope_id)
+    if st.button("Done", key=f"tb{scope_id}_done", width="stretch"):
+        live.release()
+        st.rerun()
 
 
 @st.dialog("Edit part or assembly", width="large")
@@ -115,7 +226,13 @@ def edit_item_dialog(item_id: int, scope_id: int) -> None:
     level = st.selectbox("Level", items.LEVELS, index=items.LEVELS.index(row["level"]), format_func=LABEL.get, key=f"{k}_lvl")
     c1, c2 = st.columns([2, 1])
     number = c1.text_input("Part number", row["part_number"], max_chars=60, key=f"{k}_num")
-    qty = c2.number_input("Quantity needed", min_value=1, max_value=items.MAX_QTY, step=1, value=int(row["qty_needed"]), key=f"{k}_qty")
+    parents = items.parents_of(item_id)
+    qty = c2.number_input("Quantity needed" + (" (calculated)" if parents else ""), min_value=1, max_value=items.MAX_QTY, step=1,
+                          value=int(row["qty_needed"]), disabled=bool(parents), key=f"{k}_qty")
+    if parents:
+        names_up = df.set_index("id")["part_number"].to_dict()
+        st.caption("Goes into " + ", ".join(f"{names_up.get(p, '?')} (× {q})" for p, q in parents.items())
+                   + ". Its quantity is calculated from those: change how many are needed on the item above it.")
     desc = st.text_input("Description", util.nn(row["description"]) or "", max_chars=120, key=f"{k}_desc")
     comps: dict[int, int] = {}
     if level != "part":

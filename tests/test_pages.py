@@ -375,9 +375,9 @@ def test_the_job_page_lists_the_parts_of_a_scope_with_their_recipe_and_what_the_
     assert not at.exception, [e.value for e in at.exception]
     page = _html(at)
     assert "Parts and assemblies (3)" in " ".join(e.label for e in at.expander) or "Parts and assemblies (3)" in page
-    for text in ("P-1", "Base plate", "SA-1", "2 × P-1, 1 × P-2", "10 of 10", "No task makes it yet", "Makes:", "SA-1 0 of 5", "Uses:", "P-1 0 of 10"):
+    for text in ("P-1", "Base plate", "SA-1", "↳", "× 2", "× 1", "10 of 10", "No task makes it yet", "Makes:", "SA-1 0 of 5", "Uses:", "P-1 0 of 10"):
         assert text in page, text
-    assert any(b.label == "Add parts" for b in at.button)
+    assert any(b.label == "Add to the tree" for b in at.button)
 
 
 def test_the_picker_offers_edit_and_delete_for_the_chosen_item_and_refuses_to_delete_one_in_use(shop):
@@ -473,3 +473,20 @@ def test_the_job_page_shows_the_message_of_a_count_button(shop):
     db.run("UPDATE tasks SET status = 'completed' WHERE id = :t", t=b)
     at.button(key=f"cnt_j{b}_{sa}_made").click().run()
     assert "finished" in _flashes(at)                                                       # and the refusal is shown
+
+
+def test_the_job_page_shows_the_assembly_tree_indented_with_quantities_per_one_and_calculated_totals(shop):
+    p1, p2, sa = shop["items"]["p1"], shop["items"]["p2"], shop["items"]["sa"]
+    items.add_under(shop["scope"], None, "assembly", [("A-9", 3, "Whole thing")])
+    items.add_under(shop["scope"], int(items.items_df([shop["scope"]]).set_index("part_number").loc["A-9", "id"]), "subassembly", [], {sa: 2})
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert "A-9" in page and "× 2" in page and 'style="--d:2"' in page                        # A-9 > SA-1 > its parts, two steps in
+    assert page.index("A-9") < page.index("SA-1")                                              # the assembly is listed before what is inside it
+    need = items.items_df([shop["scope"]]).set_index("id")["qty_needed"]
+    assert (int(need[sa]), int(need[p1]), int(need[p2])) == (6, 12, 6)                         # 3 A-9 x 2 SA-1; x 2 P-1 and x 1 P-2 in each SA-1
+    assert any(b.label == "Add to the tree" for b in at.button)
+    assert items.violations() == []

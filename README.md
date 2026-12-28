@@ -103,20 +103,29 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
 
 ## Parts, sub-assemblies and assemblies (the four levels)
 The shop works with four levels: **raw material, parts, sub-assemblies, assemblies**. A **job** is the umbrella, a **scope** is a sub-job, and every scope has its own list of items.
-- **Jobs & tasks > open a job > the scope's *Parts and assemblies* list** (under the scope heading). **Add parts** takes a typed or pasted list, one item per line: *part number, quantity, description* (the
-  description is optional; commas, semicolons or tabs between them, so a list copied from Excel works). Choose the level first (Part, Sub-assembly, Assembly). A bad line is reported with its line number
-  and nothing is added. A part number is unique within its scope (not case-sensitive); the same number can be used in another scope. Quantities are whole pieces.
-- **Recipes:** pick an item under the list and press *Edit*. A sub-assembly or assembly has **Made of**: the items that go into one unit and how many of each (*SA-01 = 2 × P001 + 1 × P002*; *A-1 = 2 × SA-01 + 4 × P002*).
-  A recipe only uses items of a **lower level** from the **same scope** (parts into sub-assemblies and assemblies, sub-assemblies into assemblies); a part has no recipe, its raw material is set on the task that makes it.
-  The list shows the recipe in *Made of (per one)*. An item that is in a recipe or a task cannot change level, and cannot be deleted until it is taken out there (the message says where it is used).
+- **The assembly tree:** **Jobs & tasks > open a job > the scope's *Parts and assemblies*** shows the scope as a tree: the **assemblies** at the top (with how many the scope needs), under each the
+  **sub-assemblies and parts that go into it**, indented, and under a sub-assembly its parts. The quantity on an indented line is how many go into **ONE** of the line above (*In one*); the **Needed** column is the total,
+  **calculated** from the tree: *6 × A001 > 2 × SA001 > 3 × P001* needs 6, 12 and 36. Change the 6 once and everything below follows. An item that goes into several places (a sub-assembly in two assemblies, a part in
+  both a sub-assembly and straight into an assembly) is listed under each and its total is the sum. The progress columns (Planned, Made, Available) show on the first line of an item.
+- **Adding to it:** **Add to the tree** opens a dialog (each Add is saved at once; **Done** closes it).
+  - **Step by step:** choose **Add under** (*Top of the tree*, or an assembly, or a sub-assembly), what you are adding (assemblies at the top; sub-assemblies or parts under an assembly; parts under a sub-assembly), optionally pick
+    **items already in the scope** (with how many go into one of the parent), and type new ones one per line: *part number, quantity, description* (description optional; commas, semicolons or tabs, so a list from Excel can be pasted).
+  - **Paste a tree:** one box for the whole tree, each line indented under what it goes into (a tab or spaces; `-` bullets are fine): *A001, 6, Frame* / *  SA001, 2, Weldment* / *    P001, 3, Base plate*. Top lines are assemblies, one step in
+    sub-assemblies, two steps in parts; end a line with `, part`, `, sub-assembly` or `, assembly` to say otherwise (a loose part straight under an assembly: `P009, 4, Loose bracket, part`). Pasting the same tree again changes nothing.
+  - A part number the scope already has is **linked, not created again** (it keeps its level); the message says which quantities were recalculated. A bad line is reported with its line number and nothing is added. A part number is
+    unique within its scope (not case-sensitive). Quantities are whole pieces, 1 to 1,000,000, and no total may pass 1,000,000.
+  - **Rules:** a part goes into a sub-assembly or an assembly, a sub-assembly into an assembly, nothing goes into a part. An item that already goes into another one cannot also be put at the top (its quantity is calculated); an item
+    taken out of the tree keeps the quantity it had and is at the top again. Quantities typed earlier (before the tree) for items you now put under another are replaced by the calculated ones; the message lists them.
+- **Changing it later:** pick an item under the table and press *Edit*: level, part number, description, and **Made of** (what goes into one of it, with the quantities, which is also how you take something out). An item that goes into another shows its
+  *Needed* as calculated and says where it goes. *Delete* is refused while the item is in a recipe or a task (the message says where); deleting an assembly leaves what was in it at the top of the tree.
 - **What a task makes and uses:** Add task / Edit task show **What this task makes and uses** as soon as the task is in a scope that has items. *This task makes* = items with the quantity for the whole task (raw material into
   parts: just the parts; parts into sub-assemblies; sub-assemblies into assemblies). *This task uses* = items of a lower level than what it makes. When the outputs have recipes the page says what they take and
   **Fill 'uses' from the recipes** puts those in (change them if the shop does it differently; the page only warns). The quantity of a made item starts from what the scope's other tasks do not already make.
   The same item cannot be both used and made by one task; a task outside a scope has no items. **Raw material stays under Materials** (and the lots, scanned at the task).
-- The list shows **Made by tasks** per item: *10 of 10* (green) when the tasks make exactly what is needed, *6 of 10 (4 missing)* / *12 of 10 (2 extra)* / *No task makes it yet* (orange), so a part nobody makes is easy to see.
+- The table shows **Planned** per item: *10 of 10* (green) when the tasks make exactly what is needed, *6 of 10 (4 missing)* / *12 of 10 (2 extra)* / *No task makes it yet* (orange), so a part nobody makes is easy to see.
   The task cards (job page and My work) show **Uses** and **Makes**. The skid label's part numbers start from what the task makes (*P001 x10*), and can be changed.
 - Deleting a scope deletes its list and recipes; its tasks stay and lose their makes/uses lines. Moving a task to another scope empties its makes/uses lines. Tables `scope_items`, `item_components`, `task_items`
-  (migration `006`); the rules are in `merp/items.py` (`items.violations()` lists rows that break them), the screens in `merp/items_ui.py`.
+  (migration `006`; the tree is `item_components`, no new tables); the rules are in `merp/items.py` (`items.violations()` lists rows that break them, including a total that does not match the tree), the screens in `merp/items_ui.py`.
 - **Counting while the work is done (progress):** a task that is running or paused has a **Count pieces** button (on the job page and in My work). For each part the task *makes* there are **Made** and **Scrap**
   buttons with a quantity box; for each part it *uses* there is **Used**; **Undo** takes back the latest count of that part (made, scrapped or used). Every press is saved at once and is a row in the
   `item_movements` ledger (who, when, which task): nothing is edited or deleted, a correction is a new row with the opposite quantity, the same way the stock ledger works. Scrap is not counted as made.
