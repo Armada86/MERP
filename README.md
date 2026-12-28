@@ -168,9 +168,15 @@ Every tap on a Streamlit page runs the whole script again, and each database rea
   the batch department save in Setups, and the confirm dialogs (they close with one rerun).
 
 ## Sign-in and sessions
-- **The session lives in a cookie only** (`merp_session`, 14 days at most, 4 days without use). The address bar never carries a token: older versions put one in
-  `?s=...`, which let anyone who saw the link sign in as that person. That parameter is now ignored and removed from the address. Where a host blocks cookies,
-  people sign in again after reloading the page. The cookie is set from the page, so it cannot be HttpOnly; the token behind it is random and stored only as a hash.
+- **The session lives in the browser only, never in the address** (14 days at most, 4 days without use). It is a random token, kept in the cookie `merp_session`
+  and, as a second copy, in the browser's own storage (`localStorage`, key `merp_session`). The address bar never carries a token: older versions put one in
+  `?s=...`, which let anyone who saw the link sign in as that person. That parameter is now ignored and removed from the address.
+  **Why two copies:** some hosts, Streamlit Community Cloud among them, strip cookies from the connection the app reads, so after a reload the app could not see the
+  cookie and everybody was signed out. After a reload the app reads the cookie first; if it is not there, a small component (`auth._bridge`) hands back the stored
+  token and the person is signed in without typing anything (the page stays hidden for a moment, 3 seconds at most, so the sign-in form does not flash). Signing out
+  clears both. Both copies are written from the page, so neither can be HttpOnly: a script that runs in the page could read them (which is why text people type is escaped before it is shown).
+  The token is random and only its hash is stored in the database, and the database ends it at 14 days or after 4 idle days, whatever the browser
+  still holds.
 - **Every click is checked against the database.** Switching an account off, *signing out everywhere* (a password reset does that) or changing a role or department
   takes effect on that person's next click, not when they next reload (`auth.require_login` / `auth._check_session`).
 - **Wrong passwords:** every 5th wrong password in a row locks the account, for 1, 2, 4, 8 and then 15 minutes at most; a right password resets the count, and

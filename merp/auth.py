@@ -99,15 +99,53 @@ def _check_session(token: str) -> dict | None:
     return _user_dict(row.iloc[0])
 
 
-def _restore_session() -> dict | None:
-    """After a page refresh the Streamlit session is new, but the browser still sends its cookie."""
-    token = st.context.cookies.get(COOKIE)
+def _adopt(token) -> dict | None:
+    """Sign in with a token the browser sent back, if the database still knows it."""
     if not isinstance(token, str) or not token:
         return None
     user = _check_session(token)
     if user:
         st.session_state["_token"] = token
     return user
+
+
+def _restore_session() -> dict | None:
+    """After a page refresh the Streamlit session is new, but the browser still sends its cookie."""
+    return _adopt(st.context.cookies.get(COOKIE))
+
+
+# Some hosts (Streamlit Community Cloud) strip cookies from the connection the app reads, so a reload would sign everyone out. The same token is
+# therefore also kept in the browser's own storage, and a small component hands it back to the app after a reload. Same safety as the cookie:
+# the script can read it (so it is not HttpOnly either), it is random, only its hash is stored here, and it ends with the session.
+_BRIDGE_JS = """
+export default function(component) {
+  const { data, setStateValue } = component;
+  let value = "";
+  try {
+    if (data && data.clear) localStorage.removeItem("merp_session");
+    if (data && data.set) localStorage.setItem("merp_session", data.set);
+    value = localStorage.getItem("merp_session") || "";
+  } catch (e) {}
+  setStateValue("stored", value);
+}
+"""
+_bridge_component = st.components.v2.component("merp_session_bridge", js=_BRIDGE_JS)
+
+# Until the browser has answered, the page is hidden (at most 3 seconds, by CSS alone, so a blocked script cannot leave a blank page):
+# no flash of the sign-in form for someone who is about to be signed in.
+_HIDE_UNTIL_ANSWERED = ("<style>[data-testid='stMain']{visibility:hidden;animation:merp-reveal 0s 3s forwards}"
+                        "@keyframes merp-reveal{to{visibility:visible}}</style>")
+
+
+def _bridge(set_token: str = "", clear: bool = False) -> str | None:
+    """What the browser's storage holds: None until the browser has answered, "" when it holds nothing."""
+    mode = "set" if set_token else "clear" if clear else "read"
+    key = f"merp_bridge_{mode}"
+    state = st.session_state.get(key)
+    if mode != "set" and (state is None or state.get("stored") is None):
+        st.html(_HIDE_UNTIL_ANSWERED)                       # drawn before anything else, so the sign-in form never shows for a moment
+    res = _bridge_component(data={"set": set_token, "clear": clear}, key=key, default={"stored": None}, on_stored_change=lambda: None)
+    return res.stored
 
 
 def revoke_sessions(employee_id: int) -> None:
@@ -123,15 +161,13 @@ def logout() -> None:
     st.session_state["_clear_cookie"] = True
 
 
-def _cookie_scripts() -> None:
+def _cookie_scripts(token: str | None, clear: bool) -> None:
     """Set or clear the browser cookie. Runs in the page after sign-in / sign-out."""
-    ss = st.session_state
-    token = ss.pop("_set_cookie", None)
     if token:
         age = SESSION_DAYS * 86400
         st.html(f"<script>document.cookie = '{COOKIE}={token}; Max-Age={age}; Path=/; SameSite=Lax'"
                 f" + (location.protocol === 'https:' ? '; Secure' : '');</script>", unsafe_allow_javascript=True)
-    if ss.pop("_clear_cookie", False):
+    if clear:
         st.html(f"<script>document.cookie = '{COOKIE}=; Max-Age=0; Path=/';</script>", unsafe_allow_javascript=True)
 
 
@@ -296,10 +332,11 @@ def require_login() -> dict:
     """Show login / setup if needed (and stop); otherwise return the user.
     Whoever is signed in is checked against the database on every run, so switching an account off, signing it out everywhere or
     changing its role or department takes effect on that person's next click, not when they next reload the page."""
-    _cookie_scripts()
+    ss = st.session_state
+    set_token, clear = ss.pop("_set_cookie", None) or "", bool(ss.pop("_clear_cookie", False))
+    _cookie_scripts(set_token, clear)
     if st.query_params.get(LEGACY_QPARAM) is not None:      # a link from an older version carries a session token: drop it from the address
         st.query_params.pop(LEGACY_QPARAM, None)
-    ss = st.session_state
     user = ss.get("user")
     if user:
         tok = ss.get("_token")
@@ -310,8 +347,13 @@ def require_login() -> dict:
             ss["_session_ended"] = True
         else:
             ss["user"] = user
+            if set_token:                                   # just signed in: keep the token in the browser's storage too
+                _bridge(set_token)
     else:
-        user = _restore_session()
+        user = _restore_session()                           # the cookie
+        if not user:
+            stored = _bridge(set_token, clear)              # the browser's storage, for hosts that hide cookies from the app
+            user = None if clear else _adopt(stored)
         if user:
             ss["user"] = user
     if user:
