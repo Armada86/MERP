@@ -9,8 +9,12 @@ is_admin = user["role"] == "admin"
 st.title("Jobs & tasks")
 st.caption("Tap a job card to open it: its task cards are under it, where you can add tasks or assign operators.")
 label_ui.offer("jobs")
+if ss_flash := st.session_state.pop("_flash_err", None):          # set by the "Count pieces" buttons and other callbacks
+    st.error(ss_flash)
 if ss_flash := st.session_state.pop("_flash_warn", None):
     st.warning(ss_flash)
+if ss_flash := st.session_state.pop("_flash_ok", None):
+    st.success(ss_flash)
 
 PRIORITIES = ["low", "normal", "high", "urgent"]
 ss = st.session_state
@@ -328,13 +332,20 @@ def tree_node(t, kids, by_id) -> str:
 
 # Actions run as button callbacks (before the page runs again), so a tap runs the page once; work done after the click followed by
 # st.rerun() ran the whole page twice (two blinks, seconds on a slow database).
-def _finish_task(task_id: int, tm_ids: list, label: str) -> None:
+def _finish_task(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: ss[f"jused_{task_id}_{i}"] for i in tm_ids}
-    done = services.complete_task(task_id, used, by=user["id"])
+    try:
+        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys))
+    except ValueError as ex:
+        ss["_flash_warn"] = str(ex)
+        return
     if done:
         ss["label_offer"] = {"task_id": int(task_id), "name": label}
-        if done.short:
-            ss["_flash_warn"] = ui.short_stock_message(done.short)
+        notes = ([ui.short_stock_message(done.short)] if done.short else []) + (
+            ["More were used than were made of " + ", ".join(f"{n} ({-q} short)" for n, q in done.item_short) + ". Tell a supervisor so the counts are checked."]
+            if done.item_short else [])
+        if notes:
+            ss["_flash_warn"] = " ".join(notes)
 
 
 def _save_assignees(task_id: int) -> None:
@@ -501,6 +512,8 @@ task_mats = db.df("""
     WHERE tm.task_id IN (SELECT id FROM tasks WHERE job_id = :j) ORDER BY m.name""", j=int(job_id))
 
 task_io = items.task_items_df(tasks["id"].tolist())        # what each task makes and uses (one query for the whole job)
+item_counts = items.counts_df(tasks["id"].tolist())       # what each task has counted so far (made / scrap / used)
+item_tot = items.item_totals(task_io["item_id"].tolist())  # made / used of those items over all tasks (for "available")
 clock = services.on_the_clock(tasks["id"].tolist())       # who is on each task's clock (one query for the whole job)
 draws_all = services.lot_draws(tasks["id"].tolist())      # what the tasks took from lots (their labels were scanned)
 st.html(f'<p class="sec">Tasks ({len(tasks)})</p>')
@@ -529,7 +542,10 @@ def task_card(t):
     mat_line = "; ".join(f'{float(r.qty_required):g} {ui.e(r.unit)} {ui.e(r.name)}' + (" (operator)" if r.by_operator else "")
                          for r in mine.itertuples())
     desc = util.nn(t["description"])
-    makes, uses = items.io_text(task_io, int(t["id"]), "output"), items.io_text(task_io, int(t["id"]), "input")
+    if t["status"] == "pending" and not len(item_counts[item_counts["task_id"] == t["id"]]):
+        makes, uses = items.io_text(task_io, int(t["id"]), "output"), items.io_text(task_io, int(t["id"]), "input")
+    else:                                                          # started: show how far each line has come (6 of 10)
+        makes, uses = items.io_progress(task_io, item_counts, int(t["id"]), "output"), items.io_progress(task_io, item_counts, int(t["id"]), "input")
     with st.container(key=f"jt-{ui.task_state(t['status'], tdue)}-{t['id']}"):
         st.html(f'<span id="task-{int(t["id"])}"></span><div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
@@ -543,6 +559,8 @@ def task_card(t):
         if t["status"] != "pending" or t["elapsed_seconds"]:
             ui.timer(t["elapsed_seconds"], t["estimated_hours"], t["status"], bool(t["running"]))
         if t["status"] != "completed" and not cancelled:
+            if t["status"] in ("in_progress", "paused"):
+                items_ui.count_panel(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot, user["id"])
             c1, c2 = st.columns(2)
             if t["status"] == "in_progress":
                 c1.button("Pause", key=f"jpause_{t['id']}", icon=":material/pause:", width="stretch",
@@ -566,8 +584,9 @@ def task_card(t):
                                    "stock will show below zero until the count is checked.")
                 if mine.empty:
                     st.caption("No materials recorded for this task.")
+                item_keys = items_ui.finish_inputs(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot)
                 st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch", on_click=_finish_task,
-                          args=(int(t["id"]), list(used), f"{t['name']} ({job['job_number']})"))
+                          args=(int(t["id"]), list(used), f"{t['name']} ({job['job_number']})", item_keys))
         elif t["status"] == "completed":
             if st.button("Print barcode", key=f"jlbl_{t['id']}", icon=":material/qr_code_2:", width="stretch",
                          help="The label of a skid of the parts this task made."):

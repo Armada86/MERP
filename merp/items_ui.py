@@ -17,6 +17,13 @@ def _plan(r) -> str:
     return f"{got} of {need}" + ("" if got == need else f" ({need - got} missing)" if got < need else f" ({got - need} extra)")
 
 
+def _made(r) -> str:
+    """What has really been counted: 6 of 10, with the scrap beside it."""
+    if not int(r.made) and not int(r.scrap):
+        return ""
+    return f"{int(r.made)} of {int(r.qty_needed)}" + (f" · {int(r.scrap)} scrapped" if int(r.scrap) else "")
+
+
 def items_section(sc: dict, df: pd.DataFrame) -> None:
     """The list of a scope as a table; pick an item below it to edit or delete it. Add parts opens the dialog that takes pasted lines."""
     sid = int(sc["id"])
@@ -30,10 +37,12 @@ def items_section(sc: dict, df: pd.DataFrame) -> None:
             body = "".join(
                 f'<tr><td data-l="Level">{ui.e(LABEL[r.level])}</td><td data-l="Part number"><b>{ui.e(r.part_number)}</b></td>'
                 f'<td data-l="Description">{ui.e(util.nn(r.description) or "")}</td><td data-l="Needed" class="n">{int(r.qty_needed)}</td>'
-                f'<td data-l="Made by tasks" class="{"ok" if int(r.planned) == int(r.qty_needed) else "warn"}">{ui.e(_plan(r))}</td>'
+                f'<td data-l="Planned" class="{"ok" if int(r.planned) == int(r.qty_needed) else "warn"}">{ui.e(_plan(r))}</td>'
+                f'<td data-l="Made" class="{"ok" if int(r.made) >= int(r.qty_needed) else ""}">{ui.e(_made(r))}</td>'
+                f'<td data-l="Available" class="n {"warn" if int(r.made) - int(r.used) < 0 else ""}">{int(r.made) - int(r.used) if (int(r.made) or int(r.used)) else ""}</td>'
                 f'<td data-l="Made of (per one)">{ui.e(r.made_of)}</td></tr>' for r in df.itertuples())
             st.html('<div class="itbl"><table><thead><tr><th>Level</th><th>Part number</th><th>Description</th><th class="n">Needed</th>'
-                    f'<th>Made by tasks</th><th>Made of (per one)</th></tr></thead><tbody>{body}</tbody></table></div>')
+                    f'<th>Planned</th><th>Made</th><th class="n">Available</th><th>Made of (per one)</th></tr></thead><tbody>{body}</tbody></table></div>')
             ids = [int(i) for i in df["id"]]
             names = {int(r.id): f"{r.part_number} · {LABEL[r.level]}" for r in df.itertuples()}
             pk = f"items-pick-{sid}"
@@ -129,6 +138,13 @@ def edit_item_dialog(item_id: int, scope_id: int) -> None:
     where = items.usage(item_id)
     if where:
         st.caption("Used in " + " and in ".join(where) + ".")
+    hist = items.history(item_id, 12)
+    if not hist.empty:
+        with st.expander(f"Counts so far (made {int(row['made'])}, used {int(row['used'])}, scrapped {int(row['scrap'])})"):
+            st.html("<table class='itbl-h'>" + "".join(
+                f"<tr><td>{ui.e(h.created_at.strftime('%b %d %H:%M'))}</td><td>{ui.e(items.KIND_LABEL[h.kind])} {int(h.qty):+d}</td>"
+                f"<td>{ui.e(util.nn(h.task) or 'deleted task')}</td><td>{ui.e(util.nn(h.person) or '')}</td><td>{ui.e(util.nn(h.note) or '')}</td></tr>"
+                for h in hist.itertuples()) + "</table>")
     if st.button("Save", type="primary", key=f"{k}_save"):
         if not number.strip():
             st.error("Enter a part number.")
@@ -205,3 +221,99 @@ def task_items_editor(scope_id: int | None, key: str, task_id: int | None = None
             if inputs:
                 st.caption(":material/warning: What the task uses is not what the recipes say.")
     return inputs, outputs
+
+
+# ---------------------------------------------------------------- counting while the work is done
+def _count(task_id: int, item_id: int, kind: str, qkey: str, user_id: int) -> None:
+    """Button callback: the operator counts pieces made / used / scrapped."""
+    ss = st.session_state
+    try:
+        res = items.record(task_id, item_id, kind, int(ss.get(qkey, 1)), by=user_id)
+    except ValueError as ex:
+        ss["_flash_err"] = str(ex)
+        return
+    n = int(ss.get(qkey, 1))
+    ss[qkey] = 1
+    if kind == "used" and res["available"] < 0:
+        ss["_flash_warn"] = (f"{res['part_number']}: {-res['available']} more were used than were made. "
+                             "Tell your supervisor so the counts are checked.")
+    else:
+        ss["_flash_ok"] = f"{res['part_number']}: {items.KIND_LABEL[kind].lower()} {n} (this task: {res['total']})."
+
+
+def _undo(task_id: int, item_id: int, kind: str, user_id: int) -> None:
+    ss = st.session_state
+    try:
+        res = items.undo_last(task_id, item_id, kind, by=user_id)
+    except ValueError as ex:
+        ss["_flash_err"] = str(ex)
+        return
+    ss["_flash_ok"] = f"{res['part_number']}: the last count ({items.KIND_LABEL[res['kind']].lower()}) was taken back (this task: {res['total']})."
+
+
+def count_panel(task_id: int, key: str, tio: pd.DataFrame, counts: pd.DataFrame, all_items: pd.DataFrame, user_id: int) -> None:
+    """The 'Count pieces' popover of a task that is running or paused: for each part the task makes, add made or scrapped pieces; for each it uses,
+    add pieces used; and take the last count back. Everything is saved as it is pressed (a ledger, items.record)."""
+    lines = tio[tio["task_id"] == task_id]
+    if lines.empty:
+        return
+    c = counts[counts["task_id"] == task_id].set_index("item_id") if not counts.empty else counts
+    info = {int(r.id): r for r in all_items.itertuples()}
+    with st.popover("Count pieces", icon=":material/pin:", width="stretch", key=f"count-pop-{key}"):
+        st.caption("Count what you made or used as you go; each press is saved. Scrap is not counted as made.")
+        for r in lines.sort_values(["role", "part_number"], ascending=[False, True]).itertuples():
+            iid = int(r.item_id)
+            made = used = scrap = 0
+            if not counts.empty and iid in c.index:
+                made, used, scrap = int(c.loc[iid, "made"]), int(c.loc[iid, "used"]), int(c.loc[iid, "scrap"])
+            it = info.get(iid)
+            left = (int(it.made) - int(it.used)) if it is not None else 0
+            if r.role == "output":
+                st.markdown(f"**{ui.e(r.part_number)}** makes: {made} of {int(r.qty)}" + (f" · {scrap} scrapped" if scrap else ""))
+            else:
+                st.markdown(f"**{ui.e(r.part_number)}** uses: {used} of {int(r.qty)} · {left} available")
+            qk = f"cnt_{key}_{iid}"
+            st.session_state.setdefault(qk, 1)
+            c1, c2, c3, c4 = st.columns([1.2, 1, 1, 1])
+            c1.number_input("Pieces", min_value=1, max_value=items.MAX_QTY, step=1, key=qk, label_visibility="collapsed")
+            kinds = ["made", "scrap"] if r.role == "output" else ["used"]
+            for col, kind in zip((c2, c3), kinds):
+                col.button("Made" if kind == "made" else "Scrap" if kind == "scrap" else "Used", key=f"{qk}_{kind}", width="stretch",
+                           type="primary" if kind != "scrap" else "secondary", on_click=_count, args=(task_id, iid, kind, qk, user_id))
+            c4.button("Undo", key=f"{qk}_undo", width="stretch", help="Takes back the latest count of this part (made, scrapped or used).",
+                      on_click=_undo, args=(task_id, iid, None, user_id))
+
+
+def finish_inputs(task_id: int, key: str, tio: pd.DataFrame, counts: pd.DataFrame, all_items: pd.DataFrame) -> dict[int, str]:
+    """In the Finish popover: confirm how many of each part were made and used. Starts from what was counted (the plan when nothing was counted).
+    Returns {item id: widget key}; the Mark as done callback reads the values with item_final()."""
+    lines = tio[tio["task_id"] == task_id]
+    keys: dict[int, str] = {}
+    if lines.empty:
+        return keys
+    c = counts[counts["task_id"] == task_id].set_index("item_id") if not counts.empty else counts
+    info = {int(r.id): r for r in all_items.itertuples()}
+    st.markdown("**Pieces**")
+    for r in lines.sort_values(["role", "part_number"], ascending=[False, True]).itertuples():
+        iid = int(r.item_id)
+        counted = int(c.loc[iid, "made" if r.role == "output" else "used"]) if (not counts.empty and iid in c.index) else 0
+        k = f"fin_{key}_{iid}"
+        default = counted or int(r.qty)
+        # the starting value is passed as value= and is part of the key: when the counts change the box is a new one that starts from them again
+        # (setting it through session_state is not enough: a popover that was closed at that moment shows the widget's own default, 0)
+        k = f"{k}_{default}"
+        v = st.number_input(f"{r.part_number}: {'made' if r.role == 'output' else 'used'} (planned {int(r.qty)})", min_value=0, max_value=items.MAX_QTY,
+                            value=min(default, items.MAX_QTY), step=1, key=k)
+        keys[iid] = k
+        it = info.get(iid)
+        if r.role == "input" and it is not None:
+            avail = int(it.made) - int(it.used)
+            if int(v) - counted > avail:
+                have = f"Only {avail} {r.part_number} are" if avail > 0 else f"No {r.part_number} is"
+                st.warning(f"{have} available (made minus used). You can still finish; the counts will show it as short.")
+    return keys
+
+
+def item_final(keys: dict[int, str]) -> dict[int, int]:
+    ss = st.session_state
+    return {iid: int(ss[k]) for iid, k in keys.items() if k in ss}

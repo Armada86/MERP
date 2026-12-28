@@ -72,6 +72,7 @@ MAN_HOURS_SQL = """(
 class Completion:
     """What happened when a task was finished (None from complete_task means it was refused). short: (material, stock now) for materials that went below zero."""
     short: list = field(default_factory=list)
+    item_short: list = field(default_factory=list)       # (part number, available) for parts that now show more used than were made
 
 
 def _restore_task_stock(conn, task_ids, note: str, by: int | None) -> int:
@@ -486,11 +487,13 @@ def claim_task(task_id: int, employee_id: int) -> None:
                      {"t": task_id, "e": employee_id})
 
 
-def complete_task(task_id: int, usage: dict[int, float], by: int | None = None) -> Completion | None:
+def complete_task(task_id: int, usage: dict[int, float], by: int | None = None, item_final: dict[int, int] | None = None) -> Completion | None:
     """Mark done (by = the employee who finished it), record qty_used per task_materials.id and take it out of stock through the ledger.
     Stock may go below zero: the materials that did are listed in Completion.short so the person can be told. Returns None if the task
-    was already completed (or still waits for a prerequisite)."""
-    short = []
+    was already completed (or still waits for a prerequisite).
+    item_final: {item id: confirmed quantity} of the parts the task made (made) and used (used); the counts are made equal to it (only the difference is
+    written). Completion.item_short lists parts that now show more used than were made."""
+    short, item_short = [], []
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
             UPDATE tasks SET status = 'completed', completed_at = now(),
@@ -519,8 +522,10 @@ def complete_task(task_id: int, usage: dict[int, float], by: int | None = None) 
                     short.append((name, now_qty))
             elif delta < 0:
                 _put_back_to_lots(conn, task_id, mid, -delta, by, "task_use", "Task finished: used less than was taken from the lots")
+        if item_final:
+            item_short = items.finish_counts(conn, task_id, item_final, by)
         refresh_job_status(conn, job_id)
-    return Completion(short=short)
+    return Completion(short=short, item_short=item_short)
 
 
 # ---- material lots: one per delivery, with a barcode label; scanning a label at a task takes material out of that lot ----
@@ -731,6 +736,8 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
     inputs / outputs replace what the task uses / makes (None for both: unchanged, unless the task moves to another scope, which empties them)."""
     with db.get_engine().begin() as conn:
         old_scope = conn.execute(text("SELECT scope_id FROM tasks WHERE id = :t"), {"t": task_id}).scalar()
+        if old_scope != scope_id and conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_movements WHERE task_id = :t)"), {"t": task_id}).scalar():
+            raise ValueError("Pieces have been counted on this task, so it cannot move to another scope.")
         job_id = conn.execute(text("""
             UPDATE tasks SET name = :n, description = :d, department_id = :dep, start_date = :s,
                              due_date = :due, estimated_hours = :h, station_id = :st, scope_id = :sc
@@ -769,7 +776,8 @@ def label_info(task_id: int) -> dict | None:
         return None
     info = {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
     tio = items.task_items_df([task_id])                  # the label starts from what the task makes
-    info["parts"] = "\n".join(f"{x.part_number} x{int(x.qty)}" for x in tio[tio["role"] == "output"].itertuples())
+    made = items.counts_df([task_id]).set_index("item_id")["made"].to_dict()
+    info["parts"] = "\n".join(f"{x.part_number} x{int(made.get(x.item_id) or x.qty)}" for x in tio[tio["role"] == "output"].itertuples())      # what was counted, else the plan
     return info
 
 

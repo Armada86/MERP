@@ -238,11 +238,13 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .itbl th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #5b6770); padding: .35rem .5rem; border-bottom: 2px solid var(--line, #cfd6db); }
 .itbl td { padding: .45rem .5rem; border-bottom: 1px solid var(--line, #dfe4e8); vertical-align: top; }
 .itbl .n { text-align: right; }
+.itbl td[data-l="Made"], .itbl td[data-l="Planned"] { white-space: nowrap; }
 .itbl td.ok { color: #1f7a4d; } .itbl td.warn { color: #a65b00; font-weight: 600; }
 @media (max-width: 640px) {
   .itbl thead { display: none; }
   .itbl tr { display: block; border: 1px solid var(--line, #dfe4e8); border-radius: 4px; margin-bottom: .4rem; padding: .3rem .5rem; background: var(--sheet, #fff); }
   .itbl td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .15rem 0; text-align: right; }
+  .itbl td:empty { display: none; }
   .itbl td::before { content: attr(data-l); font-size: .72rem; text-transform: uppercase; color: var(--muted, #5b6770); text-align: left; }
 }
 /* the job's four buttons (Add scope, Add task, Edit job, More): two columns on a phone */

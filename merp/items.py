@@ -43,10 +43,13 @@ def parse_item_lines(raw: str) -> tuple[list[tuple[str, int, str]], list[str]]:
 # ---------------------------------------------------------------- reading
 def items_df(scope_ids: list[int]) -> pd.DataFrame:
     """Every item of the scopes (one query for a whole job): parts first, then sub-assemblies, then assemblies.
-    planned = what the tasks are set to make; made_of = the recipe as text."""
+    planned = what the tasks are set to make; made / scrap / used = what has really been counted; made_of = the recipe as text."""
     return db.df(f"""
         SELECT i.id, i.scope_id, i.level, i.part_number, i.description, i.qty_needed,
                COALESCE((SELECT SUM(ti.qty) FROM task_items ti WHERE ti.item_id = i.id AND ti.role = 'output'), 0)::int AS planned,
+               COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'made'), 0)::int AS made,
+               COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'scrap'), 0)::int AS scrap,
+               COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'used'), 0)::int AS used,
                COALESCE((SELECT string_agg(c.qty_per || ' × ' || ci.part_number, ', ' ORDER BY ci.part_number)
                          FROM item_components c JOIN scope_items ci ON ci.id = c.component_id WHERE c.item_id = i.id), '') AS made_of
         FROM scope_items i WHERE i.scope_id = ANY(:ids)
@@ -131,7 +134,7 @@ def _used(conn, item_id: int) -> bool:
     """True when something else depends on the item: a recipe (its own or as a component) or a task."""
     return bool(conn.execute(text(
         "SELECT EXISTS (SELECT 1 FROM item_components WHERE item_id = :i OR component_id = :i) "
-        "OR EXISTS (SELECT 1 FROM task_items WHERE item_id = :i)"), {"i": item_id}).scalar())
+        "OR EXISTS (SELECT 1 FROM task_items WHERE item_id = :i) OR EXISTS (SELECT 1 FROM item_movements WHERE item_id = :i)"), {"i": item_id}).scalar())
 
 
 def save_item(item_id: int, level: str, number: str, description: str, qty_needed: int, components: dict[int, int]) -> None:
@@ -191,6 +194,8 @@ def delete_item(item_id: int) -> None:
     where = usage(item_id)
     if where:
         raise ValueError("It is still used in " + " and in ".join(where) + ". Take it out there first.")
+    if db.scalar("SELECT EXISTS (SELECT 1 FROM item_movements WHERE item_id = :i)", i=int(item_id)):
+        raise ValueError("Pieces of it have been counted (made, used or scrapped), so it cannot be deleted.")
     with db.get_engine().begin() as conn:
         row = conn.execute(text("DELETE FROM scope_items WHERE id = :i RETURNING scope_id, part_number"), {"i": item_id}).first()
         if row:
@@ -202,6 +207,13 @@ def set_task_items(conn, task_id: int, inputs: dict[int, int], outputs: dict[int
     the task needs a scope, every item must be of that scope, an item cannot be both used and made, and what a task uses is of a lower
     level than what it makes (raw material -> parts -> sub-assemblies -> assemblies)."""
     scope_id = conn.execute(text("SELECT scope_id FROM tasks WHERE id = :t FOR UPDATE"), {"t": task_id}).scalar()
+    counted = {}                                    # what this task has already counted: it cannot be taken off the task or change role
+    for r in conn.execute(text("SELECT m.item_id, bool_or(m.kind IN ('made', 'scrap')), bool_or(m.kind = 'used'), min(i.part_number) "
+                               "FROM item_movements m JOIN scope_items i ON i.id = m.item_id WHERE m.task_id = :t GROUP BY m.item_id"), {"t": task_id}):
+        counted[r[0]] = (r[1], r[2], r[3])
+    for iid, (was_out, was_in, pn) in counted.items():
+        if (was_out and iid not in outputs) or (was_in and iid not in inputs):
+            raise ValueError(f"{pn} has been counted on this task (made, used or scrapped), so it has to stay on it as it is.")
     conn.execute(text("DELETE FROM task_items WHERE task_id = :t"), {"t": task_id})
     if not inputs and not outputs:
         return
@@ -239,5 +251,164 @@ def violations() -> list[str]:
         "a task has items of another scope than its own": """
             SELECT ti.task_id FROM task_items ti JOIN scope_items i ON i.id = ti.item_id JOIN tasks t ON t.id = ti.task_id
             WHERE t.scope_id IS DISTINCT FROM i.scope_id""",
+        "a task has counted a negative quantity of an item": """
+            SELECT task_id FROM item_movements WHERE task_id IS NOT NULL GROUP BY task_id, item_id, kind HAVING SUM(qty) < 0""",
+        "a count is for an item of another scope than its task": """
+            SELECT m.id FROM item_movements m JOIN tasks t ON t.id = m.task_id JOIN scope_items i ON i.id = m.item_id
+            WHERE t.scope_id IS DISTINCT FROM i.scope_id""",
+        "a count is not on the task's lines, or in the wrong role": """
+            SELECT m.id FROM item_movements m LEFT JOIN task_items ti ON ti.task_id = m.task_id AND ti.item_id = m.item_id
+            WHERE m.task_id IS NOT NULL AND (ti.task_id IS NULL OR (m.kind IN ('made', 'scrap') AND ti.role <> 'output') OR (m.kind = 'used' AND ti.role <> 'input'))""",
+        "a taking back does not reverse the count it names": """
+            SELECT u.id FROM item_movements u JOIN item_movements o ON o.id = u.undo_of
+            WHERE u.qty <> -o.qty OR u.kind <> o.kind OR u.item_id <> o.item_id OR u.task_id IS DISTINCT FROM o.task_id""",
     }
     return [name for name, sql in q.items() if not db.df_fresh(sql).empty]
+
+
+# ---------------------------------------------------------------- counting what was really made, used and scrapped
+KINDS = {"made": "output", "scrap": "output", "used": "input"}           # which line of the task each count belongs to
+KIND_LABEL = {"made": "Made", "scrap": "Scrapped", "used": "Used"}
+
+
+def counts_df(task_ids: list[int]) -> pd.DataFrame:
+    """What each task has counted per item: made, scrap, used."""
+    return db.df("""
+        SELECT task_id, item_id,
+               COALESCE(SUM(qty) FILTER (WHERE kind = 'made'), 0)::int AS made,
+               COALESCE(SUM(qty) FILTER (WHERE kind = 'scrap'), 0)::int AS scrap,
+               COALESCE(SUM(qty) FILTER (WHERE kind = 'used'), 0)::int AS used
+        FROM item_movements WHERE task_id = ANY(:ids) GROUP BY task_id, item_id""", ids=[int(t) for t in task_ids])
+
+
+def _net(conn, task_id: int, item_id: int, kind: str) -> int:
+    return int(conn.execute(text("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE task_id = :t AND item_id = :i AND kind = :k"),
+                            {"t": task_id, "i": item_id, "k": kind}).scalar())
+
+
+def available(conn, item_id: int) -> int:
+    """Made minus used, over every task of the scope: what can still be taken into the next step."""
+    return int(conn.execute(text("SELECT COALESCE(SUM(qty) FILTER (WHERE kind = 'made'), 0) - COALESCE(SUM(qty) FILTER (WHERE kind = 'used'), 0) "
+                                 "FROM item_movements WHERE item_id = :i"), {"i": item_id}).scalar())
+
+
+def _open_task(conn, task_id: int):
+    """Lock the task (counts of one task are entered one at a time) and say whether counts can be entered now."""
+    t = conn.execute(text("SELECT t.status, j.status FROM tasks t JOIN jobs j ON j.id = t.job_id WHERE t.id = :t FOR UPDATE OF t"), {"t": task_id}).first()
+    if t is None:
+        raise ValueError("This task no longer exists.")
+    if t[1] == "cancelled":
+        raise ValueError("This job was cancelled.")
+    if t[0] == "completed":
+        raise ValueError("This task is finished. A supervisor can reopen it to change the counts.")
+    if t[0] not in ("in_progress", "paused"):
+        raise ValueError("Start the task before counting pieces.")
+
+
+def _role_line(conn, task_id: int, item_id: int, kind: str):
+    r = conn.execute(text("SELECT ti.role, i.part_number FROM task_items ti JOIN scope_items i ON i.id = ti.item_id WHERE ti.task_id = :t AND ti.item_id = :i"),
+                     {"t": task_id, "i": item_id}).first()
+    if r is None:
+        raise ValueError("This item is not on the task any more.")
+    if r[0] != KINDS[kind]:
+        raise ValueError(f"{r[1]} is {'used' if r[0] == 'input' else 'made'} by this task, so it cannot be counted as {KIND_LABEL[kind].lower()}.")
+    return r[1]
+
+
+def record(task_id: int, item_id: int, kind: str, qty: int, by: int | None = None, note: str | None = None) -> dict:
+    """Count pieces: qty more made / used / scrapped by a task that is running or paused. Raises ValueError when it cannot be
+    (task not started or finished, item not on the task in that role, bad quantity). Returns {part_number, total, available}: the task's
+    total for this kind and what is available of the item now (made minus used; below zero means more was used than was made)."""
+    if kind not in KINDS:
+        raise ValueError("Choose made, used or scrapped.")
+    if isinstance(qty, bool) or int(qty) != qty or not 1 <= int(qty) <= MAX_QTY:
+        raise ValueError(f"The quantity must be a whole number from 1 to {MAX_QTY:,}.")
+    with db.get_engine().begin() as conn:
+        _open_task(conn, task_id)
+        pn = _role_line(conn, task_id, item_id, kind)
+        conn.execute(text("INSERT INTO item_movements (item_id, task_id, kind, qty, note, created_by) VALUES (:i, :t, :k, :q, :n, :b)"),
+                     {"i": item_id, "t": task_id, "k": kind, "q": int(qty), "n": note, "b": by})
+        return {"part_number": pn, "total": _net(conn, task_id, item_id, kind), "available": available(conn, item_id)}
+
+
+def undo_last(task_id: int, item_id: int, kind: str | None = None, by: int | None = None) -> dict:
+    """Take back the latest count that has not been taken back yet (a new row; the old one stays). kind=None takes back the latest of any kind the
+    item has on this task (made or scrap for what it makes, used for what it uses). ValueError when there is none."""
+    if kind is not None and kind not in KINDS:
+        raise ValueError("Choose made, used or scrapped.")
+    with db.get_engine().begin() as conn:
+        _open_task(conn, task_id)
+        if kind is not None:
+            pn = _role_line(conn, task_id, item_id, kind)
+            kinds = [kind]
+        else:
+            r = conn.execute(text("SELECT ti.role, i.part_number FROM task_items ti JOIN scope_items i ON i.id = ti.item_id WHERE ti.task_id = :t AND ti.item_id = :i"),
+                             {"t": task_id, "i": item_id}).first()
+            if r is None:
+                raise ValueError("This item is not on the task any more.")
+            pn, kinds = r[1], [k for k, role in KINDS.items() if role == r[0]]
+        last = conn.execute(text("""SELECT m.id, m.qty, m.kind FROM item_movements m WHERE m.task_id = :t AND m.item_id = :i AND m.kind = ANY(:ks) AND m.qty > 0
+                                    AND NOT EXISTS (SELECT 1 FROM item_movements u WHERE u.undo_of = m.id) ORDER BY m.id DESC LIMIT 1"""),
+                            {"t": task_id, "i": item_id, "ks": kinds}).first()
+        if last is None:
+            raise ValueError(f"There is no count of {pn} to take back.")
+        if _net(conn, task_id, item_id, last[2]) - last[1] < 0:
+            raise ValueError(f"The count of {pn} was already corrected at the finish, so that entry cannot be taken back.")
+        conn.execute(text("INSERT INTO item_movements (item_id, task_id, kind, qty, undo_of, note, created_by) VALUES (:i, :t, :k, :q, :u, 'Taken back', :b)"),
+                     {"i": item_id, "t": task_id, "k": last[2], "q": -int(last[1]), "u": int(last[0]), "b": by})
+        return {"part_number": pn, "kind": last[2], "total": _net(conn, task_id, item_id, last[2]), "available": available(conn, item_id)}
+
+
+def finish_counts(conn, task_id: int, final: dict[int, int], by: int | None) -> list[tuple[str, int]]:
+    """When a task is finished: make its counts equal to the confirmed quantities (made for what it makes, used for what it uses), writing only the
+    difference. Returns [(part number, available)] for the items that now show more used than was made."""
+    short = []
+    lines = {r[0]: (r[1], r[2]) for r in conn.execute(text("SELECT ti.item_id, ti.role, i.part_number FROM task_items ti JOIN scope_items i ON i.id = ti.item_id "
+                                                           "WHERE ti.task_id = :t"), {"t": task_id})}
+    for item_id, qty in final.items():
+        if item_id not in lines:
+            continue                                                       # taken off the task since the page was drawn
+        if isinstance(qty, bool) or int(qty) != qty or not 0 <= int(qty) <= MAX_QTY:
+            raise ValueError(f"{lines[item_id][1]}: the quantity must be a whole number from 0 to {MAX_QTY:,}.")
+        kind = "made" if lines[item_id][0] == "output" else "used"
+        diff = int(qty) - _net(conn, task_id, item_id, kind)
+        if diff:
+            conn.execute(text("INSERT INTO item_movements (item_id, task_id, kind, qty, note, created_by) VALUES (:i, :t, :k, :q, 'Task finished', :b)"),
+                         {"i": item_id, "t": task_id, "k": kind, "q": diff, "b": by})
+        if kind == "used" and (left := available(conn, item_id)) < 0:
+            short.append((lines[item_id][1], left))
+    return short
+
+
+def item_totals(item_ids) -> pd.DataFrame:
+    """Made / scrap / used of the given items (id, made, scrap, used), for 'available' on the task pages."""
+    ids = sorted({int(i) for i in item_ids})
+    if not ids:
+        return pd.DataFrame(columns=["id", "made", "scrap", "used"])
+    return db.df("""
+        SELECT i.id,
+               COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'made'), 0)::int AS made,
+               COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'scrap'), 0)::int AS scrap,
+               COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'used'), 0)::int AS used
+        FROM scope_items i WHERE i.id = ANY(:ids)""", ids=ids)
+
+
+def io_progress(tio: pd.DataFrame, counts: pd.DataFrame, task_id: int, role: str) -> str:
+    """'P001 6 of 10 · P002 0 of 20' for what a task makes ('output', counted as made, with scrap) or uses ('input', counted as used)."""
+    d = tio[(tio["task_id"] == task_id) & (tio["role"] == role)]
+    c = counts[counts["task_id"] == task_id].set_index("item_id") if not counts.empty else counts
+    out = []
+    for r in d.itertuples():
+        got = scrap = 0
+        if not counts.empty and r.item_id in c.index:
+            got, scrap = int(c.loc[r.item_id, "made" if role == "output" else "used"]), int(c.loc[r.item_id, "scrap"])
+        out.append(f"{r.part_number} {got} of {int(r.qty)}" + (f" (scrap {scrap})" if scrap and role == "output" else ""))
+    return " · ".join(out)
+
+
+def history(item_id: int, limit: int = 30) -> pd.DataFrame:
+    """The latest counts of an item, newest first, with the task and the person."""
+    return db.df_fresh("""
+        SELECT m.created_at, m.kind, m.qty, m.note, t.name AS task, e.full_name AS person
+        FROM item_movements m LEFT JOIN tasks t ON t.id = m.task_id LEFT JOIN employees e ON e.id = m.created_by
+        WHERE m.item_id = :i ORDER BY m.id DESC LIMIT :n""", i=int(item_id), n=limit)

@@ -117,7 +117,18 @@ The shop works with four levels: **raw material, parts, sub-assemblies, assembli
   The task cards (job page and My work) show **Uses** and **Makes**. The skid label's part numbers start from what the task makes (*P001 x10*), and can be changed.
 - Deleting a scope deletes its list and recipes; its tasks stay and lose their makes/uses lines. Moving a task to another scope empties its makes/uses lines. Tables `scope_items`, `item_components`, `task_items`
   (migration `006`); the rules are in `merp/items.py` (`items.violations()` lists rows that break them), the screens in `merp/items_ui.py`.
-- Not built yet: the **progress** of the items (how many were really made so far, per task, as work happens, and the made / needed count), and the barcode of a skid made of these items.
+- **Counting while the work is done (progress):** a task that is running or paused has a **Count pieces** button (on the job page and in My work). For each part the task *makes* there are **Made** and **Scrap**
+  buttons with a quantity box; for each part it *uses* there is **Used**; **Undo** takes back the latest count of that part (made, scrapped or used). Every press is saved at once and is a row in the
+  `item_movements` ledger (who, when, which task): nothing is edited or deleted, a correction is a new row with the opposite quantity, the same way the stock ledger works. Scrap is not counted as made.
+  The list shows **Made** (*6 of 10 · 1 scrapped*) and **Available** (made minus used, over all tasks of the scope), and the task lines show the progress (*P001 6 of 10 (scrap 1)*). The history of an item is under
+  *Edit* on it (*Counts so far*).
+  - **Finishing a task:** the Finish box has a **Pieces** part with one box per part the task makes or uses. It starts from what was counted (from the plan when nothing was counted) and only the **difference** is written,
+    so nothing is counted twice. Making less or more than planned is accepted (the list shows *missing* / *extra*). If a task used more pieces than were made, the finish still goes through and warns who to tell.
+  - **Rules:** counts need a started task (a finished one must be reopened by an admin first); a part can only be counted in the role it has on the task; the quantity is a whole number from 1 to 1,000,000; using more than
+    was made is allowed and warned about (not refused, as with stock); a part that has been counted can no longer be deleted, change level, be taken off its task or move with the task to another scope; counts of a deleted task
+    stay (the pieces exist), counts of a deleted job, scope or item go with it. The counts are in `merp/items.py` (`record`, `undo_last`, `finish_counts`), migration `007`; `items.violations()` also checks the counts (no negative totals, same scope, right role, a taking back mirrors its count).
+  - The skid label's part numbers use the quantities really made (the plan for a part nobody counted).
+- Not built yet: using the made parts as scanned inputs to the next task, and offcuts.
 
 ## Jobs and scopes (a level between job and task)
 A **job has no title of its own**: it is its **job number** (typed by the office, unique) and its **project** (a project belongs to one customer). A scope has a **number and a title**. Migration `005` (once, at the first start after this update) deletes the old job titles and numbers the scopes that already exist 1, 2, 3 ... per job, in the order they were made. **Back up the database before that first start**: the titles are gone for good.
