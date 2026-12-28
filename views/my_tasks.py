@@ -8,7 +8,7 @@ label_ui.offer("my")
 
 PRIO_LABEL = ui.PRIORITY_LABEL
 tasks = db.df("""
-    SELECT t.id, j.job_number, j.title AS job, j.priority, t.sequence, t.name, t.description,
+    SELECT t.id, j.job_number, pr.name AS job, j.priority, t.sequence, t.name, t.description,
            d.name AS department, t.status, t.start_date, t.due_date, t.estimated_hours,
            (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
            (t.run_started_at IS NOT NULL) AS running,
@@ -21,6 +21,7 @@ tasks = db.df("""
                      WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
     FROM tasks t
     JOIN jobs j ON j.id = t.job_id
+    LEFT JOIN projects pr ON pr.id = j.project_id
     JOIN departments d ON d.id = t.department_id
     WHERE t.status <> 'completed' AND j.status <> 'cancelled'
       AND (EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid)

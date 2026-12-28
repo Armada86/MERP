@@ -35,12 +35,12 @@ Sign-in records the last sign-in and locks an account after wrong passwords (see
 ## Barcode label for a skid
 When an operator presses **Mark as done** (My work, or the job page), the page offers **Print barcode** (or *Not now*). A finished task also has a
 **Print barcode** button on its job, so a label can be printed again later. The button opens a dialog:
-- it is filled in with the job number, project name, job title, the task, the department and the employee who finished the task (each can be changed
+- it is filled in with the job number, project name, the task, the department and the employee who finished the task (each can be changed
   for this label); the part numbers are typed in (one per line or separated by commas) - how they will be chosen comes later;
 - **Make the label** gives the skid its barcode (SK000001, SK000002 ...; Code 128, which every scanner reads), keeps the skid with its part numbers
   (table `skids`: code, job, task, part numbers, who, when) and shows the label next to the form. **Print** on the label opens the browser's print
   window: choose the label printer and the same paper size. Label sizes: 4 x 6 in portrait (default), 6 x 4 in landscape, 4 x 3 in, 3 x 2 in; 1-20 copies.
-- If the task belongs to a **scope**, the form has a *Scope* box (filled in) and the label prints a **SCOPE** line under the title; a task without a scope has neither.
+- If the task belongs to a **scope**, the form has a *Scope* box (filled in) and the label prints a **SCOPE** line (*number · title*); a task without a scope has neither.
 - The *Skid* box prints the same skid again (the barcode does not change) or makes the label of another skid from the same task. A skid belongs to one job.
 - The employee who finished a task is now stored with the task (`tasks.completed_by`; tasks finished before have none, the label then shows the person
   who prints it). The barcode is made by `merp/barcode.py` (library `python-barcode`), the label is `merp/labels.py`, the dialog `merp/label_ui.py`.
@@ -101,17 +101,19 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
 **Jobs & tasks** has two views (the switch at the top; it was called *Blocks* before): **Cards** (the default) starts with the **job cards**; tap a job card and the job opens with its **task cards** under it
 (grouped by scope when the job has scopes). **Tree** shows every job as a bar that opens into its scopes and tasks; tapping a task there opens its job in the Cards view.
 
-## Scopes (a level between job and task)
+## Jobs and scopes (a level between job and task)
+A **job has no title of its own**: it is its **job number** (typed by the office, unique) and its **project** (a project belongs to one customer). A scope has a **number and a title**. Migration `005` (once, at the first start after this update) deletes the old job titles and numbers the scopes that already exist 1, 2, 3 ... per job, in the order they were made. **Back up the database before that first start**: the titles are gone for good.
+
 A big job can have **scopes** (parts of the job); every scope has its tasks. Job > scope > task. Scopes are optional: a job without scopes is the flat task list as before, and
 existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both added idempotently at start).
-- **Jobs & tasks > open a job > Add scope** (name, description). The task list then shows one heading per scope (*name · x of y tasks done*) with its tasks under it; tasks with no scope are
+- **Jobs & tasks > open a job > Add scope** (scope number, scope title, description). The number is typed by the office and is unique within its job (not case-sensitive: *a* and *A* are the same, *01* and *1* are not). The task list then shows one heading per scope (*Scope 01 · Base frame · x of y tasks done*) with its tasks under it; tasks with no scope are
   listed last under *No scope*. The **...** button of a scope has *Add task here*, *Edit scope* and *Delete scope* (the tasks are kept and fall back to *No scope*).
 - **Add task / Edit task** show a **Scope** drop-down (only when the job has scopes); *No scope* keeps the task directly under the job. Edit task can move a task to another scope.
 - The **Tree** view has the scope as a node of the tree: Job > scope (click it to open; *x of y tasks done*) > its tasks (still nested under the task they wait for). Tasks without a scope are under *No scope*. A job without scopes shows its tasks directly. Task numbers (1., 2., ...) still count per job. Deleting a job deletes its scopes with it.
-- A scope is always written **Scope: name** (so a scope called *20* is clearly a scope). The coloured line beside each task (Tree and Cards) uses the **same colour code as the Overview plan** (`ui.PLAN_STATES`, `ui.task_state`): red not started and late, orange started but late, light green not started on schedule, dark green in progress on schedule, soft red blocked, purple paused; done tasks stay blue.
+- A scope is always written **Scope number · title** (for example *Scope 01 · Base frame*), so it is never mistaken for something else. The coloured line beside each task (Tree and Cards) uses the **same colour code as the Overview plan** (`ui.PLAN_STATES`, `ui.task_state`): red not started and late, orange started but late, light green not started on schedule, dark green in progress on schedule, soft red blocked, purple paused; done tasks stay blue.
 - **No task numbers** are shown any more (Tree and Cards); they were only the order of creation in the job (the number is still stored and shown in the prerequisites lists).
 - **Order inside a scope** (and under *No scope*): most urgent first, in the legend order of the plan (red not started and late, orange, light green, dark green, then blocked and paused), **done tasks last**; the same colour order as the side lines. In the Tree, tasks that wait for another stay nested under it and each level is sorted that way. The **scope bar** gets the colour of its most urgent open task (a red task makes the scope red; all done: blue) (`ui.urgency`, `ui.scope_colour`).
-- The job bars of the Tree view are taller (about 4 rem, `.st-key-treejob-*`), so they are easy to tap on a phone and a long title has room; the job number and title are large and extra bold (1.3 rem, weight 800).
+- The job bars of the Tree view are taller (about 4 rem, `.st-key-treejob-*`), so they are easy to tap on a phone and a long project name has room; the job number and project are large and extra bold (1.3 rem, weight 800).
 - The Tree shows the **scope description** beside the scope name (on a phone it wraps under it); no description, nothing extra.
 - **Tree tasks are clickable:** a tap (or Enter) on a task of the Tree opens its job in the normal task list (the task cards) and scrolls to that task, which is outlined for a moment. Each task has a hidden button (`st-key-tt-<id>`, `display:none`) that one small script presses, so it is a normal move inside the app and not a page reload; the job is opened from the button's callback (`open_task`), so it runs the script once. *All jobs* goes back to the list as you left it (Tree or Cards).
 - On a phone the job's four buttons (*Add scope*, *Add task*, *Edit job*, *More*) are in **two columns** (two rows of two); on a computer they stay in one row (`.st-key-jobactions`).
@@ -119,7 +121,7 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
 
 ## Reports (admin and supervisor)
 **Reference > Reports** has one tab per report. For now there is one:
-- **Man-hours per job:** every job (also finished and cancelled ones, the time was spent) with its number, project, title, status, number of tasks,
+- **Man-hours per job:** every job (also finished and cancelled ones, the time was spent) with its number, project, status, number of tasks,
   **man-hours**, **clock hours** and the estimated hours of its tasks; the job with the most man-hours is on top.
   Tapping a job shows its man-hours by department and task by task (department, status, people, clock hours, man-hours).
 - **Two dial gauges** on top (all jobs; for one job when you open it) show the man-hours and the clock hours against the **expected hours**, which are the

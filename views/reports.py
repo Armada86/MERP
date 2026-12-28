@@ -21,7 +21,7 @@ tasks = db.df(f"""
     FROM tasks t JOIN departments d ON d.id = t.department_id""")
 
 jobs = db.df("""
-    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.title, j.status
+    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status
     FROM jobs j LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
     ORDER BY j.created_at DESC""")
 per_job = tasks.groupby("job_id").agg(tasks=("id", "count"), clock_h=("clock_h", "sum"), man_h=("man_h", "sum"),
@@ -48,7 +48,6 @@ with tab_hours:
     job_id, _ = ui.master_detail(
         key, jobs, jobs["id"],
         [ui.Col("Job number", "job_number", width="0.9fr"), ui.Col("Project", "project", width="1.2fr"),
-         ui.Col("Title", "title", width="1.4fr"),
          ui.Col("Status", "status", kind="chip", width="0.95fr"),
          ui.Col("Tasks", "tasks", kind="num", fmt="{:.0f}", width="0.6fr", mobile=False),
          ui.Col("Man-hours", "man_h", kind="html", fmt=lambda r: f'<b>{hours(r["man_h"])}</b>', width="1fr"),
@@ -57,13 +56,13 @@ with tab_hours:
         empty=("No jobs yet", "Jobs show up here when they are added on the Jobs & tasks page."), back="All jobs")
     if job_id is None and not jobs.empty:
         ui.export_buttons(pd.DataFrame({
-            "Job number": jobs["job_number"], "Project": jobs["project"], "Customer": jobs["customer"], "Title": jobs["title"],
+            "Job number": jobs["job_number"], "Project": jobs["project"], "Customer": jobs["customer"],
             "Status": jobs["status"].map(ui.STATUS_LABEL), "Tasks": jobs["tasks"].astype(int), "Man-hours": jobs["man_h"].round(2),
             "Clock hours": jobs["clock_h"].round(2), "Estimated hours": jobs["est_h"].round(2)}), "man-hours-per-job", "exp_jobs", "Man-hours per job")
 
     if job_id is not None:
         row = jobs.set_index("id").loc[job_id]
-        ui.detail_header(key, f'{row["job_number"] or "Job"} · {row["title"]}', util.nn(row["project"]))
+        ui.detail_header(key, f'{row["job_number"] or "Job"}', util.nn(row["project"]))
         mine = tasks[tasks["job_id"] == job_id].sort_values("sequence")
         ui.gauge_row([("Man-hours", float(row["man_h"]), float(row["est_h"])), ("Clock hours", float(row["clock_h"]), float(row["est_h"]))])
         if mine.empty:
@@ -153,10 +152,10 @@ with tab_mat:
         ui.detail_header(mkey, f'{row["name"]}', f'Unit: {row["unit"]}')
         ui.gauge_row([("Used", float(row["used"]), float(row["expected"]))], unit=row["unit"])
         lines = db.df("""
-            SELECT tm.id, j.job_number, j.title AS job, t.name AS task, tm.added_by IS NOT NULL AS added,
+            SELECT tm.id, j.job_number, p.name AS job, t.name AS task, tm.added_by IS NOT NULL AS added,
                    tm.qty_required::float8 AS planned, COALESCE(tm.qty_used, 0)::float8 AS used
             FROM task_materials tm JOIN tasks t ON t.id = tm.task_id AND t.status = 'completed'
-            JOIN jobs j ON j.id = t.job_id
+            JOIN jobs j ON j.id = t.job_id LEFT JOIN projects p ON p.id = j.project_id
             WHERE tm.material_id = :m ORDER BY t.completed_at DESC, tm.id""", m=int(mat_id))
         unit = row["unit"]
         ui.item_list(f"{mkey}_lines", lines, lines["id"],

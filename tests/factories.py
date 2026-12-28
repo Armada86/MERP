@@ -16,8 +16,8 @@ def material(name="Steel plate", unit="sheet", stock=10.0, reorder=2.0) -> int:
     return services.create_material(name, unit, stock, reorder, None, None, None, None, None, None)
 
 
-def job(number="J-1", title="Frame", project="P1", customer="Acme") -> int:
-    return services.create_job(number, project, customer, title, "", "normal", None, None)
+def job(number="J-1", project="P1", customer="Acme") -> int:
+    return services.create_job(number, project, customer, "", "normal", None, None)
 
 
 def task(job_id, dept_id, name="Cut", materials=(), prereqs=(), assignees=()) -> int:
