@@ -1,6 +1,6 @@
 import streamlit as st
 
-from merp import auth, db, label_ui, services, ui, util
+from merp import auth, db, items, label_ui, services, ui, util
 
 user = auth.current_user()
 st.title("My work")
@@ -38,6 +38,7 @@ tm_all = db.df("""SELECT tm.task_id, tm.id, tm.material_id, m.name, m.unit, tm.q
                   FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
                   WHERE tm.task_id = ANY(:ids) ORDER BY m.name""", ids=task_ids)
 clock = services.on_the_clock(task_ids)
+task_io = items.task_items_df(task_ids)                            # what each task makes and uses
 draws_all = services.lot_draws(task_ids)                           # what each task has taken from lots (the labels that were scanned)
 
 is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
@@ -175,6 +176,7 @@ def card(t, is_queue: bool):
     tm = tm_all[tm_all["task_id"] == t.id]
     on_clock = clock.get(int(t.id), [])
     my_draws = draws_all[draws_all["task_id"] == t.id]
+    makes, uses = items.io_text(task_io, int(t.id), "output"), items.io_text(task_io, int(t.id), "input")
 
     with st.container(key=f"ticket-{kind}-{t.id}"):
         mats = "".join(
@@ -192,6 +194,8 @@ def card(t, is_queue: bool):
             + (f'<div class="t-meta"><b>Taken from lots:</b> {ui.e(", ".join(f"{r.code} ({float(r.qty):g} {r.unit})" for r in my_draws.itertuples()))}</div>'
                if len(my_draws) else "")
             + (f'<p class="t-wait"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</p>' if waiting else "")
+            + (f'<div class="t-meta"><b>Uses:</b> {ui.e(uses)}</div>' if uses else "")
+            + (f'<div class="t-meta"><b>Makes:</b> {ui.e(makes)}</div>' if makes else "")
             + (f'<p>{ui.e(desc_txt)}</p>' if desc_txt else "")
             + (f'<ul class="t-mats">{mats}</ul>' if mats else ""),
             unsafe_allow_html=True)

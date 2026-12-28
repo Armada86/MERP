@@ -232,6 +232,19 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 [class*="st-key-treejob-"] summary { min-height: 4.2rem; padding-top: .9rem; padding-bottom: .9rem; font-weight: 600; }
 [class*="st-key-treejob-"] summary, [class*="st-key-treejob-"] summary p { font-size: 1.3rem !important; font-weight: 800 !important; line-height: 1.2; }
 
+/* the parts and assemblies of a scope: a table on a computer, one card per item on a phone */
+.itbl { overflow-x: auto; margin: 0 0 .6rem; }
+.itbl table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.itbl th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #5b6770); padding: .35rem .5rem; border-bottom: 2px solid var(--line, #cfd6db); }
+.itbl td { padding: .45rem .5rem; border-bottom: 1px solid var(--line, #dfe4e8); vertical-align: top; }
+.itbl .n { text-align: right; }
+.itbl td.ok { color: #1f7a4d; } .itbl td.warn { color: #a65b00; font-weight: 600; }
+@media (max-width: 640px) {
+  .itbl thead { display: none; }
+  .itbl tr { display: block; border: 1px solid var(--line, #dfe4e8); border-radius: 4px; margin-bottom: .4rem; padding: .3rem .5rem; background: var(--sheet, #fff); }
+  .itbl td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .15rem 0; text-align: right; }
+  .itbl td::before { content: attr(data-l); font-size: .72rem; text-transform: uppercase; color: var(--muted, #5b6770); text-align: left; }
+}
 /* the job's four buttons (Add scope, Add task, Edit job, More): two columns on a phone */
 @media (max-width: 760px) {
   .st-key-jobactions [data-testid="stHorizontalBlock"] { flex-direction: row !important; flex-wrap: wrap !important; gap: .5rem !important; }

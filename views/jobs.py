@@ -2,7 +2,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import auth, db, label_ui, live, services, shop_layout_ui, ui, util
+from merp import auth, db, items, items_ui, label_ui, live, services, shop_layout_ui, ui, util
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
@@ -224,6 +224,7 @@ def add_task_dialog(job_id: int):
     dep = st.selectbox("Department", depts["id"].tolist(), format_func=dept_name.get, key=f"nt_dept_{job_id}")
     scp = scope_pick(job_id, st.session_state.pop("_new_task_scope", None), f"nt_scope_{job_id}")
     stn = station_pick(dep, None, f"nt_stn_{job_id}_{dep}")
+    io = items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
     pool = emps if any_dept else emps[emps["department_id"] == dep]
     with st.form(f"new_task_{job_id}"):
@@ -250,8 +251,13 @@ def add_task_dialog(job_id: int):
             elif start and due_t and due_t < start:
                 st.error("The due date is before the start date.")
             else:
-                services.add_task(job_id, name.strip(), desc.strip(), int(dep), start, due_t, hours,
-                                  [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs, station_id=stn, scope_id=scp)
+                try:
+                    services.add_task(job_id, name.strip(), desc.strip(), int(dep), start, due_t, hours,
+                                      [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs, station_id=stn, scope_id=scp,
+                                      inputs=io[0] if io else None, outputs=io[1] if io else None)
+                except ValueError as ex:
+                    st.error(str(ex))
+                    return
                 live.release()
                 st.rerun()
 
@@ -265,6 +271,7 @@ def edit_task_dialog(t):
                        format_func=dept_name.get, key=f"et_dept_{t['id']}")
     scp = scope_pick(t["job_id"], util.nn(t["scope_id"]) and int(t["scope_id"]), f"et_scope_{t['id']}")
     stn = station_pick(dep, util.nn(t["station_id"]), f"et_stn_{t['id']}_{dep}")
+    io = items_ui.task_items_editor(scp, f"et{t['id']}", int(t["id"]))
     with st.form(f"edit_task_{t['id']}"):
         name = st.text_input("Task name", t["name"])
         desc = st.text_area("Instructions", util.nn(t["description"]) or "", height=80)
@@ -288,8 +295,13 @@ def edit_task_dialog(t):
             elif start and due_t and due_t < start:
                 st.error("The due date is before the start date.")
             else:
-                services.update_task(int(t["id"]), name.strip(), desc.strip(), int(dep), start, due_t, hours, need_from(mats_ed),
-                                     prereq_ids=prereqs, station_id=stn, scope_id=scp)
+                try:
+                    services.update_task(int(t["id"]), name.strip(), desc.strip(), int(dep), start, due_t, hours, need_from(mats_ed),
+                                         prereq_ids=prereqs, station_id=stn, scope_id=scp,
+                                         inputs=io[0] if io else None, outputs=io[1] if io else None)
+                except ValueError as ex:
+                    st.error(str(ex))
+                    return
                 live.release()
                 st.rerun()
 
@@ -488,6 +500,7 @@ task_mats = db.df("""
     FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
     WHERE tm.task_id IN (SELECT id FROM tasks WHERE job_id = :j) ORDER BY m.name""", j=int(job_id))
 
+task_io = items.task_items_df(tasks["id"].tolist())        # what each task makes and uses (one query for the whole job)
 clock = services.on_the_clock(tasks["id"].tolist())       # who is on each task's clock (one query for the whole job)
 draws_all = services.lot_draws(tasks["id"].tolist())      # what the tasks took from lots (their labels were scanned)
 st.html(f'<p class="sec">Tasks ({len(tasks)})</p>')
@@ -516,12 +529,15 @@ def task_card(t):
     mat_line = "; ".join(f'{float(r.qty_required):g} {ui.e(r.unit)} {ui.e(r.name)}' + (" (operator)" if r.by_operator else "")
                          for r in mine.itertuples())
     desc = util.nn(t["description"])
+    makes, uses = items.io_text(task_io, int(t["id"]), "output"), items.io_text(task_io, int(t["id"]), "input")
     with st.container(key=f"jt-{ui.task_state(t['status'], tdue)}-{t['id']}"):
         st.html(f'<span id="task-{int(t["id"])}"></span><div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
                 + (f'<div class="jt-meta"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</div>' if waiting else "")
                 + (f'<div class="jt-meta"><b>Materials:</b> {mat_line}</div>' if mat_line else "")
+                + (f'<div class="jt-meta"><b>Uses:</b> {ui.e(uses)}</div>' if uses else "")
+                + (f'<div class="jt-meta"><b>Makes:</b> {ui.e(makes)}</div>' if makes else "")
                 + (f'<div class="jt-meta"><b>Taken from lots:</b> {ui.e(", ".join(f"{r.code} ({float(r.qty):g} {r.unit})" for r in my_draws.itertuples()))}</div>'
                    if len(my_draws) else ""))
         if t["status"] != "pending" or t["elapsed_seconds"]:
@@ -587,6 +603,7 @@ if scopes.empty:
         task_card(t)
 else:
     groups = [(sc, tasks[tasks["scope_id"] == sc["id"]]) for sc in scopes.to_dict("records")]
+    all_items = items.items_df(scopes["id"].tolist())                  # the parts of every scope of the job, one query
     loose = tasks[tasks["scope_id"].isna()]
     for sc, grp in groups + ([(None, loose)] if not loose.empty else []):
         done = int((grp["status"] == "completed").sum())
@@ -603,8 +620,10 @@ else:
                     if st.button("Edit scope", key=f"sc_edit_{sc['id']}", icon=":material/edit:", width="stretch"):
                         ui.show_dialog(edit_scope_dialog, sc)
                     if st.button("Delete scope", key=f"danger-delscope-{sc['id']}", icon=":material/delete:", width="stretch"):
-                        ui.confirm("Delete this scope?", f"“{ui.scope_name(sc['number'], sc['title'])}” is removed; its tasks are kept and go directly under the job.",
+                        ui.confirm("Delete this scope?", f"“{ui.scope_name(sc['number'], sc['title'])}” is removed with its list of parts and assemblies; its tasks are kept and go directly under the job.",
                                    "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it")
+        if sc:
+            items_ui.items_section(sc, all_items[all_items["scope_id"] == sc["id"]])
         if grp.empty:
             st.caption("No tasks in this scope yet.")
         for t in sorted(grp.to_dict("records"), key=lambda t: (ui.urgency(t["status"], util.nn(t["due_date"])), t["sequence"])):

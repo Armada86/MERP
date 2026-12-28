@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from merp import db, services
+from merp import db, items, services
 from tests import factories as f
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -26,13 +26,19 @@ def shop():
     b = f.task(j, d1, "Weld", materials=[(steel, 2)], prereqs=[a], assignees=[ids["operator"]])
     c = f.task(j, d2, "Paint it", materials=[(paint, 5)])
     db.run("UPDATE tasks SET scope_id = :s WHERE id = :t", s=scope, t=a)
+    db.run("UPDATE tasks SET scope_id = :s WHERE id = :t", s=scope, t=b)
+    p1, p2 = f.item(scope, "P-1", 10, description="Base plate"), f.item(scope, "P-2", 20)
+    sa = f.item(scope, "SA-1", 5, "subassembly")
+    items.save_item(sa, "subassembly", "SA-1", "", 5, {p1: 2, p2: 1})
+    for task, item, role, qty in [(a, p1, "output", 10), (b, p1, "input", 10), (b, sa, "output", 5)]:
+        db.run("INSERT INTO task_items (task_id, item_id, role, qty) VALUES (:t, :i, :r, :q)", t=task, i=item, r=role, q=qty)
     db.run("UPDATE tasks SET due_date = CURRENT_DATE - 3 WHERE id = :t", t=a)           # a late task
     f.start(a)
     services.complete_task(a, {tm: 3 for tm in f.task_material_ids(a).values()}, by=ids["operator"])
     f.start(b)
     f.start(c)
     services.complete_task(c, {tm: 5 for tm in f.task_material_ids(c).values()})        # paint goes to -4
-    return ids | {"job": j, "tasks": (a, b, c), "steel": steel, "paint": paint}
+    return ids | {"job": j, "tasks": (a, b, c), "steel": steel, "paint": paint, "scope": scope, "items": {"p1": p1, "p2": p2, "sa": sa}}
 
 
 def signed_in(page: str, user_id: int, token=None) -> AppTest:
@@ -355,3 +361,39 @@ def test_the_job_page_shows_what_a_task_took_from_a_lot(shop):
     at.session_state["job_forced"] = shop["job"]
     at.run()
     assert not at.exception, [e.value for e in at.exception]
+
+
+# ---------------------------------------------------------------- parts and assemblies of a scope
+def _html(at) -> str:
+    return " ".join([e.proto.body for e in at.get("html")] + [m.value for m in at.markdown])
+
+
+def test_the_job_page_lists_the_parts_of_a_scope_with_their_recipe_and_what_the_tasks_make_and_use(shop):
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert "Parts and assemblies (3)" in " ".join(e.label for e in at.expander) or "Parts and assemblies (3)" in page
+    for text in ("P-1", "Base plate", "SA-1", "2 × P-1, 1 × P-2", "10 of 10", "No task makes it yet", "Makes:", "5 × SA-1", "Uses:", "10 × P-1"):
+        assert text in page, text
+    assert any(b.label == "Add parts" for b in at.button)
+
+
+def test_the_picker_offers_edit_and_delete_for_the_chosen_item_and_refuses_to_delete_one_in_use(shop):
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.selectbox(key=f"items-pick-{shop['scope']}").set_value(shop["items"]["p1"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any(b.label == "Edit P-1" for b in at.button)
+    at.button(key=f"danger-items-del-{shop['scope']}").click().run()
+    assert any("P-1 is still used in" in e.value for e in at.error)
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=shop["items"]["p1"]) == 1
+
+
+def test_my_work_shows_what_a_task_makes_and_uses(shop):
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert "Uses:" in page and "10 × P-1" in page and "Makes:" in page and "5 × SA-1" in page

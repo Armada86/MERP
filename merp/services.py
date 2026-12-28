@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import text
 
-from . import audit, db, notifications, util
+from . import audit, db, items, notifications, util
 
 TASK_STATUSES = ["pending", "in_progress", "paused", "blocked", "completed"]
 
@@ -171,8 +171,9 @@ def waiting_on(task_id: int) -> list[str]:
 
 
 def add_task(job_id, name, description, department_id, start_date, due_date,
-             est_hours, employee_ids, materials, prereq_ids=(), station_id=None, scope_id=None) -> int:
-    """materials: list of (material_id, qty_required). prereq_ids: tasks of this job that must be completed first."""
+             est_hours, employee_ids, materials, prereq_ids=(), station_id=None, scope_id=None, inputs=None, outputs=None) -> int:
+    """materials: list of (material_id, qty_required). prereq_ids: tasks of this job that must be completed first.
+    inputs / outputs: {item id: qty} of the scope's parts and assemblies the task uses / makes (ValueError when a rule of items.py is broken)."""
     with db.get_engine().begin() as conn:
         task_id = conn.execute(text("""
             INSERT INTO tasks (job_id, sequence, name, description, department_id,
@@ -189,6 +190,8 @@ def add_task(job_id, name, description, department_id, start_date, due_date,
                               "DO UPDATE SET qty_required = EXCLUDED.qty_required"),
                          {"t": task_id, "m": mid, "q": qty})
         _set_prerequisites(conn, task_id, prereq_ids)
+        if inputs or outputs:
+            items.set_task_items(conn, task_id, inputs or {}, outputs or {})
         refresh_job_status(conn, job_id)
     return task_id
 
@@ -219,8 +222,11 @@ def update_scope(scope_id: int, number: str, title: str, description: str = "") 
 
 
 def delete_scope(scope_id: int) -> None:
-    """The tasks of the scope are kept: they go back directly under the job."""
-    db.run("DELETE FROM scopes WHERE id = :s", s=scope_id)
+    """The tasks of the scope are kept: they go back directly under the job. Its parts and recipes are deleted, and the tasks lose
+    their lines of what they made and used."""
+    with db.get_engine().begin() as conn:
+        conn.execute(text("DELETE FROM task_items WHERE item_id IN (SELECT id FROM scope_items WHERE scope_id = :s)"), {"s": scope_id})
+        conn.execute(text("DELETE FROM scopes WHERE id = :s"), {"s": scope_id})
 
 
 def delete_task(task_id: int, by: int | None = None) -> None:
@@ -719,10 +725,12 @@ def set_departments(assignments: dict[int, int | None]) -> None:
 
 
 def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,
-                est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None, scope_id=None) -> bool:
+                est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None, scope_id=None, inputs=None, outputs=None) -> bool:
     """Edit a task that is not finished yet. Replaces the *planned* materials; anything an operator
-    added is left alone. Returns False if the task is already completed."""
+    added is left alone. Returns False if the task is already completed.
+    inputs / outputs replace what the task uses / makes (None for both: unchanged, unless the task moves to another scope, which empties them)."""
     with db.get_engine().begin() as conn:
+        old_scope = conn.execute(text("SELECT scope_id FROM tasks WHERE id = :t"), {"t": task_id}).scalar()
         job_id = conn.execute(text("""
             UPDATE tasks SET name = :n, description = :d, department_id = :dep, start_date = :s,
                              due_date = :due, estimated_hours = :h, station_id = :st, scope_id = :sc
@@ -739,6 +747,10 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
                          {"t": task_id, "m": mid, "q": qty})
         if prereq_ids is not None:
             _set_prerequisites(conn, task_id, prereq_ids)
+        if inputs is not None or outputs is not None:
+            items.set_task_items(conn, task_id, inputs or {}, outputs or {})
+        elif old_scope != scope_id:
+            conn.execute(text("DELETE FROM task_items WHERE task_id = :t"), {"t": task_id})       # they belonged to the old scope
     return True
 
 
@@ -753,7 +765,12 @@ def label_info(task_id: int) -> dict | None:
         LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
         LEFT JOIN employees e ON e.id = t.completed_by
         WHERE t.id = :t""", t=task_id)
-    return None if r.empty else {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
+    if r.empty:
+        return None
+    info = {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
+    tio = items.task_items_df([task_id])                  # the label starts from what the task makes
+    info["parts"] = "\n".join(f"{x.part_number} x{int(x.qty)}" for x in tio[tio["role"] == "output"].itertuples())
+    return info
 
 
 def skids_for_task(task_id: int) -> list[dict]:

@@ -1,5 +1,5 @@
 """Small helpers that put rows in the test database."""
-from merp import auth, db, services
+from merp import auth, db, items, services
 
 
 def employee(username="op1", role="operator", name=None, dept=None, password="correct horse", active=True, shop_floor=True) -> int:
@@ -20,9 +20,19 @@ def job(number="J-1", project="P1", customer="Acme") -> int:
     return services.create_job(number, project, customer, "", "normal", None, None)
 
 
-def task(job_id, dept_id, name="Cut", materials=(), prereqs=(), assignees=()) -> int:
-    """materials: [(material_id, qty_required)]"""
-    return services.add_task(job_id, name, "", dept_id, None, None, None, list(assignees), list(materials), prereq_ids=list(prereqs))
+def task(job_id, dept_id, name="Cut", materials=(), prereqs=(), assignees=(), scope=None, inputs=None, outputs=None) -> int:
+    """materials: [(material_id, qty_required)]. inputs / outputs: {item id: qty} of the scope's items."""
+    return services.add_task(job_id, name, "", dept_id, None, None, None, list(assignees), list(materials), prereq_ids=list(prereqs),
+                             scope_id=scope, inputs=inputs, outputs=outputs)
+
+
+def scope(job_id, number="1", title="Frame") -> int:
+    return services.add_scope(job_id, number, title, "")
+
+
+def item(scope_id, number, qty=10, level="part", description="") -> int:
+    items.add_items(scope_id, level, [(number, qty, description)])
+    return int(db.scalar("SELECT id FROM scope_items WHERE scope_id = :s AND part_number = :n", s=scope_id, n=number))
 
 
 def task_material_ids(task_id) -> dict[int, int]:

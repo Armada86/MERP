@@ -53,7 +53,7 @@ def _dialog(task_id: int) -> None:
             f["scope"] = st.text_input("Scope", info["scope"], key=k("scope"), max_chars=80)
         f["finished_by"] = st.text_input("Finished by", info["finished_by"] or user["full_name"], key=k("by"), max_chars=60)
         f["parts"] = st.text_area("Part numbers", key=k("parts"), height=90, max_chars=600,
-                                  value=skids[0]["part_numbers"] if skids else "",
+                                  value=skids[0]["part_numbers"] if skids else (info.get("parts") or ""),
                                   help="One per line (or separated by commas). They are printed on the label and kept with the skid.")
         a, b = st.columns([2, 1])
         size = a.selectbox("Label size", list(labels.SIZES), key="label_size", help="Set the same paper size in the print window.")
