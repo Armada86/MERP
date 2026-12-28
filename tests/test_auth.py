@@ -139,3 +139,19 @@ def test_the_setup_code_comes_from_the_secrets_or_the_environment(monkeypatch):
     assert auth._setup_code() == "from-env"
     monkeypatch.setattr(st, "secrets", {"setup_code": "from-secrets"})
     assert auth._setup_code() == "from-secrets"
+
+
+# ---------------------------------------------------------------- a token handed back by the browser
+@pytest.mark.parametrize("token", [None, "", 0, ["x"], "unknown-token"])
+def test_a_token_that_is_missing_or_unknown_signs_nobody_in(token):
+    f.employee("ann")
+    assert auth._adopt(token) is None
+
+
+def test_a_known_token_signs_the_person_in_and_is_kept_for_the_next_check(monkeypatch):
+    import streamlit as st
+    emp = f.employee("ann", "supervisor", name="Ann Lee")
+    store = {}
+    monkeypatch.setattr(st, "session_state", store)
+    assert auth._adopt(_session(emp))["id"] == emp
+    assert store["_token"] == "tok-1"

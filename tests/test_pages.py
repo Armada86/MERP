@@ -194,6 +194,44 @@ def test_a_session_token_in_the_address_is_ignored(shop):
     assert "s" not in at.query_params
 
 
+def _token_for(emp, token, days=14):
+    db.run("INSERT INTO login_sessions (token_hash, employee_id, expires_at) VALUES (:h, :e, now() + make_interval(days => :d))",
+           h=hashlib.sha256(token.encode()).hexdigest(), e=emp, d=days)
+    return token
+
+
+def test_a_reload_signs_the_person_in_again_from_the_browser_storage_when_the_host_hides_cookies(shop, monkeypatch):
+    """Streamlit Community Cloud strips cookies from what the app can read; the token comes back through the page's own storage instead."""
+    from merp import auth
+    monkeypatch.setattr(auth, "_restore_session", lambda: None)               # no cookie reaches the app
+    monkeypatch.setattr(auth, "_bridge", lambda set_token="", clear=False: _token_for(shop["supervisor"], "tok-stored"))
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["user"]["id"] == shop["supervisor"]
+    assert at.session_state["_token"] == "tok-stored"
+    assert at.sidebar.button and at.sidebar.button[0].label == "Sign out"
+
+
+@pytest.mark.parametrize("stored", ["", None, "not-a-token"])
+def test_nothing_useful_in_the_browser_storage_shows_the_sign_in_page(shop, monkeypatch, stored):
+    from merp import auth
+    monkeypatch.setattr(auth, "_restore_session", lambda: None)
+    monkeypatch.setattr(auth, "_bridge", lambda set_token="", clear=False: stored)
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "user" not in at.session_state
+    assert any("Sign in" in b.label for b in at.button)
+
+
+def test_an_expired_token_in_the_browser_storage_does_not_sign_anyone_in(shop, monkeypatch):
+    from merp import auth
+    monkeypatch.setattr(auth, "_restore_session", lambda: None)
+    monkeypatch.setattr(auth, "_bridge", lambda set_token="", clear=False: _token_for(shop["admin"], "tok-old", days=-1))
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run()
+    assert "user" not in at.session_state
+    assert any("Sign in" in b.label for b in at.button)
+
+
 def test_the_first_administrator_needs_the_setup_code_when_one_is_set(monkeypatch):
     monkeypatch.setenv("SETUP_CODE", "open-sesame")
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=TIMEOUT).run()
