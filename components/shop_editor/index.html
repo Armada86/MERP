@@ -154,7 +154,7 @@ function draw(handlesOnly) {
       el("circle", { cx: x, cy: y, r: r, fill: "#fff", stroke: "#2563eb", "stroke-width": 1.5 / k, "pointer-events": "none" }, hd);
     });
   }
-  hint.textContent = s ? (String(s.label || "(no name)").replace(/\n/g, " ") + (VIEW ? "" : " — " + ft(s.w) + " × " + ft(s.h) + " ft") + (editable && s.dept ? " — " + deptName(s.dept) : ""))
+  hint.textContent = s ? (String(s.label || "(no name)").toUpperCase().replace(/\n/g, " ") + (VIEW ? "" : " — " + ft(s.w) + " × " + ft(s.h) + " ft") + (editable && s.dept ? " — " + deptName(s.dept) : ""))
     : (VIEW ? "Tap a machine to see its tasks." : editable ? "Click a shape to select it; drag to move, drag a dot to resize. Drag the background to move the view." : "Drag to move, scroll or pinch to zoom.");
 }
 function deptName(id) { for (var i = 0; i < DEPTS.length; i++) if (DEPTS[i].id === id) return DEPTS[i].name; return '(a department that no longer exists)'; }
@@ -229,7 +229,7 @@ function buildPanel() {
     '<label class="chk"><input type="checkbox" id="fRot"> Turn the text 90°</label>' +
     '<label for="fDept">Department (the Overview colours this shape by its tasks)</label><select id="fDept"></select>';
   var q = function (id) { return document.getElementById(id); };
-  q("fName").value = s.label || ""; q("fRot").checked = !!s.rot; syncNums();
+  q("fName").value = String(s.label || "").toUpperCase(); q("fRot").checked = !!s.rot; syncNums();
   var dsel = q("fDept"), none = document.createElement("option"); none.value = ""; none.textContent = "— none —"; dsel.appendChild(none);
   DEPTS.forEach(function (d) { var o2 = document.createElement("option"); o2.value = d.id; o2.textContent = d.name; dsel.appendChild(o2); });
   if (s.dept && !DEPTS.some(function (d) { return d.id === s.dept; })) { var gone = document.createElement("option"); gone.value = s.dept; gone.textContent = deptName(s.dept); dsel.appendChild(gone); }
@@ -238,7 +238,10 @@ function buildPanel() {
   dsel.addEventListener("change", function () { s.dept = dsel.value ? parseInt(dsel.value, 10) : null; if (!s.dept) delete s.dept; touch(true); });
   setHeight();
   [q("fName"), q("fW"), q("fH"), q("fX"), q("fY"), q("fRot")].forEach(function (i) { i.addEventListener("focus", function () { snap(); }); });
-  q("fName").addEventListener("input", function () { s.label = q("fName").value; touch(); });
+  q("fName").addEventListener("input", function () {            // names are kept in capitals, as they are drawn (a name typed as "fITTING" would show as FITTING here but be offered as "fITTING" on a task)
+    var t = q("fName"), p = t.selectionStart, e = t.selectionEnd; t.value = t.value.toUpperCase(); try { t.setSelectionRange(p, e); } catch (x) {}
+    s.label = t.value; touch();
+  });
   q("fRot").addEventListener("change", function () { s.rot = q("fRot").checked; touch(); });
   [["fW", function (v) { s.w = Math.max(MINW, v / F); }], ["fH", function (v) { s.h = Math.max(MINW, v / F); }],
    ["fX", function (v) { s.x = o[0] + v / F; }], ["fY", function (v) { s.y = o[1] + v / F; }]].forEach(function (f) {

@@ -34,7 +34,7 @@ def _clean(raw) -> list[dict] | None:
         if not all(math.isfinite(v) for v in nums.values()) or nums["w"] <= 0 or nums["h"] <= 0 or max(map(abs, nums.values())) > 1e5:
             return None
         item = {"id": str(s.get("id") or f"s{i}")[:20], **{k: round(v, 1) for k, v in nums.items()},
-                "label": str(s.get("label") or "")[:120], "rot": bool(s.get("rot"))}
+                "label": str(s.get("label") or "")[:120].upper(), "rot": bool(s.get("rot"))}               # the plan draws every name in capitals: store it that way
         if s.get("dept") not in (None, ""):
             try:
                 item["dept"] = int(s["dept"])
@@ -81,6 +81,15 @@ def shop_layout_area():
             ss["shop_saved_id"] = value["id"]
             st.rerun()                                    # the editor gets the new revision
 
+    linked = stations_table(shapes, base, {int(r.id): r.name for r in depts.itertuples()})
+    with st.expander(f"Stations linked to a department ({len(linked)})", icon=":material/pin_drop:", key="shop-stations"):
+        if linked.empty:
+            st.caption("No shape is linked to a department yet. Select a shape in the plan and choose its department.")
+        else:
+            st.caption("These are the names a task offers under Station. To find one in the plan, select a shape and compare its From left / From top; to rename it, "
+                       "double-click it, or change its Name in the panel and press Save.")
+            st.dataframe(linked, hide_index=True, width="stretch")
+
     if admin and rev:
         def _reset():
             db.run("DELETE FROM shop_layout WHERE id = 1")
@@ -100,15 +109,38 @@ def shop_layout_area():
 _ORDER = ["overdue", "late", "in_progress", "blocked", "paused", "pending"]
 
 
+def _name(label) -> str:
+    """A shape's name as the plan draws it: one line, in capitals (the editor shows every name in capitals, whatever case it was typed in)."""
+    return " ".join(str(label or "").split()).upper()
+
+
+def _where(s: dict, base: dict) -> str:
+    """The numbers the editor shows for a selected shape (From left, From top, in feet), to tell two shapes with the same name apart."""
+    f, o = base["ft_per_pt"], base["view"]
+    return f"{round((s['x'] - o[0]) * f, 1):g} ft from left, {round((s['y'] - o[1]) * f, 1):g} ft from top"
+
+
 def stations(dept_id) -> dict:
     """{shape id: name} of the shapes of the plan that are linked to this department (its stations). Several
-    stations make the choice on a task useful; the names are the labels drawn in the plan."""
+    stations make the choice on a task useful; the names are the labels drawn in the plan, in capitals. Two shapes with the same name are told apart by
+    where they are (the numbers the editor shows when you select the shape)."""
     if dept_id is None:
         return {}
     row = db.df("SELECT shapes FROM shop_layout WHERE id = 1")
-    shapes = row.iloc[0]["shapes"] if not row.empty else _base()[1]["shapes"]
-    return {s["id"]: " ".join(str(s.get("label") or "").split()) or f"Station {i}"
-            for i, s in enumerate((x for x in shapes if x.get("dept") == int(dept_id)), 1)}
+    base = _base()[1]
+    shapes = row.iloc[0]["shapes"] if not row.empty else base["shapes"]
+    mine = [x for x in shapes if x.get("dept") == int(dept_id)]
+    names = [_name(s.get("label")) or f"STATION {i}" for i, s in enumerate(mine, 1)]
+    return {s["id"]: (n if names.count(n) == 1 else f"{n} ({_where(s, base)})") for s, n in zip(mine, names)}
+
+
+def stations_table(shapes: list[dict], base: dict, depts: dict) -> pd.DataFrame:
+    """Every shape linked to a department, one row each: where to find it in the editor (From left / From top are the numbers of its panel)."""
+    rows = [{"Department": depts.get(s["dept"], "(a department that no longer exists)"), "Name": _name(s.get("label")) or "(no name)",
+             "From left (ft)": round((s["x"] - base["view"][0]) * base["ft_per_pt"], 1), "From top (ft)": round((s["y"] - base["view"][1]) * base["ft_per_pt"], 1),
+             "Width (ft)": round(s["w"] * base["ft_per_pt"], 1), "Height (ft)": round(s["h"] * base["ft_per_pt"], 1)}
+            for s in shapes if s.get("dept") not in (None, "")]
+    return pd.DataFrame(rows, columns=["Department", "Name", "From left (ft)", "From top (ft)", "Width (ft)", "Height (ft)"]).sort_values(["Department", "Name"], kind="stable")
 
 
 def overview_plan() -> None:
@@ -138,7 +170,7 @@ def overview_plan() -> None:
         top = next(x for x in _ORDER if has.get(x, (mine["status"] == x).any() if x not in has else False))
         states[s["id"]] = {"state": top, "dept": mine.iloc[0]["department"],
                            "tasks": [{"t": f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}"
-                                           + (f" · {' '.join(str(s.get('label') or '').split())}" if r.station_id == s["id"] else ""),
+                                           + (f" · {_name(s.get('label'))}" if r.station_id == s["id"] else ""),
                                       "who": r.people or "Nobody assigned",
                                       "due": "No due date" if pd.isna(r.due_date) else f"{r.due_date:%b %d, %Y}", "late": bool(r.late)}
                                      for r in mine.head(12).itertuples()]
