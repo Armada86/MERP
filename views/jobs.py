@@ -458,10 +458,11 @@ if job_id is None:
 
 # ------------------------------------------------------------------------------ one job
 job = jobs.set_index("id").loc[job_id].to_dict() | {"id": job_id}
-head = " · ".join(x for x in [job["job_number"], util.nn(job["project"]), util.nn(job["customer"])] if x)
+head = (f'<span class="numchip job">{ui.e(job["job_number"])}</span>' if job["job_number"] else "") \
+    + "".join(f" · {ui.e(x)}" for x in [util.nn(job["project"]), util.nn(job["customer"])] if x)          # the number in navy, the rest as before
 due = util.nn(job["due_date"])
 status_chip = ui.chip("empty" if job["tasks"] == 0 and job["status"] == "pending" else job["status"])
-st.html(f'<p class="detail-title">{ui.e(head)}</p>'
+st.html(f'<p class="detail-title">{head}</p>'
         f'{status_chip} &nbsp; {ui.prio_html(job["priority"])} · '
         f'<span class="il-sub">{"Due " + format(due, "%b %d, %Y") if due else "No due date"}</span>')
 
@@ -626,10 +627,10 @@ else:
     loose = tasks[tasks["scope_id"].isna()]
     for sc, grp in groups + ([(None, loose)] if not loose.empty else []):
         done = int((grp["status"] == "completed").sum())
-        title = f"Scope {ui.scope_name(sc['number'], sc['title'])}" if sc else "No scope"
+        title = (f'Scope <span class="numchip scope">{ui.e(sc["number"])}</span>' + (f' {ui.e(util.nn(sc["title"]))}' if util.nn(sc["title"]) else "")) if sc else "No scope"
         with st.container(key=f"scope-head-{sc['id'] if sc else 0}"):   # stays one row on a phone (CSS in ui.py)
             h1, h2 = st.columns([5, 1], vertical_alignment="center")
-            h1.html(f'<p class="sec" style="margin:.8rem 0 .1rem;border-left:8px solid {ui.scope_colour([(r.status, util.nn(r.due_date)) for r in grp.itertuples()]) if sc else "#8A949B"};padding-left:.6rem">{ui.e(title)} <span class="il-sub">· {done} of {len(grp)} tasks done</span></p>'
+            h1.html(f'<p class="sec" style="margin:.8rem 0 .1rem;border-left:8px solid {ui.scope_colour([(r.status, util.nn(r.due_date)) for r in grp.itertuples()]) if sc else "#8A949B"};padding-left:.6rem">{title} <span class="il-sub">· {done} of {len(grp)} tasks done</span></p>'
                     + (f'<div class="jt-meta">{ui.e(util.nn(sc["description"]))}</div>' if sc and util.nn(sc["description"]) else ""))
             if sc:
                 with h2.popover("", icon=":material/more_horiz:", key=f"scope-pop-{sc['id']}"):

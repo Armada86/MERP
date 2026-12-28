@@ -377,21 +377,98 @@ def test_the_job_page_lists_the_parts_of_a_scope_with_their_recipe_and_what_the_
     assert "Parts and assemblies (3)" in " ".join(e.label for e in at.expander) or "Parts and assemblies (3)" in page
     for text in ("P-1", "Base plate", "SA-1", "↳", "× 2", "× 1", "10 of 10", "No task makes it yet", "Makes:", "SA-1 0 of 5", "Uses:", "P-1 0 of 10"):
         assert text in page, text
-    assert any(b.label == "Add to the tree" for b in at.button)
+    assert any(b.label == "Edit tree" for b in at.button) and any(b.label == "Paste a list" for b in at.button)
+    assert "This scope needs in total" in page and "pieces of parts" in page
 
 
-def test_the_picker_offers_edit_and_delete_for_the_chosen_item_and_refuses_to_delete_one_in_use(shop):
+def _open_tree_editor(shop):
+    """The job page after pressing Edit tree on the scope."""
     at = signed_in("views/jobs.py", shop["admin"])
     at.session_state["job_forced"] = shop["job"]
     at.run()
-    sa = shop["items"]["sa"]
-    at.selectbox(key=f"items-pick-{shop['scope']}").set_value(f"{sa}:{shop['items']['p1']}").run()          # the line "SA-1 > P-1"
+    at.button(key=f"items-edit-tree-{shop['scope']}").click().run()
     assert not at.exception, [e.value for e in at.exception]
-    assert any(b.label == "Edit P-1" for b in at.button)
-    assert any(b.label == "Take P-1 out of SA-1" for b in at.button) and any(b.label == "Change quantity" for b in at.button)
-    at.button(key=f"danger-items-del-{shop['scope']}").click().run()
+    return at
+
+
+def test_the_list_of_a_scope_with_parts_is_closed_when_the_page_opens_and_open_for_a_scope_with_nothing_in_it(shop):
+    empty = services.add_scope(shop["job"], "2", "Nothing yet", "")
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    state = {e.label: e.proto.expanded for e in at.expander if e.label.startswith("Parts and assemblies")}
+    assert state == {"Parts and assemblies (3)": False, "Parts and assemblies (0)": True}
+    assert any(b.key == f"iaa{empty}" for b in at.button)                               # the new scope shows "Add assembly" straight away
+    at.button(key=f"items-edit-tree-{shop['scope']}").click().run()                     # Edit tree: the list stays open and turns into the tree itself
+    assert {e.label: e.proto.expanded for e in at.expander if e.label.startswith("Parts and assemblies (3)")} == {"Parts and assemblies (3)": True}
+
+
+def test_the_tree_is_edited_in_place_a_quantity_box_changes_what_goes_into_one_and_everything_below_follows(shop):
+    sc, sa, p1, p2 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"], shop["items"]["p2"]
+    at = _open_tree_editor(shop)
+    at.number_input(key=f"q{sc}_{sa}_{p1}_2").set_value(5).run()                         # P-1: 5 in ONE SA-1 instead of 2
+    assert not at.exception, [e.value for e in at.exception]
+    assert db.scalar("SELECT qty_per FROM item_components WHERE item_id = :a AND component_id = :b", a=sa, b=p1) == 5
+    assert db.scalar("SELECT qty_needed FROM scope_items WHERE id = :i", i=p1) == 25                  # 5 SA-1 x 5
+    assert any("P-1 10 → 25" in e.value for e in at.success)
+    at.number_input(key=f"q{sc}_0_{sa}_5").set_value(8).run()                           # the top line: the scope needs 8 SA-1
+    assert (db.scalar("SELECT qty_needed FROM scope_items WHERE id = :i", i=p1), db.scalar("SELECT qty_needed FROM scope_items WHERE id = :i", i=p2)) == (40, 8)
+    assert items.violations() == []
+
+
+def test_a_new_item_is_added_with_the_plus_button_inside_the_item_and_the_form_stays_for_the_next_one(shop):
+    sc, sa = shop["scope"], shop["items"]["sa"]
+    at = _open_tree_editor(shop)
+    at.button(key=f"ip{sc}_0_{sa}").click().run()                                       # the plus button of SA-1
+    assert at.text_input(key=f"ian{sc}") is not None
+    at.text_input(key=f"ian{sc}").set_value("P-9")
+    at.text_input(key=f"iad{sc}").set_value("Gusset")
+    at.number_input(key=f"iaq{sc}").set_value(3)
+    [b for b in at.button if b.label == "Add" and b.key and b.key.startswith("FormSubmitter")][0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    row = db.df_fresh("SELECT i.level, i.description, i.qty_needed, c.qty_per FROM scope_items i JOIN item_components c ON c.component_id = i.id "
+                      "WHERE i.part_number = 'P-9' AND c.item_id = :a", a=sa).iloc[0]
+    assert (row["level"], row["description"], int(row["qty_per"]), int(row["qty_needed"])) == ("part", "Gusset", 3, 15)            # 3 in ONE SA-1, 5 SA-1
+    assert at.text_input(key=f"ian{sc}").value == "" and any("Saved under SA-1" in e.value for e in at.success)                       # ready for the next one
+    assert any(b.label == "Close" for b in at.button)
+
+
+def test_a_scope_is_built_from_the_top_assembly_then_what_is_in_it_and_the_total_of_parts_is_worked_out(shop):
+    new = services.add_scope(shop["job"], "7", "Built here", "")
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+
+    def add(number, qty, desc=""):
+        at.text_input(key=f"ian{new}").set_value(number)
+        at.text_input(key=f"iad{new}").set_value(desc)
+        at.number_input(key=f"iaq{new}").set_value(qty)
+        [b for b in at.button if b.label == "Add" and b.key and b.key.startswith("FormSubmitter")][0].click().run()
+        assert not at.exception, [e.value for e in at.exception]
+
+    at.button(key=f"iaa{new}").click().run()                                            # + Add assembly
+    add("A1", 3, "Column")
+    a1 = db.scalar("SELECT id FROM scope_items WHERE scope_id = :s AND part_number = 'A1'", s=new)
+    at.button(key=f"ip{new}_0_{a1}").click().run()                                      # + inside A1: a sub-assembly
+    at.segmented_control(key=f"ial{new}").set_value("subassembly").run()
+    add("S1", 2, "Sleeve")
+    s1 = db.scalar("SELECT id FROM scope_items WHERE scope_id = :s AND part_number = 'S1'", s=new)
+    at.button(key=f"ip{new}_{a1}_{s1}").click().run()                                   # + inside S1: a part
+    add("P1", 4, "Ring")
+    assert {r.part_number: int(r.qty_needed) for r in db.df_fresh("SELECT part_number, qty_needed FROM scope_items WHERE scope_id = :s", s=new).itertuples()} == \
+        {"A1": 3, "S1": 6, "P1": 24}
+    assert "<b>24</b> pieces of parts (1 part number)" in _html(at) and "<b>6</b> sub-assemblies" in _html(at) and "<b>3</b> assemblies" in _html(at)
+    assert items.violations() == []
+
+
+def test_the_item_menu_refuses_to_delete_an_item_that_is_in_use(shop):
+    sc, sa, p1 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"]
+    at = _open_tree_editor(shop)
+    assert any(b.label == "Edit" and b.key == f"ie{sc}_{sa}_{p1}" for b in at.button)
+    at.button(key=f"danger-id{sc}_{sa}_{p1}").click().run()
     assert any("P-1 is still used in" in e.value for e in at.error)
-    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=shop["items"]["p1"]) == 1
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=p1) == 1
 
 
 def test_my_work_shows_what_a_task_makes_and_uses(shop):
@@ -490,16 +567,16 @@ def test_the_job_page_shows_the_assembly_tree_indented_with_quantities_per_one_a
     assert page.index("A-9") < page.index("SA-1")                                              # the assembly is listed before what is inside it
     need = items.items_df([shop["scope"]]).set_index("id")["qty_needed"]
     assert (int(need[sa]), int(need[p1]), int(need[p2])) == (6, 12, 6)                         # 3 A-9 x 2 SA-1; x 2 P-1 and x 1 P-2 in each SA-1
-    assert any(b.label == "Add to the tree" for b in at.button)
+    assert any(b.label == "Edit tree" for b in at.button)
     assert items.violations() == []
 
 
-def test_the_picker_lists_every_line_of_the_tree_with_its_path_and_a_top_line_has_no_take_out_button(shop):
-    at = signed_in("views/jobs.py", shop["admin"])
-    at.session_state["job_forced"] = shop["job"]
-    at.run()
-    box = at.selectbox(key=f"items-pick-{shop['scope']}")
-    assert any(o.startswith("SA-1 › P-1  (× 2)") for o in box.options)
-    box.set_value(f"0:{shop['items']['sa']}").run()                                                  # SA-1 is at the top of this scope
-    assert not any(b.label.startswith("Take SA-1 out of") for b in at.button)
-    assert any(b.label == "Add under SA-1" for b in at.button) and any(b.label == "Change quantity" for b in at.button)
+def test_only_a_line_inside_another_item_has_take_out_in_its_menu_and_taking_it_out_keeps_it_in_the_scope(shop):
+    sc, sa, p1 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"]
+    at = _open_tree_editor(shop)
+    keys = {b.key for b in at.button if b.key}
+    assert f"danger-iu{sc}_{sa}_{p1}" in keys                                            # P-1 sits inside SA-1
+    assert not any(k.startswith(f"danger-iu{sc}_0_") for k in keys)                      # a top line has nothing to be taken out of
+    items.unlink(sa, p1)
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=p1) == 1        # still in the scope, now at the top
+    assert items.violations() == []
