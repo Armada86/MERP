@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from merp import db, services
+from merp import db, items, services
 from tests import factories as f
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -26,13 +26,19 @@ def shop():
     b = f.task(j, d1, "Weld", materials=[(steel, 2)], prereqs=[a], assignees=[ids["operator"]])
     c = f.task(j, d2, "Paint it", materials=[(paint, 5)])
     db.run("UPDATE tasks SET scope_id = :s WHERE id = :t", s=scope, t=a)
+    db.run("UPDATE tasks SET scope_id = :s WHERE id = :t", s=scope, t=b)
+    p1, p2 = f.item(scope, "P-1", 10, description="Base plate"), f.item(scope, "P-2", 20)
+    sa = f.item(scope, "SA-1", 5, "subassembly")
+    items.save_item(sa, "subassembly", "SA-1", "", 5, {p1: 2, p2: 1})
+    for task, item, role, qty in [(a, p1, "output", 10), (b, p1, "input", 10), (b, sa, "output", 5)]:
+        db.run("INSERT INTO task_items (task_id, item_id, role, qty) VALUES (:t, :i, :r, :q)", t=task, i=item, r=role, q=qty)
     db.run("UPDATE tasks SET due_date = CURRENT_DATE - 3 WHERE id = :t", t=a)           # a late task
     f.start(a)
     services.complete_task(a, {tm: 3 for tm in f.task_material_ids(a).values()}, by=ids["operator"])
     f.start(b)
     f.start(c)
     services.complete_task(c, {tm: 5 for tm in f.task_material_ids(c).values()})        # paint goes to -4
-    return ids | {"job": j, "tasks": (a, b, c), "steel": steel, "paint": paint}
+    return ids | {"job": j, "tasks": (a, b, c), "steel": steel, "paint": paint, "scope": scope, "items": {"p1": p1, "p2": p2, "sa": sa}}
 
 
 def signed_in(page: str, user_id: int, token=None) -> AppTest:
@@ -355,3 +361,115 @@ def test_the_job_page_shows_what_a_task_took_from_a_lot(shop):
     at.session_state["job_forced"] = shop["job"]
     at.run()
     assert not at.exception, [e.value for e in at.exception]
+
+
+# ---------------------------------------------------------------- parts and assemblies of a scope
+def _html(at) -> str:
+    return " ".join([e.proto.body for e in at.get("html")] + [m.value for m in at.markdown])
+
+
+def test_the_job_page_lists_the_parts_of_a_scope_with_their_recipe_and_what_the_tasks_make_and_use(shop):
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert "Parts and assemblies (3)" in " ".join(e.label for e in at.expander) or "Parts and assemblies (3)" in page
+    for text in ("P-1", "Base plate", "SA-1", "2 × P-1, 1 × P-2", "10 of 10", "No task makes it yet", "Makes:", "SA-1 0 of 5", "Uses:", "P-1 0 of 10"):
+        assert text in page, text
+    assert any(b.label == "Add parts" for b in at.button)
+
+
+def test_the_picker_offers_edit_and_delete_for_the_chosen_item_and_refuses_to_delete_one_in_use(shop):
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.selectbox(key=f"items-pick-{shop['scope']}").set_value(shop["items"]["p1"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any(b.label == "Edit P-1" for b in at.button)
+    at.button(key=f"danger-items-del-{shop['scope']}").click().run()
+    assert any("P-1 is still used in" in e.value for e in at.error)
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=shop["items"]["p1"]) == 1
+
+
+def test_my_work_shows_what_a_task_makes_and_uses(shop):
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert "Uses:" in page and "P-1 0 of 10" in page and "Makes:" in page and "SA-1 0 of 5" in page      # the task is running: progress, not just the plan
+
+
+def _flashes(at) -> str:
+    return " ".join([e.value for e in at.success] + [e.value for e in at.warning] + [e.value for e in at.error])
+
+
+def test_my_work_counts_pieces_with_the_buttons_and_warns_when_more_is_used_than_was_made(shop):
+    a, b, _c = shop["tasks"]
+    p1, sa = shop["items"]["p1"], shop["items"]["sa"]
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.number_input(key=f"cnt_m{b}_{sa}").set_value(2)
+    at.button(key=f"cnt_m{b}_{sa}_made").click().run()
+    assert "SA-1: made 2 (this task: 2)" in _flashes(at)
+    assert "SA-1 2 of 5" in _html(at)                                                      # the task line now shows the progress
+    at.number_input(key=f"cnt_m{b}_{p1}").set_value(4)
+    at.button(key=f"cnt_m{b}_{p1}_used").click().run()
+    assert "4 more were used than were made" in _flashes(at)                                # nothing was made of P-1 yet: warn, do not refuse
+    at.button(key=f"cnt_m{b}_{sa}_undo").click().run()
+    assert "the last count (made) was taken back (this task: 0)" in _flashes(at)
+    assert items.counts_df([b]).set_index("item_id").loc[sa, "made"] == 0
+
+
+def test_my_work_says_so_when_the_task_was_finished_by_someone_else_before_the_count(shop):
+    a, b, _c = shop["tasks"]
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    at.button(key=f"cnt_m{b}_{shop['items']['p1']}_used").click().run()                     # used: fine
+    assert db.scalar("SELECT COUNT(*) FROM item_movements WHERE kind = 'used'") == 1
+    db.run("UPDATE tasks SET status = 'completed' WHERE id = :t", t=b)                       # finished meanwhile: the page must say so, not crash
+    at.button(key=f"cnt_m{b}_{shop['items']['p1']}_used").click().run()
+    assert not at.exception and "finished" in _flashes(at)
+
+
+def test_finishing_from_my_work_starts_from_the_counts_and_confirms_them(shop):
+    a, b, _c = shop["tasks"]
+    p1, sa = shop["items"]["p1"], shop["items"]["sa"]
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    at.number_input(key=f"cnt_m{b}_{sa}").set_value(3)
+    at.button(key=f"cnt_m{b}_{sa}_made").click().run()
+    assert at.number_input(key=f"fin_m{b}_{sa}_3").value == 3                                 # starts from what was counted
+    assert at.number_input(key=f"fin_m{b}_{p1}_10").value == 10                                # nothing counted: starts from the plan
+    at.number_input(key=f"fin_m{b}_{sa}_3").set_value(5)
+    at.button(key=f"done_{b}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    totals = items.item_totals([p1, sa]).set_index("id")
+    assert (totals.loc[sa, "made"], totals.loc[p1, "used"]) == (5, 10)
+    assert "More were used than were made of P-1 (10 short)" in _flashes(at)
+
+
+def test_the_job_page_shows_made_and_available_per_part_and_a_count_panel_on_a_running_task(shop):
+    a, b, _c = shop["tasks"]
+    sa = shop["items"]["sa"]
+    items.record(b, sa, "made", 2)
+    items.record(b, sa, "scrap", 1)
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert "2 of 5 · 1 scrapped" in page and "SA-1 2 of 5 (scrap 1)" in page
+    assert any(k.endswith(f"cnt_j{b}_{sa}_made") or k == f"cnt_j{b}_{sa}_made" for k in (x.key for x in at.button))
+
+
+def test_the_job_page_shows_the_message_of_a_count_button(shop):
+    a, b, _c = shop["tasks"]
+    sa = shop["items"]["sa"]
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"cnt_j{b}_{sa}_made").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "SA-1: made 1 (this task: 1)" in _flashes(at)                                    # a success message, not only warnings
+    db.run("UPDATE tasks SET status = 'paused' WHERE id = :t", t=b)
+    db.run("UPDATE tasks SET status = 'completed' WHERE id = :t", t=b)
+    at.button(key=f"cnt_j{b}_{sa}_made").click().run()
+    assert "finished" in _flashes(at)                                                       # and the refusal is shown

@@ -1,6 +1,6 @@
 import streamlit as st
 
-from merp import auth, db, label_ui, services, ui, util
+from merp import auth, db, items, items_ui, label_ui, services, ui, util
 
 user = auth.current_user()
 st.title("My work")
@@ -38,6 +38,9 @@ tm_all = db.df("""SELECT tm.task_id, tm.id, tm.material_id, m.name, m.unit, tm.q
                   FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
                   WHERE tm.task_id = ANY(:ids) ORDER BY m.name""", ids=task_ids)
 clock = services.on_the_clock(task_ids)
+task_io = items.task_items_df(task_ids)                            # what each task makes and uses
+item_counts = items.counts_df(task_ids)                            # what each task has counted so far (made / scrap / used)
+item_tot = items.item_totals(task_io["item_id"].tolist())          # made / used of those items over all tasks (for "available")
 draws_all = services.lot_draws(task_ids)                           # what each task has taken from lots (the labels that were scanned)
 
 is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
@@ -78,13 +81,20 @@ def _stop_my_time(task_id: int) -> None:
     services.clock_out(task_id, user["id"])
 
 
-def _finish(task_id: int, tm_ids: list, label: str) -> None:
+def _finish(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: st.session_state[f"used_{task_id}_{i}"] for i in tm_ids}
-    done = services.complete_task(task_id, used, by=user["id"])
+    try:
+        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys))
+    except ValueError as ex:
+        _flash(str(ex))
+        return
     if done:
         st.session_state["label_offer"] = {"task_id": int(task_id), "name": label}
-        if done.short:
-            st.session_state["_flash_warn"] = ui.short_stock_message(done.short)
+        notes = ([ui.short_stock_message(done.short)] if done.short else []) + (
+            ["More were used than were made of " + ", ".join(f"{n} ({-q} short)" for n, q in done.item_short) + ". Tell your supervisor so the counts are checked."]
+            if done.item_short else [])
+        if notes:
+            st.session_state["_flash_warn"] = " ".join(notes)
 
 
 def _take_lot(task_id: int) -> None:
@@ -175,6 +185,10 @@ def card(t, is_queue: bool):
     tm = tm_all[tm_all["task_id"] == t.id]
     on_clock = clock.get(int(t.id), [])
     my_draws = draws_all[draws_all["task_id"] == t.id]
+    if t.status == "pending" and not len(item_counts[item_counts["task_id"] == t.id]):
+        makes, uses = items.io_text(task_io, int(t.id), "output"), items.io_text(task_io, int(t.id), "input")
+    else:                                                          # started: show how far each line has come (6 of 10)
+        makes, uses = items.io_progress(task_io, item_counts, int(t.id), "output"), items.io_progress(task_io, item_counts, int(t.id), "input")
 
     with st.container(key=f"ticket-{kind}-{t.id}"):
         mats = "".join(
@@ -192,6 +206,8 @@ def card(t, is_queue: bool):
             + (f'<div class="t-meta"><b>Taken from lots:</b> {ui.e(", ".join(f"{r.code} ({float(r.qty):g} {r.unit})" for r in my_draws.itertuples()))}</div>'
                if len(my_draws) else "")
             + (f'<p class="t-wait"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</p>' if waiting else "")
+            + (f'<div class="t-meta"><b>Uses:</b> {ui.e(uses)}</div>' if uses else "")
+            + (f'<div class="t-meta"><b>Makes:</b> {ui.e(makes)}</div>' if makes else "")
             + (f'<p>{ui.e(desc_txt)}</p>' if desc_txt else "")
             + (f'<ul class="t-mats">{mats}</ul>' if mats else ""),
             unsafe_allow_html=True)
@@ -231,10 +247,13 @@ def card(t, is_queue: bool):
                                "stock will show below zero until a supervisor checks the count.")
             if not len(tm):
                 st.caption("No materials recorded. Use the Materials button to add any you used.")
+            item_keys = items_ui.finish_inputs(int(t.id), f"m{t.id}", task_io, item_counts, item_tot)
             st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch", on_click=_finish,
-                      args=(t.id, list(usage_inputs), f"{t.name} ({t.job_number})"))
+                      args=(t.id, list(usage_inputs), f"{t.name} ({t.job_number})", item_keys))
         with cols[2]:
             materials_popover(t, tm)
+        if t.status in ("in_progress", "paused"):
+            items_ui.count_panel(int(t.id), f"m{t.id}", task_io, item_counts, item_tot, user["id"])
         with cols[3].popover("More", icon=":material/more_horiz:", width="stretch"):
             if t.status != "blocked" and st.button("Report a problem", key=f"block_{t.id}",
                                                    icon=":material/block:", width="stretch"):

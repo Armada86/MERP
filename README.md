@@ -101,6 +101,35 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
 **Jobs & tasks** has two views (the switch at the top; it was called *Blocks* before): **Cards** (the default) starts with the **job cards**; tap a job card and the job opens with its **task cards** under it
 (grouped by scope when the job has scopes). **Tree** shows every job as a bar that opens into its scopes and tasks; tapping a task there opens its job in the Cards view.
 
+## Parts, sub-assemblies and assemblies (the four levels)
+The shop works with four levels: **raw material, parts, sub-assemblies, assemblies**. A **job** is the umbrella, a **scope** is a sub-job, and every scope has its own list of items.
+- **Jobs & tasks > open a job > the scope's *Parts and assemblies* list** (under the scope heading). **Add parts** takes a typed or pasted list, one item per line: *part number, quantity, description* (the
+  description is optional; commas, semicolons or tabs between them, so a list copied from Excel works). Choose the level first (Part, Sub-assembly, Assembly). A bad line is reported with its line number
+  and nothing is added. A part number is unique within its scope (not case-sensitive); the same number can be used in another scope. Quantities are whole pieces.
+- **Recipes:** pick an item under the list and press *Edit*. A sub-assembly or assembly has **Made of**: the items that go into one unit and how many of each (*SA-01 = 2 × P001 + 1 × P002*; *A-1 = 2 × SA-01 + 4 × P002*).
+  A recipe only uses items of a **lower level** from the **same scope** (parts into sub-assemblies and assemblies, sub-assemblies into assemblies); a part has no recipe, its raw material is set on the task that makes it.
+  The list shows the recipe in *Made of (per one)*. An item that is in a recipe or a task cannot change level, and cannot be deleted until it is taken out there (the message says where it is used).
+- **What a task makes and uses:** Add task / Edit task show **What this task makes and uses** as soon as the task is in a scope that has items. *This task makes* = items with the quantity for the whole task (raw material into
+  parts: just the parts; parts into sub-assemblies; sub-assemblies into assemblies). *This task uses* = items of a lower level than what it makes. When the outputs have recipes the page says what they take and
+  **Fill 'uses' from the recipes** puts those in (change them if the shop does it differently; the page only warns). The quantity of a made item starts from what the scope's other tasks do not already make.
+  The same item cannot be both used and made by one task; a task outside a scope has no items. **Raw material stays under Materials** (and the lots, scanned at the task).
+- The list shows **Made by tasks** per item: *10 of 10* (green) when the tasks make exactly what is needed, *6 of 10 (4 missing)* / *12 of 10 (2 extra)* / *No task makes it yet* (orange), so a part nobody makes is easy to see.
+  The task cards (job page and My work) show **Uses** and **Makes**. The skid label's part numbers start from what the task makes (*P001 x10*), and can be changed.
+- Deleting a scope deletes its list and recipes; its tasks stay and lose their makes/uses lines. Moving a task to another scope empties its makes/uses lines. Tables `scope_items`, `item_components`, `task_items`
+  (migration `006`); the rules are in `merp/items.py` (`items.violations()` lists rows that break them), the screens in `merp/items_ui.py`.
+- **Counting while the work is done (progress):** a task that is running or paused has a **Count pieces** button (on the job page and in My work). For each part the task *makes* there are **Made** and **Scrap**
+  buttons with a quantity box; for each part it *uses* there is **Used**; **Undo** takes back the latest count of that part (made, scrapped or used). Every press is saved at once and is a row in the
+  `item_movements` ledger (who, when, which task): nothing is edited or deleted, a correction is a new row with the opposite quantity, the same way the stock ledger works. Scrap is not counted as made.
+  The list shows **Made** (*6 of 10 · 1 scrapped*) and **Available** (made minus used, over all tasks of the scope), and the task lines show the progress (*P001 6 of 10 (scrap 1)*). The history of an item is under
+  *Edit* on it (*Counts so far*).
+  - **Finishing a task:** the Finish box has a **Pieces** part with one box per part the task makes or uses. It starts from what was counted (from the plan when nothing was counted) and only the **difference** is written,
+    so nothing is counted twice. Making less or more than planned is accepted (the list shows *missing* / *extra*). If a task used more pieces than were made, the finish still goes through and warns who to tell.
+  - **Rules:** counts need a started task (a finished one must be reopened by an admin first); a part can only be counted in the role it has on the task; the quantity is a whole number from 1 to 1,000,000; using more than
+    was made is allowed and warned about (not refused, as with stock); a part that has been counted can no longer be deleted, change level, be taken off its task or move with the task to another scope; counts of a deleted task
+    stay (the pieces exist), counts of a deleted job, scope or item go with it. The counts are in `merp/items.py` (`record`, `undo_last`, `finish_counts`), migration `007`; `items.violations()` also checks the counts (no negative totals, same scope, right role, a taking back mirrors its count).
+  - The skid label's part numbers use the quantities really made (the plan for a part nobody counted).
+- Not built yet: using the made parts as scanned inputs to the next task, and offcuts.
+
 ## Jobs and scopes (a level between job and task)
 A **job has no title of its own**: it is its **job number** (typed by the office, unique) and its **project** (a project belongs to one customer). A scope has a **number and a title**. Migration `005` (once, at the first start after this update) deletes the old job titles and numbers the scopes that already exist 1, 2, 3 ... per job, in the order they were made. **Back up the database before that first start**: the titles are gone for good.
 
@@ -117,7 +146,7 @@ existing jobs and tasks are untouched (`scopes` table, `tasks.scope_id`, both ad
 - The Tree shows the **scope description** beside the scope name (on a phone it wraps under it); no description, nothing extra.
 - **Tree tasks are clickable:** a tap (or Enter) on a task of the Tree opens its job in the normal task list (the task cards) and scrolls to that task, which is outlined for a moment. Each task has a hidden button (`st-key-tt-<id>`, `display:none`) that one small script presses, so it is a normal move inside the app and not a page reload; the job is opened from the button's callback (`open_task`), so it runs the script once. *All jobs* goes back to the list as you left it (Tree or Cards).
 - On a phone the job's four buttons (*Add scope*, *Add task*, *Edit job*, *More*) are in **two columns** (two rows of two); on a computer they stay in one row (`.st-key-jobactions`).
-- Not scope-aware yet: My work, the Overview, the reports and the barcode label work per task and per job as before.
+- The Overview and the reports still work per task and per job as before; My work and the barcode label know what a task makes and uses (see *Parts, sub-assemblies and assemblies*).
 
 ## Reports (admin and supervisor)
 **Reference > Reports** has one tab per report. For now there is one:
