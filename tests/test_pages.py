@@ -20,8 +20,8 @@ def shop():
     ids = {"admin": f.employee("boss", "admin", dept=None, shop_floor=False), "supervisor": f.employee("sue", "supervisor", dept=d1),
            "operator": f.employee("omar", "operator", dept=d1)}
     steel, paint = f.material("Steel", stock=10), f.material("Paint", "L", stock=1)
-    j = f.job("J-100", "Bridge", "Acme", "Deck")
-    scope = services.add_scope(j, "Deck plates", "first part")
+    j = f.job("J-100", "Bridge", "Acme")
+    scope = services.add_scope(j, "1", "Deck plates", "first part")
     a = f.task(j, d1, "Cut", materials=[(steel, 3)], assignees=[ids["operator"]])
     b = f.task(j, d1, "Weld", materials=[(steel, 2)], prereqs=[a], assignees=[ids["operator"]])
     c = f.task(j, d2, "Paint it", materials=[(paint, 5)])

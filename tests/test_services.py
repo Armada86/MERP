@@ -1,7 +1,7 @@
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from merp import audit, db, services, util
+from merp import audit, db, labels, services, util
 from tests import factories as f
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -250,3 +250,40 @@ def test_today_is_the_date_in_toronto_not_utc(monkeypatch):
     stamp = util.local(datetime(2026, 7, 1, 3, 0, tzinfo=timezone.utc))      # summer: UTC-4
     assert (stamp.day, stamp.hour) == (30, 23) and stamp.month == 6
     assert util.local(None) is None
+
+
+# ---------------------------------------------------------------- a job has no title; a scope has a number and a title
+def test_a_scope_number_is_unique_within_its_job_but_not_between_jobs():
+    j1, j2 = f.job("J-1"), f.job("J-2", project="P2")
+    sc = services.add_scope(j1, " 01 ", " Base frame ", "")
+    assert db.df_fresh("SELECT number, title FROM scopes WHERE id = :s", s=sc).iloc[0].to_dict() == {"number": "01", "title": "Base frame"}   # trimmed
+    assert services.scope_number_taken(j1, "01") and services.scope_number_taken(j1, "01 ")
+    assert services.scope_number_taken(j1, "A") is False and services.scope_number_taken(j2, "01") is False
+    services.add_scope(j2, "01", "Same number, other job", "")
+    services.add_scope(j1, "a", "Letters work too", "")
+    assert services.scope_number_taken(j1, "A")                                   # not case-sensitive
+    with pytest.raises(IntegrityError):                                           # the database refuses a duplicate even when two people add at once
+        services.add_scope(j1, "A", "Duplicate", "")
+
+
+def test_a_scope_can_keep_its_own_number_when_it_is_edited():
+    j = f.job()
+    a = services.add_scope(j, "1", "One", "")
+    services.add_scope(j, "2", "Two", "")
+    assert services.scope_number_taken(j, "1", scope_id=a) is False                # its own number is not "taken"
+    assert services.scope_number_taken(j, "2", scope_id=a)                         # another scope's is
+    services.update_scope(a, "10", "One, renamed", "")
+    assert db.df_fresh("SELECT number, title FROM scopes WHERE id = :s", s=a).iloc[0].to_dict() == {"number": "10", "title": "One, renamed"}
+
+
+def test_the_label_shows_the_scope_as_number_and_title_and_the_job_has_no_title():
+    dept = f.department()
+    j = f.job("J-7", project="Bridge")
+    sc = services.add_scope(j, "03", "Deck plates", "")
+    t = f.task(j, dept)
+    db.run("UPDATE tasks SET scope_id = :s WHERE id = :t", s=sc, t=t)
+    info = services.label_info(t)
+    assert info["job_number"] == "J-7" and info["project"] == "Bridge" and info["scope"] == "03 · Deck plates"
+    assert "title" not in info
+    html = labels.label_html("SK000001", {**info, "date": "", "finished_by": "", "parts": "P-1"})[0]
+    assert "SCOPE" in html and "03 · Deck plates" in html and "TITLE" not in html

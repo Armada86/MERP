@@ -1,5 +1,6 @@
 import pandas as pd
 import streamlit as st
+from sqlalchemy.exc import IntegrityError
 
 from merp import auth, db, label_ui, live, services, shop_layout_ui, ui, util
 
@@ -24,7 +25,7 @@ emp_name = dict(zip(emps["id"], emps["full_name"]))
 emp_dept = dict(zip(emps["id"], emps["department_id"].map(dept_name)))
 
 jobs = db.df("""
-    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.title, j.status, j.priority, j.due_date,
+    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status, j.priority, j.due_date,
            COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
     FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
     LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
@@ -40,7 +41,7 @@ project_customer = dict(zip(all_projects["name"], all_projects["customer"]))
 
 # ------------------------------------------------------------------------------ shared form pieces
 def job_fields(d: dict | None = None):
-    """Job number first; project and customer side by side (a project has one customer); then the title."""
+    """Job number first; project and customer side by side (a project has one customer). A job has no title of its own."""
     d = d or {}
     tag = d.get("id", "new")
     number = st.text_input("Job number", d.get("job_number", ""), help="Your own job number. It must be unique.")
@@ -54,15 +55,12 @@ def job_fields(d: dict | None = None):
                             key=f"jf_customer_{tag}",
                             help="A customer can have many projects, but a project belongs to one customer. "
                                  "Leave this empty to use an existing project's customer.")
-    title = st.text_input("Title", d.get("title", ""), help="The scope of work within the project.")
-    return number.strip(), (project or "").strip(), (customer or "").strip(), title.strip()
+    return number.strip(), (project or "").strip(), (customer or "").strip()
 
 
-def job_error(number, project, customer, title, job_id=None):
+def job_error(number, project, customer, job_id=None):
     if not number:
         return "Enter a job number."
-    if not title:
-        return "Enter a title (the scope of work)."
     if not project:
         return "Choose or enter a project."
     if project not in project_customer and not customer:
@@ -95,18 +93,18 @@ EMPTY_MATS = lambda: pd.DataFrame({"material": pd.Series(dtype="object"), "qty":
 @st.dialog("Add job", width="large")
 def new_job_dialog():
     with st.form("new_job"):
-        number, project, customer, title = job_fields()
+        number, project, customer = job_fields()
         c1, c2 = st.columns(2)
         priority = c1.selectbox("Priority", PRIORITIES, index=1, format_func=ui.PRIORITY_LABEL.get)
         due = c2.date_input("Due date", value=None)
         desc = st.text_area("Description / drawing refs")
         if st.form_submit_button("Add job", type="primary"):
-            err = job_error(number, project, customer, title)
+            err = job_error(number, project, customer)
             if err:
                 st.error(err)
                 return
             try:
-                ui.open_item("job", services.create_job(number, project, customer, title, desc.strip(), priority, due, user["id"]))
+                ui.open_item("job", services.create_job(number, project, customer, desc.strip(), priority, due, user["id"]))
                 live.release()
                 st.rerun()
             except ValueError as ex:
@@ -117,20 +115,20 @@ def new_job_dialog():
 def edit_job_dialog(job):
     full = db.df("SELECT description FROM jobs WHERE id = :j", j=int(job["id"])).iloc[0]
     with st.form(f"edit_job_{job['id']}"):
-        number, project, customer, title = job_fields(
+        number, project, customer = job_fields(
             {"id": int(job["id"]), "job_number": job["job_number"], "project": util.nn(job["project"]),
-             "customer": util.nn(job["customer"]), "title": job["title"]})
+             "customer": util.nn(job["customer"])})
         c1, c2 = st.columns(2)
         priority = c1.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(job["priority"]), format_func=ui.PRIORITY_LABEL.get)
         due = c2.date_input("Due date", value=util.nn(job["due_date"]))
         desc = st.text_area("Description", util.nn(full["description"]) or "")
         if st.form_submit_button("Save changes", type="primary"):
-            err = job_error(number, project, customer, title, int(job["id"]))
+            err = job_error(number, project, customer, int(job["id"]))
             if err:
                 st.error(err)
                 return
             try:
-                services.update_job(int(job["id"]), number, project, customer, title, desc.strip(), priority, due)
+                services.update_job(int(job["id"]), number, project, customer, desc.strip(), priority, due)
                 live.release()
                 st.rerun()
             except ValueError as ex:
@@ -151,41 +149,71 @@ def station_pick(dep, current, key):
 
 def scope_pick(job_id, current, key):
     """The scope (part of the big job) a task belongs to; shown only when the job has scopes."""
-    rows = db.df("SELECT id, name FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+    rows = db.df("SELECT id, number, title FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
     if rows.empty:
         return None
-    names = dict(zip(rows["id"], rows["name"]))
+    names = {i: ui.scope_name(n, t) for i, n, t in zip(rows["id"], rows["number"], rows["title"])}
     ids = [None] + list(names)
     return st.selectbox("Scope", ids, index=ids.index(current) if current in names else 0, key=key,
                         format_func=lambda i: "No scope (directly under the job)" if i is None else names[i])
 
 
+def scope_fields(d: dict | None = None):
+    """The scope number (typed by the office, unique within the job) and the scope title."""
+    d = d or {}
+    c1, c2 = st.columns([1, 3])
+    number = c1.text_input("Scope number", d.get("number", ""), max_chars=20, placeholder="01")
+    title = c2.text_input("Scope title", d.get("title", ""), max_chars=100, placeholder="Structural steel")
+    return number.strip(), title.strip()
+
+
+def scope_error(job_id, number, title, scope_id=None):
+    if not number:
+        return "Enter a scope number."
+    if not title:
+        return "Enter a scope title."
+    if services.scope_number_taken(int(job_id), number, scope_id):
+        return f"This job already has a scope numbered {number}."
+    return None
+
+
 @st.dialog("Add scope", width="large")
 def add_scope_dialog(job_id: int):
     with st.form(f"new_scope_{job_id}"):
-        name = st.text_input("Scope name", placeholder="Structural steel")
+        number, title = scope_fields()
         desc = st.text_area("Description", height=80)
         if st.form_submit_button("Add scope", type="primary"):
-            if not name.strip():
-                st.error("Enter a scope name.")
-            else:
-                services.add_scope(int(job_id), name.strip(), desc.strip())
-                live.release()
-                st.rerun()
+            err = scope_error(job_id, number, title)
+            if err:
+                st.error(err)
+                return
+            try:
+                services.add_scope(int(job_id), number, title, desc.strip())
+            except IntegrityError:                        # somebody else added the same number a moment ago
+                st.error(f"This job already has a scope numbered {number}.")
+                return
+            live.release()
+            st.rerun()
 
 
 @st.dialog("Edit scope", width="large")
 def edit_scope_dialog(sc):
+    job_id = int(db.scalar("SELECT job_id FROM scopes WHERE id = :s", s=int(sc["id"])))
     with st.form(f"edit_scope_{sc['id']}"):
-        name = st.text_input("Scope name", sc["name"])
+        number, title = scope_fields({"number": sc["number"], "title": sc["title"]})
         desc = st.text_area("Description", util.nn(sc["description"]) or "", height=80)
         if st.form_submit_button("Save scope", type="primary"):
-            if not name.strip():
-                st.error("Enter a scope name.")
-            else:
-                services.update_scope(int(sc["id"]), name.strip(), desc.strip())
-                live.release()
-                st.rerun()
+            err = scope_error(job_id, number, title, int(sc["id"]))
+            if err:
+                st.error(err)
+                return
+            try:
+                services.update_scope(int(sc["id"]), number, title, desc.strip())
+            except IntegrityError:
+                st.error(f"This job already has a scope numbered {number}.")
+                return
+            live.release()
+            st.rerun()
 
 
 @st.dialog("Add task", width="large")
@@ -336,9 +364,9 @@ def tree_view():
                          WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
         FROM tasks t JOIN departments d ON d.id = t.department_id ORDER BY t.job_id, t.sequence""")
     st.html(TREE_CLICK_JS, unsafe_allow_javascript=True)
-    all_scopes = db.df("SELECT id, job_id, name, description FROM scopes ORDER BY job_id, sequence")      # one query, not one per job
+    all_scopes = db.df("SELECT id, job_id, number, title, description FROM scopes ORDER BY job_id, sequence")      # one query, not one per job
     for j in jobs.to_dict("records"):
-        title = " · ".join(x for x in [j["job_number"], util.nn(j["title"])] if x)
+        title = " · ".join(x for x in [j["job_number"], util.nn(j["project"])] if x)
         with st.expander(title, icon=":material/account_tree:", key=f"treejob-{j['id']}"):
             jt = all_tasks[all_tasks["job_id"] == j["id"]].to_dict("records")
             head = [ui.chip("empty" if not jt and j["status"] == "pending" else j["status"]), ui.prio_html(j["priority"]),
@@ -348,12 +376,12 @@ def tree_view():
                 st.caption("No tasks yet.")
             else:
                 by_id = {t["id"]: t for t in jt}
-                scs = all_scopes[all_scopes["job_id"] == j["id"]][["id", "name", "description"]].to_dict("records")
+                scs = all_scopes[all_scopes["job_id"] == j["id"]][["id", "number", "title", "description"]].to_dict("records")
                 known = {sc["id"] for sc in scs}
                 groups = [(sc, [t for t in jt if t["scope_id"] == sc["id"]]) for sc in scs]
                 loose = [t for t in jt if not (util.nn(t["scope_id"]) and t["scope_id"] in known)]
                 if scs and loose:
-                    groups.append(({"id": None, "name": "No scope"}, loose))
+                    groups.append(({"id": None, "number": "", "title": "No scope"}, loose))
                 if not scs:
                     groups = [(None, jt)]
                 parts = []
@@ -376,7 +404,7 @@ def tree_view():
                     else:
                         done = sum(t["status"] == "completed" for t in gt)
                         parts.append(f'<li><details class="tr-scope"><summary class="tr-node" style="border-left-color:{ui.scope_colour([(t["status"], util.nn(t["due_date"])) for t in gt])}">'
-                                     f'<span class="tr-name">{"Scope: " if sc["id"] else ""}{ui.e(sc["name"])}</span>'
+                                     f'<span class="tr-name">{"Scope " if sc["id"] else ""}{ui.e(ui.scope_name(sc["number"], sc["title"]) if sc["id"] else sc["title"])}</span>'
                                      + (f'<span class="tr-desc">{ui.e(util.nn(sc.get("description")))}</span>' if util.nn(sc.get("description")) else "")
                                      + f'<span class="tr-meta">{done} of {len(gt)} tasks done</span></summary>'
                                      + (f"<ul>{body}</ul>" if gt else '<div class="tr-meta" style="padding:.3rem .6rem">No tasks in this scope yet.</div>')
@@ -411,7 +439,7 @@ job = jobs.set_index("id").loc[job_id].to_dict() | {"id": job_id}
 head = " · ".join(x for x in [job["job_number"], util.nn(job["project"]), util.nn(job["customer"])] if x)
 due = util.nn(job["due_date"])
 status_chip = ui.chip("empty" if job["tasks"] == 0 and job["status"] == "pending" else job["status"])
-st.html(f'<p class="detail-title">{ui.e(head)}</p><p class="detail-sub">{ui.e(job["title"])}</p>'
+st.html(f'<p class="detail-title">{ui.e(head)}</p>'
         f'{status_chip} &nbsp; {ui.prio_html(job["priority"])} · '
         f'<span class="il-sub">{"Due " + format(due, "%b %d, %Y") if due else "No due date"}</span>')
 
@@ -553,7 +581,7 @@ def task_card(t):
 
 
 # a job with scopes lists its tasks under each scope (tasks without a scope last); a job without scopes is the flat list as before
-scopes = db.df("SELECT id, name, description FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+scopes = db.df("SELECT id, number, title, description FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
 if scopes.empty:
     for t in tasks.to_dict("records"):
         task_card(t)
@@ -562,7 +590,7 @@ else:
     loose = tasks[tasks["scope_id"].isna()]
     for sc, grp in groups + ([(None, loose)] if not loose.empty else []):
         done = int((grp["status"] == "completed").sum())
-        title = f"Scope: {sc['name']}" if sc else "No scope"
+        title = f"Scope {ui.scope_name(sc['number'], sc['title'])}" if sc else "No scope"
         with st.container(key=f"scope-head-{sc['id'] if sc else 0}"):   # stays one row on a phone (CSS in ui.py)
             h1, h2 = st.columns([5, 1], vertical_alignment="center")
             h1.html(f'<p class="sec" style="margin:.8rem 0 .1rem;border-left:8px solid {ui.scope_colour([(r.status, util.nn(r.due_date)) for r in grp.itertuples()]) if sc else "#8A949B"};padding-left:.6rem">{ui.e(title)} <span class="il-sub">· {done} of {len(grp)} tasks done</span></p>'
@@ -575,7 +603,7 @@ else:
                     if st.button("Edit scope", key=f"sc_edit_{sc['id']}", icon=":material/edit:", width="stretch"):
                         ui.show_dialog(edit_scope_dialog, sc)
                     if st.button("Delete scope", key=f"danger-delscope-{sc['id']}", icon=":material/delete:", width="stretch"):
-                        ui.confirm("Delete this scope?", f"“{sc['name']}” is removed; its tasks are kept and go directly under the job.",
+                        ui.confirm("Delete this scope?", f"“{ui.scope_name(sc['number'], sc['title'])}” is removed; its tasks are kept and go directly under the job.",
                                    "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it")
         if grp.empty:
             st.caption("No tasks in this scope yet.")

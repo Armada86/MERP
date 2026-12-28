@@ -7,7 +7,7 @@ st.title("Overview")
 st.caption("What needs attention and where every open job stands.")
 
 jobs = db.df("""
-    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.title, j.status, j.priority, j.due_date,
+    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status, j.priority, j.due_date,
            COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
     FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
     LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id

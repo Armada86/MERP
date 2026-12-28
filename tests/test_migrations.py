@@ -74,3 +74,18 @@ def test_migration_002_starts_the_clocks_of_tasks_that_are_running_when_it_runs(
     assert float(db.scalar(f"SELECT {services.MAN_HOURS_SQL} FROM tasks t WHERE t.id = :t", t=done)) == pytest.approx(2.0 * 1)        # unchanged for finished work
     assert float(db.scalar(f"SELECT {services.MAN_HOURS_SQL} FROM tasks t WHERE t.id = :t", t=running)) == pytest.approx(4200 / 3600 * 2, abs=0.01)
     assert db.scalar("SELECT COUNT(*) FROM time_entries") == 3
+
+
+def test_migration_005_deletes_job_titles_and_numbers_the_scopes_that_already_exist(clean):
+    """A live database before the change: jobs have a title, scopes have only a name and an order."""
+    j1, j2 = f.job("J-1"), f.job("J-2", project="P2")
+    with clean.begin() as conn:                                                        # go back to the old shape
+        conn.exec_driver_sql("DROP INDEX IF EXISTS idx_scopes_job_number; ALTER TABLE scopes DROP COLUMN number; ALTER TABLE scopes RENAME COLUMN title TO name;"
+                             "ALTER TABLE jobs ADD COLUMN title TEXT NOT NULL DEFAULT 'old title'")
+        for job, seq, name in [(j1, 5, "Second made"), (j1, 2, "First made"), (j2, 1, "Other job")]:
+            conn.exec_driver_sql(f"INSERT INTO scopes (job_id, sequence, name) VALUES ({job}, {seq}, '{name}')")
+        conn.exec_driver_sql((db.MIGRATIONS_DIR / "005_job_without_title_scope_number.sql").read_text())
+        conn.exec_driver_sql((db.MIGRATIONS_DIR / "005_job_without_title_scope_number.sql").read_text())     # running it again changes nothing
+    assert db.scalar("SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'jobs' AND column_name = 'title'") == 0
+    got = [(int(r.job_id), r.number, r.title) for r in db.df_fresh("SELECT job_id, number, title FROM scopes ORDER BY job_id, sequence").itertuples()]
+    assert got == [(j1, "1", "First made"), (j1, "2", "Second made"), (j2, "1", "Other job")]        # numbered in the order they were made, per job

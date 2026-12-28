@@ -542,7 +542,7 @@ def job_columns() -> list["Col"]:
         return temper_bar(int(r["done"]), n) + f'<div class="il-sub">{int(r["done"])} of {n} task{"" if n == 1 else "s"} done</div>'
 
     return [Col("Job number", "job_number", width="0.9fr"), Col("Project", "project", width="1.2fr"),
-            Col("Customer", "customer", width="1fr"), Col("Title", "title", width="1.4fr"),
+            Col("Customer", "customer", width="1fr"),
             Col("Status", kind="html", fmt=status, width="0.95fr"),
             Col("Due", kind="html", fmt=due, width="0.9fr"),
             Col("Priority", kind="html", fmt=lambda r: prio_html(r["priority"]), width="0.8fr"),
@@ -679,6 +679,11 @@ _URGENCY = [k for k, _, _ in PLAN_STATES] + ["completed"]
 def urgency(status: str, due) -> int:
     """0 = most urgent (red) ... then the legend order ... done tasks last."""
     return _URGENCY.index(task_state(status, due))
+
+
+def scope_name(number, title) -> str:
+    """How a scope is named everywhere: its number, then its title ("01 · Base frame")."""
+    return " · ".join(str(x).strip() for x in (number, title) if x is not None and str(x).strip())
 
 
 def scope_colour(tasks: list) -> str:

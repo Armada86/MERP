@@ -126,23 +126,23 @@ def resolve_project(conn, project: str, customer: str) -> int:
                         {"p": project, "c": cid}).scalar()
 
 
-def create_job(job_number, project, customer, title, description, priority, due_date, created_by) -> int:
+def create_job(job_number, project, customer, description, priority, due_date, created_by) -> int:
     """Raises ValueError for a project/customer mismatch, IntegrityError for a duplicate job number."""
     with db.get_engine().begin() as conn:
         pid = resolve_project(conn, project, customer)
         return conn.execute(text(
-            "INSERT INTO jobs (job_number, project_id, title, description, priority, due_date, created_by) "
-            "VALUES (:n, :pr, :t, :d, :p, :due, :by) RETURNING id"),
-            dict(n=job_number, pr=pid, t=title, d=description or None,
+            "INSERT INTO jobs (job_number, project_id, description, priority, due_date, created_by) "
+            "VALUES (:n, :pr, :d, :p, :due, :by) RETURNING id"),
+            dict(n=job_number, pr=pid, d=description or None,
                  p=priority, due=due_date, by=created_by)).scalar()
 
 
-def update_job(job_id, job_number, project, customer, title, description, priority, due_date) -> None:
+def update_job(job_id, job_number, project, customer, description, priority, due_date) -> None:
     with db.get_engine().begin() as conn:
         pid = resolve_project(conn, project, customer)
         conn.execute(text(
-            "UPDATE jobs SET job_number=:n, project_id=:pr, title=:t, description=:d, priority=:p, due_date=:due "
-            "WHERE id=:j"), dict(n=job_number, pr=pid, t=title, d=description or None, p=priority,
+            "UPDATE jobs SET job_number=:n, project_id=:pr, description=:d, priority=:p, due_date=:due "
+            "WHERE id=:j"), dict(n=job_number, pr=pid, d=description or None, p=priority,
                                  due=due_date, j=job_id))
 
 
@@ -200,14 +200,22 @@ def set_assignments(task_id: int, employee_ids: list[int]) -> None:
             conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
 
 
-def add_scope(job_id: int, name: str, description: str = "") -> int:
-    return db.scalar("INSERT INTO scopes (job_id, sequence, name, description) "
-                     "VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM scopes WHERE job_id = :j), :n, :d) RETURNING id",
-                     j=job_id, n=name, d=description or None)
+def scope_number_taken(job_id: int, number: str, scope_id: int | None = None) -> bool:
+    """A scope number is unique within its job (not case-sensitive); scope_id is the scope being edited, which may keep its own number."""
+    return bool(db.scalar("SELECT EXISTS (SELECT 1 FROM scopes WHERE job_id = :j AND lower(number) = lower(:n) AND id IS DISTINCT FROM :s)",
+                          j=job_id, n=number.strip(), s=scope_id))
 
 
-def update_scope(scope_id: int, name: str, description: str = "") -> None:
-    db.run("UPDATE scopes SET name = :n, description = :d WHERE id = :s", n=name, d=description or None, s=scope_id)
+def add_scope(job_id: int, number: str, title: str, description: str = "") -> int:
+    """Raises IntegrityError when the job already has a scope with this number."""
+    return db.scalar("INSERT INTO scopes (job_id, sequence, number, title, description) "
+                     "VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM scopes WHERE job_id = :j), :num, :t, :d) RETURNING id",
+                     j=job_id, num=number.strip(), t=title.strip(), d=description or None)
+
+
+def update_scope(scope_id: int, number: str, title: str, description: str = "") -> None:
+    db.run("UPDATE scopes SET number = :num, title = :t, description = :d WHERE id = :s",
+           num=number.strip(), t=title.strip(), d=description or None, s=scope_id)
 
 
 def delete_scope(scope_id: int) -> None:
@@ -231,13 +239,14 @@ def delete_task(task_id: int, by: int | None = None) -> None:
 def delete_job(job_id: int, by: int | None = None) -> None:
     """Delete a job with its tasks and scopes. Material used by its finished tasks goes back into stock."""
     with db.get_engine().begin() as conn:
-        info = conn.execute(text("SELECT job_number, title FROM jobs WHERE id = :j"), {"j": job_id}).first()
+        info = conn.execute(text("SELECT j.job_number, p.name FROM jobs j LEFT JOIN projects p ON p.id = j.project_id WHERE j.id = :j"),
+                            {"j": job_id}).first()
         if info is None:
             return
         every = [r[0] for r in conn.execute(text("SELECT id FROM tasks WHERE job_id = :j"), {"j": job_id})]
         restored = _restore_task_stock(conn, every, "Job deleted", by) if every else 0
         conn.execute(text("DELETE FROM jobs WHERE id = :j"), {"j": job_id})
-        audit.record("job.delete", "job", job_id, {"job_number": info[0], "title": info[1], "materials_returned_to_stock": restored}, conn=conn)
+        audit.record("job.delete", "job", job_id, {"job_number": info[0], "project": info[1], "materials_returned_to_stock": restored}, conn=conn)
 
 
 def reopen_job(job_id: int) -> None:
@@ -447,7 +456,7 @@ def task_rows(where: str = "TRUE", **params):
     `where` is trusted SQL written in code (never user input); values go in params."""
     return db.df(f"""
         SELECT t.id, t.name AS task, t.status, t.due_date, t.estimated_hours, t.sequence,
-               j.id AS job_id, j.job_number, j.title AS job, j.priority,
+               j.id AS job_id, j.job_number, p.name AS job, j.priority,
                d.id AS department_id, d.name AS department,
                (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8
                    AS elapsed_seconds,
@@ -458,6 +467,7 @@ def task_rows(where: str = "TRUE", **params):
                          FROM task_assignments a JOIN employees e ON e.id = a.employee_id
                          WHERE a.task_id = t.id), '') AS people
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
+        LEFT JOIN projects p ON p.id = j.project_id
         WHERE j.status <> 'cancelled' AND ({where})
         ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'paused' THEN 1 WHEN 'blocked' THEN 2
                                WHEN 'pending' THEN 3 ELSE 4 END,
@@ -734,10 +744,10 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
 
 # ---- barcode labels: the skids made from a finished task ----
 def label_info(task_id: int) -> dict | None:
-    """What goes on the label of a task by default: job number, project, title, scope (if any), task, department, who finished it and when."""
+    """What goes on the label of a task by default: job number, project, scope (if any), task, department, who finished it and when."""
     r = db.df("""
-        SELECT t.id AS task_id, j.id AS job_id, j.job_number, j.title, p.name AS project, c.name AS customer, t.name AS task,
-               d.name AS department, e.full_name AS finished_by, t.completed_at, sc.name AS scope
+        SELECT t.id AS task_id, j.id AS job_id, j.job_number, p.name AS project, c.name AS customer, t.name AS task,
+               d.name AS department, e.full_name AS finished_by, t.completed_at, sc.number || ' · ' || sc.title AS scope
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
         LEFT JOIN scopes sc ON sc.id = t.scope_id
         LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
