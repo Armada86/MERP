@@ -30,7 +30,7 @@ CSS = """
 
 :root {
   --plate: #ECEEF0; --sheet: #FFFFFF; --ink: #1F2A33; --muted: #566470; --line: #CBD1D6;
-  --slate: #1D2C37; --brand: #2C5A7E; --brand-hi: #366386; --arc: #F5B800;
+  --slate: #1D2C37; --navy: #1B3A57; --brand: #2C5A7E; --brand-hi: #366386; --arc: #F5B800;
   --straw: #E3C77A; --bronze: #B9823A; --purple: #6E4B8E; --blue: #2D5C9B;
   --oxide: #B3382C; --steel: #8A949B;
 }
@@ -233,6 +233,25 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 [class*="st-key-treejob-"] summary, [class*="st-key-treejob-"] summary p { font-size: 1.3rem !important; font-weight: 800 !important; line-height: 1.2; }
 
 /* the parts and assemblies of a scope: a table on a computer, one card per item on a phone */
+/* the job number and the scope number: the navy of the logo, so they are the first thing the eye finds */
+.numchip { display: inline-block; font-weight: 800; letter-spacing: .02em; line-height: 1.2; border-radius: 4px; white-space: nowrap; }
+.numchip.job { background: var(--navy); color: #fff; padding: .02em .45em; }
+.numchip.scope { color: var(--navy); background: rgba(27,58,87,.10); border: 2px solid var(--navy); padding: 0 .35em; }
+/* the interactive tree of a scope */
+.tri { font-size: .92rem; line-height: 1.25; }
+.tri .arr { color: var(--muted, #5b6770); margin-right: .3rem; }
+.tri .lvl { font-size: .66rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #5b6770); margin-left: .45rem; }
+.tri .d { color: var(--muted, #5b6770); font-size: .8rem; }
+.tri-n { text-align: right; font-weight: 700; padding-right: .5rem; font-size: 1rem; }
+.tri-h { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #5b6770); font-weight: 600; }
+.tri-total { margin: .6rem 0; padding: .5rem .75rem; border-left: 5px solid var(--navy); background: rgba(27,58,87,.07); font-size: .95rem; }
+.tri-total b { color: var(--navy); }
+[class*="st-key-trow-"] { border-top: 1px solid var(--line, #dfe4e8); padding-top: .15rem; }
+[class*="st-key-trow-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .35rem !important; }
+[class*="st-key-trow-"] [data-testid="stColumn"] { min-width: 0 !important; }
+[class*="st-key-trow-"] [data-testid="stNumberInputStepUp"], [class*="st-key-trow-"] [data-testid="stNumberInputStepDown"] { display: none; }
+[class*="st-key-trow-"] input[type="number"], [class*="st-key-trow-"] [data-testid="stNumberInput"] input { text-align: right; font-weight: 700; }
+[class*="st-key-trow-"] button { min-height: 2.2rem; padding: 0 .3rem; }
 .itbl { overflow-x: auto; margin: 0 0 .6rem; }
 .itbl table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .itbl th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #5b6770); padding: .35rem .5rem; border-bottom: 2px solid var(--line, #cfd6db); }

@@ -111,20 +111,27 @@ The shop works with four levels: **raw material, parts, sub-assemblies, assembli
   **sub-assemblies and parts that go into it**, indented, and under a sub-assembly its parts. The quantity on an indented line is how many go into **ONE** of the line above (*In one*); the **Needed** column is the total,
   **calculated** from the tree: *6 × A001 > 2 × SA001 > 3 × P001* needs 6, 12 and 36. Change the 6 once and everything below follows. An item that goes into several places (a sub-assembly in two assemblies, a part in
   both a sub-assembly and straight into an assembly) is listed under each and its total is the sum. The progress columns (Planned, Made, Available) show on the first line of an item.
-- **Adding to it:** **Add to the tree** opens a dialog (each Add is saved at once; **Done** closes it).
-  - **Step by step:** choose **Add under** (*Top of the tree*, or an assembly, or a sub-assembly), what you are adding (assemblies at the top; sub-assemblies or parts under an assembly; parts under a sub-assembly), optionally pick
-    **items already in the scope** (with how many go into one of the parent), and type new ones one per line: *part number, quantity, description* (description optional; commas, semicolons or tabs, so a list from Excel can be pasted).
+- **When the page opens:** the list is **closed** for a scope that already has items (press it to open); for a **new scope with nothing in it** it is open, with an **Add assembly** button. The job number (navy block) and the scope number (navy outline)
+  in the headings use the navy of the logo so they are easy to find.
+- **Building it in the tree:** open the list and press **Edit tree**. The tree then has controls on every line, so a scope is built from the top down:
+  - **Add assembly** (under the list) opens a small form *inside the tree*: part number, description (optional), how many the scope needs. Each **Add** is saved at once and the form stays open for the next one; **Close** hides it.
+  - **+** on an assembly adds a **sub-assembly or a part inside it** (the form shows *Sub-assembly / Part*); **+** on a sub-assembly adds a **part inside it**. The quantity you type is how many go into **ONE** of the item above.
+  - The **In one** and **Needed** boxes on each line are editable: change *In one* (how many go into one of the item above) or, on a top line, *Needed* (how many the scope needs); the totals below are recalculated and the message lists
+    what changed. An item that is inside another shows its calculated total (it cannot be typed on its own).
+  - The **⋮** menu of a line: **Edit** (level, part number, description, *Made of*), **Take out of A001** (asks first; the item stays in the scope, and if it goes nowhere else it is at the top again with the quantity it had; it is still in
+    its other parents) and **Delete** (refused while the item is in a recipe or a task, and the message says where; what was inside it stays at the top).
+  - Under the tree a line adds it all up: **This scope needs in total: N pieces of parts (K part numbers) · sub-assemblies · assemblies** (the *Needed* quantities, so a part that goes into several places is counted in all of them).
+    Press **Done editing** to go back to the table with the progress columns (Planned, Made, Available).
+- **Pasting a list:** **Paste a list** (next to *Edit tree*) opens the older dialog for many items at once (each Add is saved at once; **Done** closes it).
+  - **Step by step:** choose **Add under** (*Top of the tree*, or an assembly, or a sub-assembly), what you are adding, optionally pick **items already in the scope** (with how many go into one of the parent), and type new ones one per line:
+    *part number, quantity, description* (description optional; commas, semicolons or tabs, so a list from Excel can be pasted).
   - **Paste a tree:** one box for the whole tree, each line indented under what it goes into (a tab or spaces; `-` bullets are fine): *A001, 6, Frame* / *  SA001, 2, Weldment* / *    P001, 3, Base plate*. Top lines are assemblies, one step in
     sub-assemblies, two steps in parts; end a line with `, part`, `, sub-assembly` or `, assembly` to say otherwise (a loose part straight under an assembly: `P009, 4, Loose bracket, part`). Pasting the same tree again changes nothing.
-  - A part number the scope already has is **linked, not created again** (it keeps its level); the message says which quantities were recalculated. A bad line is reported with its line number and nothing is added. A part number is
-    unique within its scope (not case-sensitive). Quantities are whole pieces, 1 to 1,000,000, and no total may pass 1,000,000.
-  - **Rules:** a part goes into a sub-assembly or an assembly, a sub-assembly into an assembly, nothing goes into a part. An item that already goes into another one cannot also be put at the top (its quantity is calculated); an item
-    taken out of the tree keeps the quantity it had and is at the top again. Quantities typed earlier (before the tree) for items you now put under another are replaced by the calculated ones; the message lists them.
-- **Changing it from the tree:** under the table, **Pick a line to change or take out** lists every line of the tree with its path (`A001 › SA001 › P001  (× 3)`; an item that goes into two places has two lines).
-  For the line you pick: **Change quantity** (how many go into ONE of the item above, or, for a top line, how many the scope needs; everything below is recalculated and the message lists the totals that changed),
-  **Add under SA001** (opens the builder with that item already chosen), **Take SA001 out of A001** (asks first; the item stays in the scope, and if it goes nowhere else it is at the top again with the quantity it had; it is
-  still in its other parents), **Edit** and **Delete** as below. A line at the top has no *Take out* button, and the quantity of an item that is inside another cannot be typed on its own (it is calculated).
-- **Changing it later:** pick an item under the table and press *Edit*: level, part number, description, and **Made of** (what goes into one of it, with the quantities, which is also how you take something out). An item that goes into another shows its
+- **Rules (both ways of adding):** a part number the scope already has is **linked, not created again** (it keeps its level); the message says which quantities were recalculated. A bad line is reported with its line number and nothing is added.
+  A part number is unique within its scope (not case-sensitive). Quantities are whole pieces, 1 to 1,000,000, and no total may pass 1,000,000. A part goes into a sub-assembly or an assembly, a sub-assembly into an assembly, nothing goes into
+  a part. An item that already goes into another one cannot also be put at the top (its quantity is calculated); an item taken out of the tree keeps the quantity it had and is at the top again. Quantities typed earlier (before the tree) for
+  items you now put under another are replaced by the calculated ones; the message lists them.
+- **Changing an item later:** in the tree, the **⋮** menu of its line, then *Edit*: level, part number, description, and **Made of** (what goes into one of it, with the quantities, which is also how you take something out). An item that goes into another shows its
   *Needed* as calculated and says where it goes. *Delete* is refused while the item is in a recipe or a task (the message says where); deleting an assembly leaves what was in it at the top of the tree.
 - **What a task makes and uses:** Add task / Edit task show **What this task makes and uses** as soon as the task is in a scope that has items. *This task makes* = items with the quantity for the whole task (raw material into
   parts: just the parts; parts into sub-assemblies; sub-assemblies into assemblies). *This task uses* = items of a lower level than what it makes. When the outputs have recipes the page says what they take and

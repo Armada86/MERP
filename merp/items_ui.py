@@ -48,61 +48,218 @@ def _tree_rows(df: pd.DataFrame, links: pd.DataFrame) -> str:
     return "".join(out)
 
 
+def _totals_html(df: pd.DataFrame) -> str:
+    """The line under the tree: what the whole scope needs, added up from the tree."""
+    parts, subs, asm = (df[df["level"] == lv] for lv in ("part", "subassembly", "assembly"))
+    bits = [f"<b>{int(parts['qty_needed'].sum())}</b> pieces of parts ({len(parts)} part number{'' if len(parts) == 1 else 's'})"]
+    if len(subs):
+        bits.append(f"<b>{int(subs['qty_needed'].sum())}</b> sub-assemblies ({len(subs)} kind{'' if len(subs) == 1 else 's'})")
+    if len(asm):
+        bits.append(f"<b>{int(asm['qty_needed'].sum())}</b> assemblies ({len(asm)} kind{'' if len(asm) == 1 else 's'})")
+    return '<div class="tri-total">This scope needs in total: ' + " · ".join(bits) + "</div>"
+
+
+def _open(sid: int, editing: bool) -> None:
+    """Callback: open the list of this scope, in editing mode or not."""
+    st.session_state[f"topen{sid}"] = True
+    st.session_state[f"tedit{sid}"] = editing
+
+
+def _start_add(sid: int, parent: int | None, at: int | None, label: str | None, level: str) -> None:
+    """Callback of a plus button: the form to add an item appears under `parent` (None = the top of the tree)."""
+    ss = st.session_state
+    ss[f"ia{sid}"] = {"parent": parent, "at": at, "label": label, "default": level}
+    ss[f"ial{sid}"] = level
+    ss[f"ian{sid}"], ss[f"iad{sid}"], ss[f"iaq{sid}"] = "", "", 1
+    _open(sid, True)
+
+
+def _cancel_add(sid: int) -> None:
+    st.session_state.pop(f"ia{sid}", None)
+
+
+def _submit_add(sid: int) -> None:
+    """Callback of the inline form: add ONE item under the parent, and keep the form for the next one."""
+    ss = st.session_state
+    ia = ss.get(f"ia{sid}")
+    if not ia:
+        return
+    err = f"_items_err_{sid}"
+    number, desc = (ss.get(f"ian{sid}") or "").strip(), " ".join((ss.get(f"iad{sid}") or "").split())
+    if not number:
+        ss[err] = "Type a part number."
+        return
+    if any(c in number for c in ",;\t\n"):
+        ss[err] = "A part number cannot contain commas or semicolons."
+        return
+    try:
+        qty = int(ss.get(f"iaq{sid}") or 0)
+    except (TypeError, ValueError):
+        qty = 0
+    level = ss.get(f"ial{sid}") or ia["default"]
+    try:
+        rows, errors = items.parse_item_lines(f"{number}\t{qty}\t{desc}")
+        if errors:
+            ss[err] = errors[0]
+            return
+        res = items.add_under(sid, ia["parent"], level, rows)
+    except ValueError as ex:
+        ss[err] = str(ex)
+        return
+    except IntegrityError:
+        ss[err] = "That part number was added a moment ago by someone else. Check the list and try again."
+        return
+    ss[f"ian{sid}"], ss[f"iad{sid}"], ss[f"iaq{sid}"] = "", "", 1
+    ss[f"_items_ok_{sid}"] = _summary(res, ia["label"])
+    _open(sid, True)
+
+
+def _set_qty(sid: int, parent: int | None, item: int, key: str) -> None:
+    """Callback of a quantity box in the tree: how many go into ONE of the parent, or (at the top) how many the scope needs."""
+    ss = st.session_state
+    try:
+        q = int(ss[key])
+        changed = items.set_link_qty(parent, item, q) if parent else items.set_top_qty(item, q)
+    except (TypeError, ValueError) as ex:
+        ss[f"_items_err_{sid}"] = str(ex) if isinstance(ex, ValueError) and str(ex) else "Type a whole number, 1 or more."
+        return
+    ss[f"_items_ok_{sid}"] = "Saved." + (" Quantities now calculated from the tree: " + ", ".join(f"{n} {was} → {now}" for n, was, now in changed[:6])
+                                         + (" ..." if len(changed) > 6 else "") + "." if changed else "")
+
+
+def _row(sid: int, x: dict, number: dict[int, str]) -> None:
+    """One line of the interactive tree: the item, its quantity boxes, a plus button (add inside it) and a menu (edit, take out, delete)."""
+    r, d, par, first = x["row"], x["depth"], x["parent"], x["first"]
+    rid = int(r.id)
+    desc = util.nn(r.description) or ""
+    with st.container(key=f"trow-{sid}-{par or 0}-{rid}"):
+        c = st.columns([6, 2, 2, 2.4], vertical_alignment="center")
+        c[0].html(f'<div class="tri" style="padding-left:{d * 1.1:.1f}rem">{"<span class=arr>↳</span>" if d else ""}<b>{ui.e(r.part_number)}</b>'
+                  f'<span class="lvl">{ui.e(LABEL[r.level])}</span>' + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + "</div>")
+        if par:
+            per = int(x["qty_per"])
+            k = f"q{sid}_{par}_{rid}_{per}"                 # the value is part of the key: a change from elsewhere shows up as a fresh box
+            c[1].number_input(f"How many {r.part_number} go into ONE {number.get(par, '')}", min_value=1, max_value=items.MAX_QTY, step=1, value=per, key=k,
+                              label_visibility="collapsed", on_change=_set_qty, args=(sid, par, rid, k))
+            c[2].html(f'<div class="tri-n">{int(r.qty_needed)}</div>' if first else "")
+        else:
+            need = int(r.qty_needed)
+            k = f"q{sid}_0_{rid}_{need}"
+            c[2].number_input(f"How many {r.part_number} the scope needs", min_value=1, max_value=items.MAX_QTY, step=1, value=need, key=k,
+                              label_visibility="collapsed", on_change=_set_qty, args=(sid, None, rid, k))
+        b1, b2 = c[3].columns(2, vertical_alignment="center")
+        if RANK[r.level] >= 1:
+            sub = "part" if RANK[r.level] == 1 else "subassembly"
+            b1.button("", icon=":material/add:", key=f"ip{sid}_{par or 0}_{rid}", help=f"Add a {'part' if sub == 'part' else 'sub-assembly or part'} inside {r.part_number}",
+                      on_click=_start_add, args=(sid, rid, par, r.part_number, sub), width="stretch")
+        with b2.popover("", icon=":material/more_vert:", key=f"ipop{sid}_{par or 0}_{rid}", width="stretch"):
+            if st.button("Edit", key=f"ie{sid}_{par or 0}_{rid}", icon=":material/edit:", width="stretch"):
+                ui.show_dialog(edit_item_dialog, rid, sid)
+            if par and st.button(f"Take out of {number.get(par, '')}", key=f"danger-iu{sid}_{par}_{rid}", icon=":material/link_off:", width="stretch"):
+                ui.confirm(f"Take {r.part_number} out of {number.get(par, '')}?",
+                           f"{r.part_number} stays in the scope. If it goes into no other item it is at the top of the tree again, keeping the quantity it had; "
+                           "you can put it under another item or delete it.", "Yes, take it out", lambda p=par, i=rid: _unlink(p, i), keep_label="No, keep it")
+            if st.button("Delete", key=f"danger-id{sid}_{par or 0}_{rid}", icon=":material/delete:", width="stretch"):
+                where = items.usage(rid)
+                if where:
+                    st.session_state[f"_items_err_{sid}"] = f"{r.part_number} is still used in " + " and in ".join(where) + ". Take it out there first."
+                else:
+                    ui.confirm(f"Delete {r.part_number}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
+                               lambda i=rid: items.delete_item(i), keep_label="No, keep it")
+
+
+def _add_form(sid: int, depth: int, by_id: dict) -> None:
+    """The form that appears inside the tree, under the item the plus button belongs to (or at the bottom for a new assembly)."""
+    ia = st.session_state[f"ia{sid}"]
+    parent = ia["parent"]
+    p = by_id.get(parent) if parent is not None else None
+    if parent is not None and p is None:
+        _cancel_add(sid)                                    # the item was deleted meanwhile
+        return
+    pl = ia["label"]
+    with st.container(key=f"iaform-{sid}"):
+        sp, body = st.columns([max(depth, 0) * .5 + .05, 12])
+        with body:
+            if p is not None and RANK[p.level] == 2:                         # inside an assembly: a sub-assembly or a part
+                st.segmented_control("What goes in", ["subassembly", "part"], format_func=lambda lv: LABEL[lv], key=f"ial{sid}", label_visibility="collapsed")
+            else:
+                st.caption("New assembly" if p is None else f"New part inside {pl}")
+            with st.form(f"iaf{sid}", border=True):
+                c = st.columns([3, 4, 2.4, 2])
+                c[0].text_input("Part number", key=f"ian{sid}", placeholder="A001" if p is None else "P001")
+                c[1].text_input("Description (optional)", key=f"iad{sid}", placeholder="Frame" if p is None else "Base plate")
+                c[2].number_input("How many needed" if p is None else f"How many in ONE {pl}", min_value=1, max_value=items.MAX_QTY, step=1, key=f"iaq{sid}")
+                c[3].form_submit_button("Add", type="primary", width="stretch", on_click=_submit_add, args=(sid,))
+            st.button("Close", key=f"iacl{sid}", icon=":material/close:", on_click=_cancel_add, args=(sid,))
+
+
+def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
+    """The scope's tree with its controls: plus buttons to add inside an item, quantity boxes, a menu per item, and the totals."""
+    ss = st.session_state
+    number = {int(r.id): r.part_number for r in df.itertuples()}
+    by_id = {int(r.id): r for r in df.itertuples()}
+    def messages() -> None:
+        for kind, show in (("err", st.error), ("ok", st.success)):
+            msg = ss.pop(f"_items_{kind}_{sid}", None)
+            if msg:
+                show(msg)
+    messages()                                              # what a button callback set before this run
+    ia = ss.get(f"ia{sid}")
+    rows = items.tree_order(df, links)
+    if rows:
+        with st.container(key=f"trow-head-{sid}"):                 # a row container too: the headings stay on one line on a phone
+            for col, t in zip(st.columns([6, 2, 2, 2.4]), ("Item", "In one", "Needed", "")):
+                col.html(f'<div class="tri-h">{t}</div>')
+    pending = None                                          # depth of the item the open form belongs to: the form goes after everything inside it
+    for x in rows:
+        if ia and pending is not None and x["depth"] <= pending:
+            _add_form(sid, pending + 1, by_id)
+            pending = None
+        _row(sid, x, number)
+        if ia and ia["parent"] is not None and ia["parent"] == int(x["row"].id) and (ia["at"] or None) == (x["parent"] or None):
+            pending = x["depth"]
+    messages()                                              # what a button of a row set during this run (a refused delete)
+    if ia and ia["parent"] is not None and pending is not None:
+        _add_form(sid, pending + 1, by_id)
+    if ia and ia["parent"] is None:
+        _add_form(sid, 0, by_id)
+    elif not ia:
+        st.button("Add assembly", key=f"iaa{sid}", icon=":material/add:", on_click=_start_add, args=(sid, None, None, None, "assembly"),
+                  help="Add an assembly the scope needs. Then use the plus button on it to add its sub-assemblies and parts.")
+    if rows:
+        st.html(_totals_html(df))
+
+
 def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
-    """A scope's assembly tree as a table (assemblies, what goes into them, and so on, with the quantity in one of the item above and the total
-    needed); pick an item below it to edit or delete it. Add to the tree opens the builder."""
+    """A scope's assembly tree. Closed when the page opens (open at once for a scope with nothing in it); a table with the progress, or, after
+    Edit tree, the tree itself with plus buttons and quantity boxes to build and change it from top to bottom."""
     sid = int(sc["id"])
     ss = st.session_state
     name = ui.scope_name(sc["number"], sc["title"])
-    with st.expander(f"Parts and assemblies ({len(df)})", expanded=True, icon=":material/category:", key=f"items-exp-{sid}"):
-        picked = None
-        if df.empty:
-            st.caption("Nothing listed yet. Start with the assemblies and how many of each this scope needs, then add what goes into each one: "
-                       "sub-assemblies, and under them the parts, with how many go into ONE of the item above.")
+    editing = df.empty or bool(ss.get(f"tedit{sid}"))
+    opened = df.empty or bool(ss.get(f"topen{sid}"))
+    with st.expander(f"Parts and assemblies ({len(df)})", expanded=opened, icon=":material/category:", key=f"items-exp-{sid}-{int(editing)}-{int(opened)}"):
+        if df.empty and not ss.get(f"ia{sid}"):
+            st.caption("Nothing here yet. Start with the assemblies and how many of each this scope needs, then use the plus button on an assembly "
+                       "to add its sub-assemblies and parts, and on a sub-assembly to add its parts. The totals are worked out for you.")
+        if editing:
+            _edit_tree(sid, df, links)
         else:
+            err = ss.pop(f"_items_err_{sid}", None)
+            if err:
+                st.error(err)
             st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
                     f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links)}</tbody></table></div>')
-            lines, stack = {}, []                                   # every line of the tree, once: "A001 › SA001 › P001 (× 3)"
-            for x in items.tree_order(df, links):
-                stack = stack[:x["depth"]] + [x["row"].part_number]
-                key = f"{x['parent'] or 0}:{int(x['row'].id)}"
-                lines.setdefault(key, " › ".join(stack) + (f"  (× {int(x['qty_per'])})" if x["qty_per"] else f"  (needs {int(x['row'].qty_needed)})"))
-            pk = f"items-pick-{sid}"
-            if ss.get(pk) not in lines:
-                ss.pop(pk, None)
-            pick = st.selectbox("Pick a line to change or take out", list(lines), index=None, format_func=lines.get, key=pk,
-                                placeholder="Pick a line of the tree")
-            if pick is not None:
-                parent_txt, item_txt = pick.split(":")
-                picked, parent = df[df["id"] == int(item_txt)].iloc[0], (int(parent_txt) or None)
-        c1, c2, c3 = st.columns(3)
-        if c1.button("Add to the tree", key=f"items-add-{sid}", icon=":material/account_tree:", width="stretch",
-                     help="Add assemblies, then what goes into them, with quantities. Step by step, or paste an indented list."):
+            st.html(_totals_html(df))
+        slots = iter(st.columns([1.3, 1.3, 2.4]))
+        if editing and not df.empty:
+            next(slots).button("Done editing", key=f"items-done-{sid}", icon=":material/check:", on_click=_open, args=(sid, False), width="stretch")
+        elif not editing:
+            next(slots).button("Edit tree", key=f"items-edit-tree-{sid}", icon=":material/edit:", on_click=_open, args=(sid, True), width="stretch",
+                               help="Add and change assemblies, sub-assemblies and parts right in the tree.")
+        if next(slots).button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", width="stretch",
+                              help="Add many at once: type or paste lines, or a whole indented tree copied from Excel."):
             ui.show_dialog(tree_dialog, sid, name)
-        if picked is not None:
-            num = picked["part_number"]
-            pnum = df[df["id"] == parent].iloc[0]["part_number"] if parent else None
-            if picked["level"] != "part" and c2.button(f"Add under {num}", key=f"items-addunder-{sid}", icon=":material/subdirectory_arrow_right:", width="stretch"):
-                ss[f"tb{sid}_parent"] = int(picked["id"])
-                ui.show_dialog(tree_dialog, sid, name)
-            if c3.button("Change quantity", key=f"items-qty-{sid}", icon=":material/pin:", width="stretch"):
-                ui.show_dialog(qty_dialog, parent, int(picked["id"]), sid)
-            d1, d2, d3 = st.columns(3)
-            if pnum and d1.button(f"Take {num} out of {pnum}", key=f"danger-items-unlink-{sid}", icon=":material/link_off:", width="stretch"):
-                ui.confirm(f"Take {num} out of {pnum}?", f"{num} stays in the scope. If it goes into no other item it is at the top of the tree again, keeping the quantity it had; "
-                           "you can put it under another item or delete it.", "Yes, take it out", lambda p=parent, i=int(picked["id"]): _unlink(p, i), keep_label="No, keep it")
-            if d2.button(f"Edit {num}", key=f"items-edit-{sid}", icon=":material/edit:", width="stretch"):
-                ui.show_dialog(edit_item_dialog, int(picked["id"]), sid)
-            if d3.button(f"Delete {num}", key=f"danger-items-del-{sid}", icon=":material/delete:", width="stretch"):
-                where = items.usage(int(picked["id"]))
-                if where:
-                    ss[f"_items_err_{sid}"] = f"{num} is still used in " + " and in ".join(where) + ". Take it out there first."
-                else:
-                    ui.confirm(f"Delete {num}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
-                               lambda i=int(picked["id"]): items.delete_item(i), keep_label="No, keep it")
-        err = ss.pop(f"_items_err_{sid}", None)
-        if err:
-            st.error(err)
 
 
 # ---------------------------------------------------------------- changing a line of the tree
@@ -116,39 +273,6 @@ def _unlink(parent: int, item: int) -> None:
                                      else f"{res['number']} is out of it and is at the top of the tree now ({res['needed']} needed).")
 
 
-@st.dialog("Change quantity")
-def qty_dialog(parent: int | None, item_id: int, scope_id: int) -> None:
-    ss = st.session_state
-    df, links = items.items_df([scope_id]), items.links_df([scope_id])
-    mine = df[df["id"] == item_id]
-    if mine.empty:
-        st.warning("This item was deleted.")
-        return
-    num = mine.iloc[0]["part_number"]
-    if parent:
-        cur = links[(links["item_id"] == parent) & (links["component_id"] == item_id)]
-        if cur.empty:
-            st.warning("It is not in that item any more.")
-            return
-        pnum = df[df["id"] == parent].iloc[0]["part_number"]
-        value, label = int(cur.iloc[0]["qty_per"]), f"How many {num} go into ONE {pnum}"
-    else:
-        value, label = int(mine.iloc[0]["qty_needed"]), f"How many {num} does this scope need"
-    q = st.number_input(label, min_value=1, max_value=items.MAX_QTY, step=1, value=value, key=f"qd{scope_id}_{parent}_{item_id}")
-    st.caption("The totals below it are calculated again from this." if mine.iloc[0]["level"] != "part" else "Its total is calculated from this and the quantity of what it goes into.")
-    if st.button("Save", type="primary", key=f"qd{scope_id}_{parent}_{item_id}_save"):
-        try:
-            changed = items.set_link_qty(parent, item_id, int(q)) if parent else items.set_top_qty(item_id, int(q))
-        except ValueError as ex:
-            st.error(str(ex))
-            return
-        live.release()
-        ss["_flash_ok"] = "Saved." + (" Quantities now calculated from the tree: " + ", ".join(f"{n} {was} → {now}" for n, was, now in changed[:6])
-                                      + (" ..." if len(changed) > 6 else "") + "." if changed else "")
-        st.rerun()
-
-
-# ---------------------------------------------------------------- adding to the tree
 def _summary(res: dict, parent: str | None) -> str:
     """The message after an add: what is new, and which existing items got a calculated quantity."""
     n = len(res["created"])
