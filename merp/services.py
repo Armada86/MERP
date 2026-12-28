@@ -152,16 +152,39 @@ _WAITING = ("EXISTS (SELECT 1 FROM task_prerequisites p JOIN tasks pt ON pt.id =
             "WHERE p.task_id = tasks.id AND pt.status <> 'completed')")
 
 
+_DEPENDENTS = """WITH RECURSIVE dep(id) AS (
+        SELECT task_id FROM task_prerequisites WHERE prerequisite_id = :t
+        UNION SELECT p.task_id FROM task_prerequisites p JOIN dep ON p.prerequisite_id = dep.id)"""
+
+
+_between_check_and_write = None            # tests set a function here to hold a transaction between its loop check and its write
+
+
 def _set_prerequisites(conn, task_id: int, prereq_ids) -> None:
-    """Replace a task's prerequisites. Only earlier tasks of the same job are accepted, which also rules out loops."""
-    conn.execute(text("DELETE FROM task_prerequisites WHERE task_id = :t"), {"t": task_id})
-    ids = sorted({int(i) for i in (prereq_ids or [])})
+    """Replace a task's prerequisites. Any other task of the same job can be chosen, whatever order they were added in (a task added later can come
+    first); a choice that would make a loop (A waits for B and B, directly or through others, waits for A) is refused with a ValueError.
+    The job is locked while checking, so two people cannot each add one half of a loop at the same moment."""
+    job_id = conn.execute(text("SELECT job_id FROM tasks WHERE id = :t"), {"t": task_id}).scalar()
+    conn.execute(text("SELECT id FROM jobs WHERE id = :j FOR UPDATE"), {"j": job_id})
+    ids = sorted({int(i) for i in (prereq_ids or [])} - {int(task_id)})
+    ids = [r[0] for r in conn.execute(text("SELECT id FROM tasks WHERE id = ANY(:ids) AND job_id = :j ORDER BY id"), {"ids": ids, "j": job_id})]
     if ids:
-        conn.execute(text("""
-            INSERT INTO task_prerequisites (task_id, prerequisite_id)
-            SELECT :t, p.id FROM tasks p JOIN tasks me ON me.id = :t
-            WHERE p.id = ANY(:ids) AND p.job_id = me.job_id AND p.sequence < me.sequence"""),
-            {"t": task_id, "ids": ids})
+        loop = conn.execute(text(_DEPENDENTS + " SELECT t.name FROM tasks t WHERE t.id = ANY(:ids) AND t.id IN (SELECT id FROM dep) ORDER BY t.sequence"),
+                            {"t": task_id, "ids": ids}).scalars().all()
+        if loop:
+            raise ValueError("That would make a loop: " + ", ".join(loop) + (" already waits" if len(loop) == 1 else " already wait") + " for this task, "
+                             "so this task cannot wait for " + ("it." if len(loop) == 1 else "them."))
+    if _between_check_and_write:
+        _between_check_and_write()
+    conn.execute(text("DELETE FROM task_prerequisites WHERE task_id = :t"), {"t": task_id})
+    for i in ids:
+        conn.execute(text("INSERT INTO task_prerequisites (task_id, prerequisite_id) VALUES (:t, :p)"), {"t": task_id, "p": i})
+
+
+def possible_prerequisites(task_id: int):
+    """The tasks of the same job this task may wait for: every other task except those that already wait for it, directly or through others."""
+    return db.df(_DEPENDENTS + """ SELECT o.id, o.sequence, o.name FROM tasks me JOIN tasks o ON o.job_id = me.job_id
+                                   WHERE me.id = :t AND o.id <> me.id AND o.id NOT IN (SELECT id FROM dep) ORDER BY o.sequence""", t=int(task_id))
 
 
 def waiting_on(task_id: int) -> list[str]:

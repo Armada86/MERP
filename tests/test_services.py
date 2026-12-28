@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 
@@ -287,3 +289,77 @@ def test_the_label_shows_the_scope_as_number_and_title_and_the_job_has_no_title(
     assert "title" not in info
     html = labels.label_html("SK000001", {**info, "date": "", "finished_by": "", "parts": "P-1"})[0]
     assert "SCOPE" in html and "03 · Deck plates" in html and "TITLE" not in html
+
+
+# ---------------------------------------------------------------- prerequisites in any order
+def _prereqs(task):
+    return sorted(r[0] for r in db.df("SELECT prerequisite_id FROM task_prerequisites WHERE task_id = :t", t=task).itertuples(index=False))
+
+
+def _edit(task, prereqs):
+    row = db.df("SELECT name, department_id FROM tasks WHERE id = :t", t=task).iloc[0]
+    return services.update_task(task, row["name"], "", int(row["department_id"]), None, None, None, [], prereq_ids=prereqs)
+
+
+def test_a_task_added_later_can_be_made_the_prerequisite_of_one_added_earlier():
+    dept = f.department()
+    j = f.job()
+    assembly = f.task(j, dept, "Assembly")                      # added first, so it has the lower number ...
+    cutting = f.task(j, dept, "Cutting")                        # ... but it has to wait for this one, added afterwards
+    assert _edit(assembly, [cutting]) is True
+    assert _prereqs(assembly) == [cutting]
+    assert services.set_task_status(assembly, "in_progress") is False and services.waiting_on(assembly) == ["Cutting"]
+    f.start(cutting)
+    assert services.complete_task(cutting, {}) is not None
+    assert services.set_task_status(assembly, "in_progress") is True
+    assert [n for n in db.df("SELECT name FROM tasks WHERE job_id = :j ORDER BY sequence", j=j)["name"]] == ["Assembly", "Cutting"]    # numbering untouched
+
+
+def test_the_edit_list_offers_every_other_task_but_not_the_ones_that_wait_for_it_and_a_loop_is_refused():
+    dept = f.department()
+    j = f.job()
+    a, b, c = f.task(j, dept, "A"), f.task(j, dept, "B"), f.task(j, dept, "C")
+    other_job = f.task(f.job("J-2"), dept, "Elsewhere")
+    assert sorted(services.possible_prerequisites(a)["id"]) == [b, c]                           # not itself, not another job's task
+    _edit(b, [a])                                              # B waits for A
+    _edit(c, [b])                                              # C waits for B (so, through B, for A)
+    assert sorted(services.possible_prerequisites(a)["id"]) == []                              # B and C already wait for A: offering them would make a loop
+    assert sorted(services.possible_prerequisites(b)["id"]) == [a]
+    with pytest.raises(ValueError, match="loop"):
+        _edit(a, [c])                                          # A -> C -> B -> A
+    with pytest.raises(ValueError, match="loop"):
+        _edit(a, [b])
+    assert _prereqs(a) == [] and _prereqs(b) == [a] and _prereqs(c) == [b]                     # nothing changed by the refusals
+    _edit(c, [a, other_job])                                   # a task of another job and itself are quietly left out
+    _edit(c, [a, c])
+    assert _prereqs(c) == [a]
+
+
+def test_two_people_cannot_each_add_one_half_of_a_loop_at_the_same_time(monkeypatch):
+    barrier = threading.Barrier(2)
+
+    def hold():                                                # both transactions are past their loop check before either one writes
+        try:
+            barrier.wait(timeout=1.5)
+        except threading.BrokenBarrierError:                   # with the job lock the second one is still waiting for the first: that is the point
+            pass
+
+    dept = f.department()
+    j = f.job()
+    a, b = f.task(j, dept, "A"), f.task(j, dept, "B")
+    monkeypatch.setattr(services, "_between_check_and_write", hold)            # only now: creating a task also goes through the function
+    results = []
+
+    def go(task, prereq):                                      # the function itself, in its own transaction (a full edit would first touch the shared version row, which serialises writers by itself)
+        try:
+            with db.get_engine().begin() as conn:
+                services._set_prerequisites(conn, task, [prereq])
+            results.append("ok")
+        except ValueError:
+            results.append("loop")
+
+    ts = [threading.Thread(target=go, args=(a, b)), threading.Thread(target=go, args=(b, a))]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(results) == ["loop", "ok"]
+    assert len(_prereqs(a)) + len(_prereqs(b)) == 1

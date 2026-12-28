@@ -283,14 +283,13 @@ def edit_task_dialog(t):
         start = c1.date_input("Start date", value=util.nn(t["start_date"]))
         due_t = c2.date_input("Due date", value=util.nn(t["due_date"]))
         hours = c3.number_input("Time allocated (hours)", min_value=0.0, step=0.5, value=float(util.nn(t["estimated_hours"]) or 0))
-        earlier = db.df("SELECT id, sequence, name FROM tasks WHERE job_id = :j AND sequence < :s ORDER BY sequence",
-                        j=int(t["job_id"]), s=int(t["sequence"]))
+        earlier = services.possible_prerequisites(int(t["id"]))
         prereqs = st.multiselect("Prerequisites", earlier["id"].tolist(),
                                  default=[int(i) for i in t["prereq_ids"] if int(i) in set(earlier["id"])],
                                  format_func={r.id: f"{r.sequence}. {r.name}" for r in earlier.itertuples()}.get,
                                  disabled=earlier.empty,
-                                 help="This task cannot be started until every task chosen here is completed. "
-                                      "Only tasks listed before this one can be chosen.")
+                                 help="This task cannot be started until every task chosen here is completed. Any other task of this job can be chosen, "
+                                      "also one added after this one. A task that already waits for this one is not offered (that would make a loop).")
         st.caption("Planned materials")
         mats_ed = mat_editor(f"edit_tm_{t['id']}", init)
         if st.form_submit_button("Save task", type="primary"):
