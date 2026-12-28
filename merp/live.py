@@ -10,7 +10,7 @@ IDLE_SECONDS = 6      # never re-render while the person has just clicked or typ
 
 
 def current_version() -> int:
-    return int(db.scalar("SELECT version FROM app_state WHERE id = 1") or 0)
+    return int(db.read_scalar("SELECT version FROM app_state WHERE id = 1") or 0)
 
 
 def hold(seconds: float = 120) -> None:
