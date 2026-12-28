@@ -384,9 +384,11 @@ def test_the_picker_offers_edit_and_delete_for_the_chosen_item_and_refuses_to_de
     at = signed_in("views/jobs.py", shop["admin"])
     at.session_state["job_forced"] = shop["job"]
     at.run()
-    at.selectbox(key=f"items-pick-{shop['scope']}").set_value(shop["items"]["p1"]).run()
+    sa = shop["items"]["sa"]
+    at.selectbox(key=f"items-pick-{shop['scope']}").set_value(f"{sa}:{shop['items']['p1']}").run()          # the line "SA-1 > P-1"
     assert not at.exception, [e.value for e in at.exception]
     assert any(b.label == "Edit P-1" for b in at.button)
+    assert any(b.label == "Take P-1 out of SA-1" for b in at.button) and any(b.label == "Change quantity" for b in at.button)
     at.button(key=f"danger-items-del-{shop['scope']}").click().run()
     assert any("P-1 is still used in" in e.value for e in at.error)
     assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=shop["items"]["p1"]) == 1
@@ -490,3 +492,14 @@ def test_the_job_page_shows_the_assembly_tree_indented_with_quantities_per_one_a
     assert (int(need[sa]), int(need[p1]), int(need[p2])) == (6, 12, 6)                         # 3 A-9 x 2 SA-1; x 2 P-1 and x 1 P-2 in each SA-1
     assert any(b.label == "Add to the tree" for b in at.button)
     assert items.violations() == []
+
+
+def test_the_picker_lists_every_line_of_the_tree_with_its_path_and_a_top_line_has_no_take_out_button(shop):
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    box = at.selectbox(key=f"items-pick-{shop['scope']}")
+    assert any(o.startswith("SA-1 › P-1  (× 2)") for o in box.options)
+    box.set_value(f"0:{shop['items']['sa']}").run()                                                  # SA-1 is at the top of this scope
+    assert not any(b.label.startswith("Take SA-1 out of") for b in at.button)
+    assert any(b.label == "Add under SA-1" for b in at.button) and any(b.label == "Change quantity" for b in at.button)
