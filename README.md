@@ -78,6 +78,10 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
   the names of the shapes linked to the department, so give each station its own name in the editor (*WELDING FITTING 1* to *4*). *Any station* (the default) keeps
   the old behaviour: the task lights every shape of the department. With a station chosen (`tasks.station_id` = the shape id), only that shape lights up for the task and
   its panel line ends with the station name. If the shape is deleted or the department changed, the task counts for the whole department again.
+  **Names are in capitals:** the editor draws every name in capitals and now also stores it that way (it turns what you type into capitals), and the Station list shows the name the plan draws, so a shape typed
+  as *fITTING* is *FITTING* in both places (an older name stored in lower case is shown in capitals too, and becomes capitals in the database the next time the plan is saved). Two shapes of a department with the same name
+  are listed with where they are (*FITTING (8.9 ft from left, 8.9 ft from top)*: the numbers the editor shows when you select the shape). **Setups > Shop layout** has a list under the plan, *Stations linked to a department*,
+  with every shape that has a department: its name, department, place and size, to find one in the plan or to spot a shape with a wrong name or department.
 - **Phone:** the Setups tabs (Employees, Departments, Materials, Shop layout) are wide, taller buttons with an icon, in two columns that fill the screen width (CSS only, `.st-key-setups_area`); on a computer they stay in one row.
 - **On the Overview** (under the four blocks, *Shop floor*) the same plan is shown read only (`shop_layout_ui.overview_plan`, the editor component in
   `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
