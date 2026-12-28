@@ -127,39 +127,41 @@ def _set_qty(sid: int, parent: int | None, item: int, key: str) -> None:
                                          + (" ..." if len(changed) > 6 else "") + "." if changed else "")
 
 
-def _row(sid: int, x: dict, number: dict[int, str]) -> None:
+def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0) -> None:
     """One line of the interactive tree: the item, its quantity boxes, a plus button (add inside it) and a menu (edit, take out, delete)."""
     r, d, par, first = x["row"], x["depth"], x["parent"], x["first"]
     rid = int(r.id)
+    sfx = f"_o{occ}" if occ else ""                         # an item that goes into two places is listed twice under the same parent: its widgets need their own keys
     desc = util.nn(r.description) or ""
-    with st.container(key=f"trow-{sid}-{par or 0}-{rid}"):
+    with st.container(key=f"trow-{sid}-{par or 0}-{rid}{sfx}"):
         c = st.columns([6, 2, 2, 2.4], vertical_alignment="center")
         c[0].html(f'<div class="tri" style="padding-left:{d * 1.1:.1f}rem">{"<span class=arr>↳</span>" if d else ""}<b>{ui.e(r.part_number)}</b>'
                   f'<span class="lvl">{ui.e(LABEL[r.level])}</span>' + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + "</div>")
         if par:
             per = int(x["qty_per"])
-            k = f"q{sid}_{par}_{rid}_{per}"                 # the value is part of the key: a change from elsewhere shows up as a fresh box
+            k = f"q{sid}_{par}_{rid}_{per}{sfx}"                 # the value is part of the key: a change from elsewhere shows up as a fresh box
             c[1].number_input(f"How many {r.part_number} go into ONE {number.get(par, '')}", min_value=1, max_value=items.MAX_QTY, step=1, value=per, key=k,
                               label_visibility="collapsed", on_change=_set_qty, args=(sid, par, rid, k))
-            c[2].html(f'<div class="tri-n">{int(r.qty_needed)}</div>' if first else "")
+            if first:                                       # (st.html needs something to show: a repeated listing has no total of its own)
+                c[2].html(f'<div class="tri-n">{int(r.qty_needed)}</div>')
         else:
             need = int(r.qty_needed)
-            k = f"q{sid}_0_{rid}_{need}"
+            k = f"q{sid}_0_{rid}_{need}{sfx}"
             c[2].number_input(f"How many {r.part_number} the scope needs", min_value=1, max_value=items.MAX_QTY, step=1, value=need, key=k,
                               label_visibility="collapsed", on_change=_set_qty, args=(sid, None, rid, k))
         b1, b2 = c[3].columns(2, vertical_alignment="center")
         if RANK[r.level] >= 1:
             sub = "part" if RANK[r.level] == 1 else "subassembly"
-            b1.button("", icon=":material/add:", key=f"ip{sid}_{par or 0}_{rid}", help=f"Add a {'part' if sub == 'part' else 'sub-assembly or part'} inside {r.part_number}",
+            b1.button("", icon=":material/add:", key=f"ip{sid}_{par or 0}_{rid}{sfx}", help=f"Add a {'part' if sub == 'part' else 'sub-assembly or part'} inside {r.part_number}",
                       on_click=_start_add, args=(sid, rid, par, r.part_number, sub), width="stretch")
-        with b2.popover("", icon=":material/more_vert:", key=f"ipop{sid}_{par or 0}_{rid}", width="stretch"):
-            if st.button("Edit", key=f"ie{sid}_{par or 0}_{rid}", icon=":material/edit:", width="stretch"):
+        with b2.popover("", icon=":material/more_vert:", key=f"ipop{sid}_{par or 0}_{rid}{sfx}", width="stretch"):
+            if st.button("Edit", key=f"ie{sid}_{par or 0}_{rid}{sfx}", icon=":material/edit:", width="stretch"):
                 ui.show_dialog(edit_item_dialog, rid, sid)
-            if par and st.button(f"Take out of {number.get(par, '')}", key=f"danger-iu{sid}_{par}_{rid}", icon=":material/link_off:", width="stretch"):
+            if par and st.button(f"Take out of {number.get(par, '')}", key=f"danger-iu{sid}_{par}_{rid}{sfx}", icon=":material/link_off:", width="stretch"):
                 ui.confirm(f"Take {r.part_number} out of {number.get(par, '')}?",
                            f"{r.part_number} stays in the scope. If it goes into no other item it is at the top of the tree again, keeping the quantity it had; "
                            "you can put it under another item or delete it.", "Yes, take it out", lambda p=par, i=rid: _unlink(p, i), keep_label="No, keep it")
-            if st.button("Delete", key=f"danger-id{sid}_{par or 0}_{rid}", icon=":material/delete:", width="stretch"):
+            if st.button("Delete", key=f"danger-id{sid}_{par or 0}_{rid}{sfx}", icon=":material/delete:", width="stretch"):
                 where = items.usage(rid)
                 if where:
                     st.session_state[f"_items_err_{sid}"] = f"{r.part_number} is still used in " + " and in ".join(where) + ". Take it out there first."
@@ -211,13 +213,16 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
             for col, t in zip(st.columns([6, 2, 2, 2.4]), ("Item", "In one", "Needed", "")):
                 col.html(f'<div class="tri-h">{t}</div>')
     pending = None                                          # depth of the item the open form belongs to: the form goes after everything inside it
+    seen: dict[tuple, int] = {}
     for x in rows:
         if ia and pending is not None and x["depth"] <= pending:
             _add_form(sid, pending + 1, by_id)
             pending = None
-        _row(sid, x, number)
-        if ia and ia["parent"] is not None and ia["parent"] == int(x["row"].id) and (ia["at"] or None) == (x["parent"] or None):
-            pending = x["depth"]
+        k2 = (x["parent"], int(x["row"].id))
+        _row(sid, x, number, seen.get(k2, 0))
+        seen[k2] = seen.get(k2, 0) + 1
+        if ia and pending is None and ia["parent"] is not None and ia["parent"] == int(x["row"].id) and x["first"]:
+            pending = x["depth"]                            # (one form only: under the first place the item is listed)
     messages()                                              # what a button of a row set during this run (a refused delete)
     if ia and ia["parent"] is not None and pending is not None:
         _add_form(sid, pending + 1, by_id)
