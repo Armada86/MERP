@@ -62,30 +62,90 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
         else:
             st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
                     f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links)}</tbody></table></div>')
-            ids = [int(i) for i in df["id"]]
-            names = {int(r.id): f"{r.part_number} · {LABEL[r.level]}" for r in df.itertuples()}
+            lines, stack = {}, []                                   # every line of the tree, once: "A001 › SA001 › P001 (× 3)"
+            for x in items.tree_order(df, links):
+                stack = stack[:x["depth"]] + [x["row"].part_number]
+                key = f"{x['parent'] or 0}:{int(x['row'].id)}"
+                lines.setdefault(key, " › ".join(stack) + (f"  (× {int(x['qty_per'])})" if x["qty_per"] else f"  (needs {int(x['row'].qty_needed)})"))
             pk = f"items-pick-{sid}"
-            if ss.get(pk) not in ids:
+            if ss.get(pk) not in lines:
                 ss.pop(pk, None)
-            pick = st.selectbox("Edit or delete an item", ids, index=None, format_func=names.get, key=pk, placeholder="Pick an item")
-            picked = None if pick is None else df[df["id"] == pick].iloc[0]
+            pick = st.selectbox("Pick a line to change or take out", list(lines), index=None, format_func=lines.get, key=pk,
+                                placeholder="Pick a line of the tree")
+            if pick is not None:
+                parent_txt, item_txt = pick.split(":")
+                picked, parent = df[df["id"] == int(item_txt)].iloc[0], (int(parent_txt) or None)
         c1, c2, c3 = st.columns(3)
         if c1.button("Add to the tree", key=f"items-add-{sid}", icon=":material/account_tree:", width="stretch",
                      help="Add assemblies, then what goes into them, with quantities. Step by step, or paste an indented list."):
             ui.show_dialog(tree_dialog, sid, name)
         if picked is not None:
-            if c2.button(f"Edit {picked['part_number']}", key=f"items-edit-{sid}", icon=":material/edit:", width="stretch"):
+            num = picked["part_number"]
+            pnum = df[df["id"] == parent].iloc[0]["part_number"] if parent else None
+            if picked["level"] != "part" and c2.button(f"Add under {num}", key=f"items-addunder-{sid}", icon=":material/subdirectory_arrow_right:", width="stretch"):
+                ss[f"tb{sid}_parent"] = int(picked["id"])
+                ui.show_dialog(tree_dialog, sid, name)
+            if c3.button("Change quantity", key=f"items-qty-{sid}", icon=":material/pin:", width="stretch"):
+                ui.show_dialog(qty_dialog, parent, int(picked["id"]), sid)
+            d1, d2, d3 = st.columns(3)
+            if pnum and d1.button(f"Take {num} out of {pnum}", key=f"danger-items-unlink-{sid}", icon=":material/link_off:", width="stretch"):
+                ui.confirm(f"Take {num} out of {pnum}?", f"{num} stays in the scope. If it goes into no other item it is at the top of the tree again, keeping the quantity it had; "
+                           "you can put it under another item or delete it.", "Yes, take it out", lambda p=parent, i=int(picked["id"]): _unlink(p, i), keep_label="No, keep it")
+            if d2.button(f"Edit {num}", key=f"items-edit-{sid}", icon=":material/edit:", width="stretch"):
                 ui.show_dialog(edit_item_dialog, int(picked["id"]), sid)
-            if c3.button(f"Delete {picked['part_number']}", key=f"danger-items-del-{sid}", icon=":material/delete:", width="stretch"):
+            if d3.button(f"Delete {num}", key=f"danger-items-del-{sid}", icon=":material/delete:", width="stretch"):
                 where = items.usage(int(picked["id"]))
                 if where:
-                    ss[f"_items_err_{sid}"] = f"{picked['part_number']} is still used in " + " and in ".join(where) + ". Take it out there first."
+                    ss[f"_items_err_{sid}"] = f"{num} is still used in " + " and in ".join(where) + ". Take it out there first."
                 else:
-                    ui.confirm(f"Delete {picked['part_number']}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
+                    ui.confirm(f"Delete {num}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
                                lambda i=int(picked["id"]): items.delete_item(i), keep_label="No, keep it")
         err = ss.pop(f"_items_err_{sid}", None)
         if err:
             st.error(err)
+
+
+# ---------------------------------------------------------------- changing a line of the tree
+def _unlink(parent: int, item: int) -> None:
+    """Confirm action: take an item out of one parent."""
+    try:
+        res = items.unlink(parent, item)
+    except ValueError:
+        return                                               # somebody took it out a moment ago: it is out, as wanted
+    st.session_state["_flash_ok"] = (f"{res['number']} is out of it." if res["inside_other"]
+                                     else f"{res['number']} is out of it and is at the top of the tree now ({res['needed']} needed).")
+
+
+@st.dialog("Change quantity")
+def qty_dialog(parent: int | None, item_id: int, scope_id: int) -> None:
+    ss = st.session_state
+    df, links = items.items_df([scope_id]), items.links_df([scope_id])
+    mine = df[df["id"] == item_id]
+    if mine.empty:
+        st.warning("This item was deleted.")
+        return
+    num = mine.iloc[0]["part_number"]
+    if parent:
+        cur = links[(links["item_id"] == parent) & (links["component_id"] == item_id)]
+        if cur.empty:
+            st.warning("It is not in that item any more.")
+            return
+        pnum = df[df["id"] == parent].iloc[0]["part_number"]
+        value, label = int(cur.iloc[0]["qty_per"]), f"How many {num} go into ONE {pnum}"
+    else:
+        value, label = int(mine.iloc[0]["qty_needed"]), f"How many {num} does this scope need"
+    q = st.number_input(label, min_value=1, max_value=items.MAX_QTY, step=1, value=value, key=f"qd{scope_id}_{parent}_{item_id}")
+    st.caption("The totals below it are calculated again from this." if mine.iloc[0]["level"] != "part" else "Its total is calculated from this and the quantity of what it goes into.")
+    if st.button("Save", type="primary", key=f"qd{scope_id}_{parent}_{item_id}_save"):
+        try:
+            changed = items.set_link_qty(parent, item_id, int(q)) if parent else items.set_top_qty(item_id, int(q))
+        except ValueError as ex:
+            st.error(str(ex))
+            return
+        live.release()
+        ss["_flash_ok"] = "Saved." + (" Quantities now calculated from the tree: " + ", ".join(f"{n} {was} → {now}" for n, was, now in changed[:6])
+                                      + (" ..." if len(changed) > 6 else "") + "." if changed else "")
+        st.rerun()
 
 
 # ---------------------------------------------------------------- adding to the tree

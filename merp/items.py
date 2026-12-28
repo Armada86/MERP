@@ -685,3 +685,53 @@ def add_tree(scope_id: int, nodes: list[dict]) -> dict:
             links.append((nodes[nd["parent"]]["number"].lower(), key, nd["qty"], f"Line {nd['line']}: "))
     with db.get_engine().begin() as conn:
         return _apply(conn, scope_id, wanted, links, roots)
+
+
+# ---------------------------------------------------------------- changing the tree from its lines
+def _lock_scope_of(conn, item_id: int) -> int:
+    sid = conn.execute(text("SELECT scope_id FROM scope_items WHERE id = :i"), {"i": int(item_id)}).scalar()
+    if sid is None:
+        raise ValueError("This item no longer exists.")
+    conn.execute(text("SELECT id FROM scopes WHERE id = :s FOR UPDATE"), {"s": sid})                          # one change to a scope's tree at a time
+    return int(sid)
+
+
+def set_link_qty(parent_id: int, item_id: int, qty: int) -> list[tuple[str, int, int]]:
+    """Change how many of an item go into ONE of its parent. Returns [(part number, was, now)] for the totals that changed."""
+    qty = _check_qty(qty, "The quantity")
+    with db.get_engine().begin() as conn:
+        sid = _lock_scope_of(conn, parent_id)
+        if not conn.execute(text("UPDATE item_components SET qty_per = :q WHERE item_id = :p AND component_id = :i"),
+                            {"q": qty, "p": int(parent_id), "i": int(item_id)}).rowcount:
+            raise ValueError("It is not in that item any more.")
+        changed = _recalc(conn, sid)
+        audit.record("item.tree", "scope", sid, {"qty_per": {"parent": int(parent_id), "item": int(item_id), "qty": qty}}, conn=conn)
+    return [(n, was, now) for _, n, was, now in changed]
+
+
+def set_top_qty(item_id: int, qty: int) -> list[tuple[str, int, int]]:
+    """Change what the scope needs of an item that is at the top of the tree (not inside another item). Returns the totals that changed below it."""
+    qty = _check_qty(qty, "The quantity")
+    with db.get_engine().begin() as conn:
+        sid = _lock_scope_of(conn, item_id)
+        number = conn.execute(text("SELECT part_number FROM scope_items WHERE id = :i"), {"i": int(item_id)}).scalar()
+        if conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_components WHERE component_id = :i)"), {"i": int(item_id)}).scalar():
+            raise ValueError(f"{number} goes into another item, so its quantity is calculated from that one. Change how many go into one of it instead.")
+        conn.execute(text("UPDATE scope_items SET qty_needed = :q WHERE id = :i"), {"q": qty, "i": int(item_id)})
+        changed = _recalc(conn, sid)
+        audit.record("item.tree", "scope", sid, {"top_qty": {"item": int(item_id), "qty": qty}}, conn=conn)
+    return [(n, was, now) for _, n, was, now in changed]
+
+
+def unlink(parent_id: int, item_id: int) -> dict:
+    """Take an item out of one parent (the item stays in the scope; if it goes into no other item it is at the top again with the quantity it
+    had). Returns {number, needed, inside_other}. ValueError when it is not in that parent."""
+    with db.get_engine().begin() as conn:
+        sid = _lock_scope_of(conn, parent_id)
+        if not conn.execute(text("DELETE FROM item_components WHERE item_id = :p AND component_id = :i"), {"p": int(parent_id), "i": int(item_id)}).rowcount:
+            raise ValueError("It is not in that item any more.")
+        _recalc(conn, sid)
+        number, needed = conn.execute(text("SELECT part_number, qty_needed FROM scope_items WHERE id = :i"), {"i": int(item_id)}).first()
+        other = bool(conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_components WHERE component_id = :i)"), {"i": int(item_id)}).scalar())
+        audit.record("item.tree", "scope", sid, {"unlink": {"parent": int(parent_id), "item": int(item_id)}}, conn=conn)
+    return {"number": number, "needed": int(needed), "inside_other": other}

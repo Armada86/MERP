@@ -239,3 +239,54 @@ def test_a_task_can_use_the_tree_items_as_before_and_deleting_the_job_removes_th
     f.task(job, dept, "Weld", scope=sc, inputs={_id(sc, "P001"): 36}, outputs={_id(sc, "SA001"): 12})
     services.delete_job(job)
     assert db.scalar("SELECT COUNT(*) FROM scope_items") == 0 and db.scalar("SELECT COUNT(*) FROM item_components") == 0
+
+
+# ---------------------------------------------------------------- changing the tree from its lines
+def test_changing_how_many_go_into_one_parent_recalculates_below_it():
+    _, sc = _scope()
+    _build(sc)
+    changed = items.set_link_qty(_id(sc, "SA001"), _id(sc, "P001"), 5)                         # 5 in one SA001 instead of 3
+    assert changed == [("P001", 36, 60)] and _need(sc, "P001") == 60
+    changed = items.set_link_qty(_id(sc, "A001"), _id(sc, "SA001"), 1)                         # 1 SA001 in one A001: SA001 6, P001 30, P002 6
+    assert sorted(changed) == [("P001", 60, 30), ("P002", 12, 6), ("SA001", 12, 6)] and items.violations() == []
+
+
+def test_changing_the_quantity_of_an_item_at_the_top_recalculates_everything_below_and_refuses_one_that_is_inside_another():
+    _, sc = _scope()
+    _build(sc)
+    items.set_top_qty(_id(sc, "A001"), 12)
+    assert (_need(sc, "A001"), _need(sc, "SA001"), _need(sc, "P001")) == (12, 24, 72)
+    with pytest.raises(ValueError, match="calculated from that one"):
+        items.set_top_qty(_id(sc, "P001"), 5)
+    with pytest.raises(ValueError, match="whole number"):
+        items.set_top_qty(_id(sc, "A001"), 0)
+    with pytest.raises(ValueError, match="more than"):
+        items.set_top_qty(_id(sc, "A001"), 1_000_000)                                           # 1,000,000 x 2 x 3 is over the limit: nothing changes
+    assert _need(sc, "A001") == 12 and items.violations() == []
+
+
+def test_taking_an_item_out_of_one_parent_keeps_it_in_the_scope_and_in_its_other_parents():
+    _, sc = _scope()
+    _build(sc)
+    items.add_under(sc, None, "assembly", [("A002", 4, "")])
+    items.add_under(sc, _id(sc, "A002"), "part", [("P001", 2, "")])                            # P001 is in SA001 (36) and straight in A002 (8)
+    assert _need(sc, "P001") == 44
+    res = items.unlink(_id(sc, "A002"), _id(sc, "P001"))
+    assert res == {"number": "P001", "needed": 36, "inside_other": True} and items.parents_of(_id(sc, "P001")) == {_id(sc, "SA001"): 3}
+    res = items.unlink(_id(sc, "SA001"), _id(sc, "P001"))                                       # the last parent: at the top, keeping what it had
+    assert res == {"number": "P001", "needed": 36, "inside_other": False}
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE part_number = 'P001'") == 1
+    with pytest.raises(ValueError, match="not in that item"):
+        items.unlink(_id(sc, "SA001"), _id(sc, "P001"))
+    assert items.violations() == []
+
+
+def test_changing_a_line_that_is_not_there_says_so():
+    _, sc = _scope()
+    a = _build(sc)
+    p = _id(sc, "P009")
+    with pytest.raises(ValueError, match="no longer exists"):
+        items.set_link_qty(999999, p, 2)
+    with pytest.raises(ValueError, match="not in that item"):
+        items.set_link_qty(_id(sc, "SA001"), p, 2)                                              # P009 is in A001, not in SA001
+    assert items.parents_of(p) == {a: 4}
