@@ -202,3 +202,28 @@ def test_a_label_takes_the_tasks_step_or_the_one_given_and_a_reprint_keeps_it():
     services.save_skid(x["cut"], x["job"], "P1-1-J-1 x2", None, int(b["id"]))
     assert db.scalar("SELECT step FROM skids WHERE id = :i", i=int(b["id"])) == "F"
     assert services.label_info(x["cut"])["step"] == "L"
+
+
+
+def test_set_routes_saves_several_items_together_and_counts_the_changed_ones():
+    x = _plant()
+    assert steps.set_routes({x["p1"]: ["L", "M"], x["p2"]: ["F"]}) == 2
+    assert steps.routes([x["p1"], x["p2"]]) == {x["p1"]: ["L", "M"], x["p2"]: ["F"]}
+    assert steps.set_routes({x["p1"]: ["L", "M"], x["p2"]: []}) == 1                        # P1 as it was does not count, P2 is cleared
+    assert steps.routes([x["p1"], x["p2"]]) == {x["p1"]: ["L", "M"]}
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'item.steps'") == 3     # one audit record per change
+
+
+def test_set_routes_is_all_or_none_one_refused_item_stops_the_save():
+    x = _routed()                                                                           # P1 has pieces through its steps: locked
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty, step) VALUES (:i, :t, 'step', 4, 'L')", i=x["p1"], t=x["cut"])
+    assert steps.locked([x["p1"], x["p2"]]) == {x["p1"]}
+    with pytest.raises(ValueError, match="route cannot change"):
+        steps.set_routes({x["p2"]: ["F"], x["p1"]: ["F"]})
+    assert steps.routes([x["p1"], x["p2"]]) == {x["p1"]: ["L", "M"]}                       # P2 was not saved either
+    with pytest.raises(ValueError, match="Unknown or switched-off"):
+        steps.set_routes({x["p2"]: ["Z"]})
+    with pytest.raises(ValueError, match="only once"):
+        steps.set_routes({x["p2"]: ["L", "L"]})
+    with pytest.raises(ValueError, match="no longer exists"):
+        steps.set_routes({999999: ["L"]})

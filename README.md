@@ -37,7 +37,12 @@ Every part, sub-assembly and assembly goes through steps, and each step is a let
 **P** painting, **W** welding, **N** fitting. The list is in **Setups > Steps** (table `process_steps`, migration 010): an administrator can add a step (one letter) and rename or switch one off; a step is never deleted.
 - **The route of an item:** in a scope's tree (**Edit tree**), every line has the step letters under it. **Click the letters in the order of the work**: L then M means laser first, then machining. A chosen letter shows its
   place (L¹ M²); clicking it again takes it out and the others keep their order. The table view shows the route as chips (*L M F*) and, once work is counted, the pieces counted at each step (green when a step reached what is needed).
-  A route cannot change while pieces are counted *through* its steps (take those counts back first). Table `item_steps`.
+  A route cannot change while pieces are counted *through* its steps (take those counts back first; its letters are greyed out). Table `item_steps`.
+  - **Save changes / Discard changes (at the top of the list):** the letters you click are only a **draft**: a click reruns just that one line, from the session, with no database read, so the page does not fade and a click takes about a quarter of a second.
+    A line with an unsaved change has a yellow mark. **Save changes** writes all the drafts together (all or none: one refused item, say one that became locked meanwhile, stops the whole save and the message says which, and the drafts are kept) and closes the editor;
+    **Discard changes** forgets them and closes it. Quantities, new items and deletions are still saved as you make them (the line under the buttons says so).
+  - **The same steps for several items:** the bar *Same steps for several items* above the list: tick the box beside **Steps** on each item (or **All parts / All sub-assemblies / All assemblies**, **Untick all**), click the letters in the bar in the order of the work, and press **Apply to the ticked items**.
+    That puts the route in the draft of every ticked item (an item that is locked is skipped, and the message says how many); an empty bar clears their steps. Press **Save changes** to keep it. An item listed in two places is ticked and set where it is listed first.
 - **The step of a task:** the Add task and Edit task boxes have a **Step**; it starts from the department when its name fits (a department called *Laser* suggests **L**). The step shows as a dark letter beside the task name, and cannot change once pieces are counted on the task.
   A note appears when the task makes an item whose route does not include the task's step.
 - **What counts as made:** a piece counted at a task whose step is in the item's route but **not its last step** is *through its step*, not *made* (ledger kind `step`, with the step stored on the row). Only the last step of the route makes it **made**,
@@ -152,7 +157,7 @@ The shop works with four levels: **raw material, parts, sub-assemblies, assembli
   - The **⋮** menu of a line: **Edit** (level, part number, description, *Made of*), **Take out of A001** (asks first; the item stays in the scope, and if it goes nowhere else it is at the top again with the quantity it had; it is still in
     its other parents) and **Delete** (refused while the item is in a recipe or a task, and the message says where; what was inside it stays at the top).
   - Under the tree a line adds it all up: **This scope needs in total: N pieces of parts (K part numbers) · sub-assemblies · assemblies** (the *Needed* quantities, so a part that goes into several places is counted in all of them).
-    Press **Done editing** to go back to the table with the progress columns (Planned, Made, Available).
+    Press **Save changes** (or **Discard changes**), both at the top of the list, to go back to the table with the progress columns (Planned, Made, Available).
 - **Pasting a list:** **Paste a list** (next to *Edit tree*) opens the older dialog for many items at once (each Add is saved at once; **Done** closes it).
   - **Step by step:** choose **Add under** (*Top of the tree*, or an assembly, or a sub-assembly), what you are adding, optionally pick **items already in the scope** (with how many go into one of the parent), and type new ones one per line:
     *part number, quantity, description* (description optional; commas, semicolons or tabs, so a list from Excel can be pasted).
