@@ -391,6 +391,16 @@ def _open_tree_editor(shop):
     return at
 
 
+def _open_steps_editor(shop):
+    """The job page after pressing Edit steps on the scope."""
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"items-edit-steps-{shop['scope']}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    return at
+
+
 def test_the_list_of_a_scope_with_parts_is_closed_when_the_page_opens_and_open_for_a_scope_with_nothing_in_it(shop):
     empty = services.add_scope(shop["job"], "2", "Nothing yet", "")
     at = signed_in("views/jobs.py", shop["admin"])
@@ -757,7 +767,7 @@ def test_the_task_serial_is_shown_on_the_job_page_and_in_my_work(shop):
 # ---------------------------------------------------------------- manufacturing steps
 def test_clicking_step_letters_in_the_tree_builds_a_draft_route_in_the_order_clicked_and_save_changes_writes_it(shop):
     sc, sa = shop["scope"], shop["items"]["sa"]
-    at = _open_tree_editor(shop)
+    at = _open_steps_editor(shop)
     labels_ = {b.key: b.label for b in at.button}
     assert [labels_[f"st{sc}_0_{sa}_{x}"] for x in "JLBRMFTPWN"] == list("JLBRMFTPWN")                 # the ten letters beside every line, none chosen yet
     at.button(key=f"st{sc}_0_{sa}_L").click().run()
@@ -780,20 +790,20 @@ def test_clicking_step_letters_in_the_tree_builds_a_draft_route_in_the_order_cli
 def test_discard_changes_forgets_the_clicked_steps(shop):
     sc, sa = shop["scope"], shop["items"]["sa"]
     steps.set_route(sa, ["R"])
-    at = _open_tree_editor(shop)
+    at = _open_steps_editor(shop)
     at.button(key=f"st{sc}_0_{sa}_L").click().run()
     at.button(key=f"st{sc}_0_{sa}_R").click().run()                                                    # R out, L in (draft: L)
     assert {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_L"] == "L¹"
     at.button(key=f"items-discard-{sc}").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert steps.routes([sa]) == {sa: ["R"]}
-    at.button(key=f"items-edit-tree-{sc}").click().run()                                               # opening it again starts from what is saved
+    at.button(key=f"items-edit-steps-{sc}").click().run()                                              # opening it again starts from what is saved
     assert {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_R"] == "R¹" and {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_L"] == "L"
 
 
 def test_the_same_steps_are_put_on_every_ticked_item_at_once(shop):
     sc, sa, p1, p2 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"], shop["items"]["p2"]
-    at = _open_tree_editor(shop)
+    at = _open_steps_editor(shop)
     at.button(key=f"bapply{sc}").click().run()
     assert any("Tick the items first" in e.value for e in at.error)                                    # nothing ticked
     at.checkbox(key=f"sel{sc}_{p1}").check().run()
@@ -816,7 +826,7 @@ def test_a_whole_level_is_ticked_with_one_button_and_an_empty_bar_clears_the_ste
     sc, sa, p1, p2 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"], shop["items"]["p2"]
     steps.set_route(p1, ["F"])
     steps.set_route(p2, ["W"])
-    at = _open_tree_editor(shop)
+    at = _open_steps_editor(shop)
     at.button(key=f"btick_part_{sc}").click().run()
     assert at.checkbox(key=f"sel{sc}_{p1}").value and at.checkbox(key=f"sel{sc}_{p2}").value and not at.checkbox(key=f"sel{sc}_{sa}").value
     at.button(key=f"bapply{sc}").click().run()                                                         # no letters chosen in the bar: clears the ticked parts
@@ -831,7 +841,7 @@ def test_a_route_that_cannot_change_is_greyed_out_and_skipped_by_the_bulk_apply(
     a = shop["tasks"][0]
     db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=a)
     db.run("INSERT INTO item_movements (item_id, task_id, kind, qty, step) VALUES (:i, :t, 'step', 5, 'L')", i=p1, t=a)
-    at = _open_tree_editor(shop)
+    at = _open_steps_editor(shop)
     assert at.button(key=f"st{sc}_{sa}_{p1}_F").disabled and not at.button(key=f"st{sc}_{sa}_{p2}_F").disabled
     at.button(key=f"btick_part_{sc}").click().run()
     at.button(key=f"bst{sc}_F").click().run()
@@ -844,7 +854,7 @@ def test_a_route_that_cannot_change_is_greyed_out_and_skipped_by_the_bulk_apply(
 
 def test_a_save_that_is_refused_saves_nothing_and_says_why(shop):
     sc, sa, p1 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"]
-    at = _open_tree_editor(shop)
+    at = _open_steps_editor(shop)
     at.button(key=f"st{sc}_0_{sa}_L").click().run()
     at.button(key=f"st{sc}_{sa}_{p1}_M").click().run()
     a = shop["tasks"][0]                                                                               # meanwhile somebody counts pieces through P-1's steps
@@ -923,17 +933,40 @@ def test_a_label_made_at_a_task_with_a_step_prints_the_letter_and_the_dialog_off
     assert "step L Laser" in _html(at)
 
 
-def test_edit_tree_and_paste_a_list_are_at_the_top_of_the_list_as_well_as_the_bottom(shop):
+def test_the_buttons_are_at_the_top_of_the_list_as_well_as_the_bottom_in_every_mode(shop):
     sc = shop["scope"]
     at = signed_in("views/jobs.py", shop["admin"])
     at.session_state["job_forced"] = shop["job"]
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     keys = [b.key for b in at.button]
-    assert keys.index(f"items-edit-tree-top-{sc}") < keys.index(f"items-edit-tree-{sc}")               # on top, before the table, and again below it
-    assert keys.index(f"items-add-top-{sc}") < keys.index(f"items-add-{sc}")
-    at.button(key=f"items-edit-tree-top-{sc}").click().run()                                           # the top one opens the editor too
+    for top, bottom in (("items-edit-tree-top-", "items-edit-tree-"), ("items-edit-steps-top-", "items-edit-steps-"), ("items-add-top-", "items-add-")):
+        assert keys.index(f"{top}{sc}") < keys.index(f"{bottom}{sc}")                                  # on top, before the table, and again below it
+    at.button(key=f"items-edit-tree-top-{sc}").click().run()                                           # the tree editor: Done editing and Paste a list, top and bottom
     assert not at.exception, [e.value for e in at.exception]
     keys = [b.key for b in at.button]
-    assert keys.index(f"items-save-{sc}") < keys.index(f"items-discard-{sc}") < keys.index(f"items-add-top-{sc}") < keys.index(f"items-add-{sc}")   # Paste a list beside Save / Discard
-    assert f"items-edit-tree-top-{sc}" not in keys and f"items-edit-tree-{sc}" not in keys
+    assert keys.index(f"items-done-top-{sc}") < keys.index(f"items-add-top-{sc}") < keys.index(f"items-done-{sc}") < keys.index(f"items-add-{sc}")
+    assert not any("items-save" in k for k in keys if k)                                               # (Save / Discard belong to the steps editor)
+    at.button(key=f"items-done-top-{sc}").click().run()
+    at.button(key=f"items-edit-steps-top-{sc}").click().run()                                          # the steps editor: Save changes and Discard changes at the top
+    keys = [b.key for b in at.button]
+    assert keys.index(f"items-save-{sc}") < keys.index(f"items-discard-{sc}") < keys.index(f"bapply{sc}")
+    assert not any(k and k.startswith("items-edit-tree") for k in keys)
+
+
+def test_the_tree_editor_shows_the_route_of_an_item_but_has_no_step_buttons(shop):
+    sc, sa = shop["scope"], shop["items"]["sa"]
+    steps.set_route(sa, ["L", "M"])
+    at = _open_tree_editor(shop)
+    assert 'class="rt"' in _html(at) and "L › M" in _html(at)
+    assert not any(b.key and b.key.startswith(f"st{sc}_") for b in at.button)
+
+
+def test_the_steps_editor_is_one_fragment_so_a_click_needs_no_database_read(shop):
+    """What makes a click instant: the editor is a fragment that takes everything it needs as arguments and never reads the database itself."""
+    import inspect
+
+    from merp import items_ui
+    src = inspect.getsource(items_ui._steps_editor)
+    assert "db." not in src and "steps.steps_df" not in src and "steps.routes" not in src and "steps.locked" not in src
+    assert items_ui._steps_editor.__class__.__name__ != "function" or hasattr(items_ui._steps_editor, "__wrapped__")   # (decorated with st.fragment)
