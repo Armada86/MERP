@@ -33,6 +33,20 @@ def test_the_label_shows_the_total_at_the_bottom_after_the_part_numbers():
     assert '<div class="total">' not in lot
 
 
+def test_the_label_layout_gives_the_room_to_the_part_numbers():
+    """Smaller barcode, the step letter black on white, project and scope in a smaller type, the part numbers larger and black (not the small grey of a heading)."""
+    import re
+    html, _ = labels.label_html("SK000001", {"job_number": "24-003", "project": "FRB", "scope": "34 · Columns", "step": "L", "step_name": "Laser",
+                                             "parts": "P001-01-24-003 x6\nP002-01-24-003 x10"})
+    stage = re.search(r"\.stage\{[^}]*\}", html).group(0)
+    assert "background:#fff" in stage and "color:#000" in stage and "background:#000" not in stage and "color:#fff" not in stage      # black on white
+    assert '<div class="r s"><span>PROJECT' in html and '<div class="r s"><span>SCOPE' in html                                      # smaller
+    assert '<div class="r"><span>TASK' in html or "TASK" not in html                                                                  # (the other rows keep their size)
+    assert ".r span,.parts>span{" in html and ".parts span{" not in html                                                            # only the heading of the box is small and grey
+    assert html.count('<span class="pn">') == 2 and "font-size:1.350em" in html                                                       # the list is larger than the rows
+    assert max(h for *_, h in labels.SIZES.values()) <= 0.9                                                                         # the barcode is lower than it was (1.3 in on 4 x 6)
+
+
 def test_parse_parts_gives_each_code_with_its_pieces():
     assert labels.parse_parts("P1-1-J x6\nP2-1-J") == [("P1-1-J", 6), ("P2-1-J", None)]
 
