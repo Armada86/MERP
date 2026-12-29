@@ -57,11 +57,12 @@ def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) ->
     """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, scope (optional), task, department, finished_by, date, parts."""
     bh = SIZES.get(size, SIZES[DEFAULT_SIZE])[3]
     parts = split_parts(f.get("parts"))
+    void = '<div class="void">VOIDED · DO NOT USE</div>' if f.get("void") else ""            # a label of a task that was reopened and whose labels were voided
     t = parts_summary(f.get("parts"))
     size_em = 1 if len(parts) <= 14 else .88 if len(parts) <= 24 else .76              # a long list is set smaller so the whole list fits above the total
     total = (f'<div class="total"><span>TOTAL</span><b>{t["pieces"]} pcs</b><span>{t["count"]} part number{"" if t["count"] == 1 else "s"}</span></div>'
              if t["pieces"] is not None else f'<div class="total"><span>TOTAL</span><b>{t["count"]} part number{"" if t["count"] == 1 else "s"}</b></div>') if parts else ""
-    label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>
+    label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>{void}
 <div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
 <div class="job"><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>
 {_row("PROJECT", f.get("project"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{_row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
@@ -106,6 +107,7 @@ body{{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000;background:#ece
 .r b{{font-size:1.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
 .parts{{flex:1;min-height:0;border-top:1px solid #000;padding-top:.25em;overflow:hidden}}
 .parts div{{font-size:1em;font-weight:700;margin-top:.15em;line-height:1.25}}
+.void{{flex:none;background:#000;color:#fff;text-align:center;font-weight:800;letter-spacing:.14em;padding:.25em;font-size:1.05em}}
 .total{{flex:none;display:flex;align-items:baseline;gap:.6em;border-top:2px solid #000;padding-top:.25em}}
 .total span{{font-size:.62em;font-weight:700;color:#444;letter-spacing:.04em}}.total b{{font-size:1.5em;line-height:1}}
 @media print{{body{{background:#fff}}.bar{{display:none}}.sheet{{padding:0}}.copy{{zoom:1;box-shadow:none;display:block!important}}}}

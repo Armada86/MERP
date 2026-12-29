@@ -282,7 +282,16 @@ reason or reference** (delivery note, count ...). An administrator sees a warnin
 - **Stock may go below zero** (the work was done): the Finish menu warns when the quantity typed is more than is in stock, and after finishing a message says which material
   is now below zero and that the count should be checked; the Materials list marks it *Below zero* and the Overview counts it as low stock.
 - **Reopen task** (administrators; *More* on a finished task): undoes *Mark as done*. The task becomes **Paused** with its time kept, and the material it used goes back into
-  stock (a `task_reopen` movement); finish it again when it is really done. Barcode labels already made stay valid.
+  stock (a `task_reopen` movement); finish it again when it is really done.
+  - **What happens to the parts and the labels is asked** (`merp/reopen_ui.py`) when the task counted parts or assemblies, or made a skid label; a task with neither gets the plain question as before.
+    The dialog lists what the task counted (made, scrapped, used, and the stock of each now and if taken back) and its live skid labels, and asks two things:
+    - **The counts: keep or take back.** *Keep* (the default) leaves the pieces in stock and the task goes on from those counts when it is finished again (only the difference is written, so nothing counts twice).
+      *Take back* cancels every count of the task with new cancelling rows in `item_movements` (the old rows stay, like every correction), so the stock of those items is what it was before the task, and the
+      task starts counting from zero. If later tasks already used some of those pieces the dialog warns that stock would go below zero (it is allowed, as it is everywhere else); what the task *used* is put back too.
+    - **The labels: keep or void.** *Keep* leaves them valid. *Void* marks the task's skid labels voided (`skids.voided_at/voided_by/void_reason`, migration 008): they stay in **Materials > Labels made**
+      with a *Voided* chip and, when opened, a red notice (who, when, why) and a **VOIDED · DO NOT USE** band on the label; they are no longer offered for printing again. The barcode is already stuck on a skid,
+      so a label is never deleted. Choosing *take back* sets *void* as the labels' default, because the old label's part numbers are no longer right; each can be changed.
+    - An optional **reason** is kept with the voided labels, in the stock-correction rows and in the audit log (`task.reopen`: parts kept or taken back, how many counts, labels kept or voided and which).
 - **Deleting** a finished task, or a job with finished tasks, also puts the material they used back into stock (ledger and audit log say so), so a deletion no longer leaves
   stock reduced for work that no longer exists.
 
