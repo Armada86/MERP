@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 .streamlit/secrets.toml
 .env
+*.log
+.pytest_cache/
+.ruff_cache/
