@@ -6,12 +6,13 @@ from .barcode import code128_svg
 
 # name -> (width in, height in, base font px, barcode height in)
 SIZES = {
-    "4 × 6 in (portrait)": (4, 6, 17, 1.3),
-    "6 × 4 in (landscape)": (6, 4, 15, 0.95),
-    "4 × 3 in": (4, 3, 12, 0.65),
-    "3 × 2 in": (3, 2, 9, 0.45),
+    "4 × 6 in (portrait)": (4, 6, 17, 0.9),
+    "6 × 4 in (landscape)": (6, 4, 15, 0.68),
+    "4 × 3 in": (4, 3, 12, 0.46),
+    "3 × 2 in": (3, 2, 9, 0.32),
 }
 DEFAULT_SIZE = "4 × 6 in (portrait)"
+PARTS_EM = 1.35            # the part numbers are the main content of a skid label: set larger than the other lines (a long list is shrunk to fit)
 PREVIEW_ZOOM = 0.8          # the label is shown smaller on the screen than it is on paper
 
 
@@ -49,8 +50,8 @@ def total_text(text: str) -> str:
     return f'{t["pieces"]} pcs · {names}' if t["pieces"] is not None else names
 
 
-def _row(name: str, value: str) -> str:
-    return f'<div class="r"><span>{escape(name)}</span><b>{escape(value or "")}</b></div>'
+def _row(name: str, value: str, small: bool = False) -> str:
+    return f'<div class="r{" s" if small else ""}"><span>{escape(name)}</span><b>{escape(value or "")}</b></div>'
 
 
 def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
@@ -69,8 +70,8 @@ def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) ->
     label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>{void}
 <div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
 {job_line}
-{_row("PROJECT", f.get("project"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{(_row("TASK", f.get("task_code")) + _row("TASK NAME", f.get("task"))) if f.get("task_code") else _row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
-<div class="parts"><span>PART NUMBERS</span><div style="font-size:{size_em}em">{" · ".join(f'<span style="white-space:nowrap">{escape(p)}</span>' for p in parts)}</div></div>{total}</div>"""
+{_row("PROJECT", f.get("project"), True)}{_row("SCOPE", f.get("scope"), True) if f.get("scope") else ""}{(_row("TASK", f.get("task_code")) + _row("TASK NAME", f.get("task"))) if f.get("task_code") else _row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
+<div class="parts"><span>PART NUMBERS</span><div style="font-size:{size_em * PARTS_EM:.3f}em">{" ".join(f'<span class="pn">{escape(p)}{"" if i == len(parts) - 1 else " ·"}</span>' for i, p in enumerate(parts))}</div></div>{total}</div>"""
     return _page(label, size, copies)
 
 
@@ -107,10 +108,11 @@ body{{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000;background:#ece
 .job{{display:flex;align-items:baseline;gap:.5em;border-top:2px solid #000;padding-top:.25em}}
 .job span{{font-size:.7em;font-weight:700}}.job b{{font-size:2.3em;line-height:1}}
 .jobline{{display:flex;align-items:center;justify-content:space-between;gap:.6em;border-top:2px solid #000;padding-top:.3em}}
-.stage{{flex:none;min-width:4.6em;height:4.6em;padding:0 .3em;background:#000;color:#fff;border-radius:.3em;display:flex;flex-direction:column;align-items:center;justify-content:center}}
+.stage{{flex:none;min-width:4.6em;height:4.6em;padding:0 .3em;background:#fff;color:#000;border:.14em solid #000;border-radius:.3em;display:flex;flex-direction:column;align-items:center;justify-content:center}}
 .stage b{{font-size:3.4em;line-height:.95}}.stage small{{font-size:.5em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}}
 .r{{display:grid;grid-template-columns:23% 1fr;gap:.4em;align-items:baseline}}
-.r span,.parts span{{font-size:.62em;font-weight:700;color:#444;letter-spacing:.04em}}
+.r span,.parts>span{{font-size:.62em;font-weight:700;color:#444;letter-spacing:.04em}}.pn{{white-space:nowrap}}
+.r.s b{{font-size:.85em}}
 .r b{{font-size:1.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
 .parts{{flex:1;min-height:0;border-top:1px solid #000;padding-top:.25em;overflow:hidden}}
 .parts div{{font-size:1em;font-weight:700;margin-top:.15em;line-height:1.25}}

@@ -50,7 +50,7 @@ Every part, sub-assembly and assembly goes through steps, and each step is a let
 - **What counts as made:** a piece counted at a task whose step is in the item's route but **not its last step** is *through its step*, not *made* (ledger kind `step`, with the step stored on the row). Only the last step of the route makes it **made**,
   so it is only then in stock, in the Made tabs and in the needed-versus-made counts; an item with no route (or a task with no step) counts as made right away, as before. A part routed L then M that the laser task counts 10 of and the machining task counts 9 of is **9 made**, not 19.
   Finishing, undoing a count, taking back a task's counts, reopening, deleting a task and voiding a label all work on both kinds, and taking back pieces that are still on their route does not change the stock.
-- **The label prints the step:** the skid label has the step letter in a large black box beside the job number (with the step's name under it). The Print barcode dialog has a **Step** box that starts as the task's step (it can be changed or cleared); the step is kept with the label
+- **The label prints the step:** the skid label has the step letter in a large box beside the job number (black letter on white, with a black frame) (with the step's name under it). The Print barcode dialog has a **Step** box that starts as the task's step (it can be changed or cleared); the step is kept with the label
   (`skids.step`), shown in **Materials > Labels made** and on a reprint. A label without a step prints as before.
 
 ## Barcode label for a skid
