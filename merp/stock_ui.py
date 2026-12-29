@@ -5,7 +5,7 @@ import streamlit as st
 
 from merp import items, ui, util
 
-KINDS = {"raw": "Stock items", "part": "Made parts", "subassembly": "Made sub-assemblies", "assembly": "Made assemblies"}     # (the Level pills below "Stock items" are the catalog)
+KINDS = {"raw": "Stock items", "part": "Made parts", "subassembly": "Made sub-assemblies", "assembly": "Made assemblies", "labels": "Labels made"}     # (the Level pills below "Stock items" are the catalog)
 PLURAL = {"part": "parts", "subassembly": "sub-assemblies", "assembly": "assemblies"}
 SINGULAR = {"part": "Part", "subassembly": "Sub-assembly", "assembly": "Assembly"}
 

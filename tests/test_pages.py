@@ -633,3 +633,37 @@ def test_the_kind_switch_shows_how_many_of_each_were_made_and_a_material_opened_
     assert not at.exception, [e.value for e in at.exception]
     assert at.session_state["mat_kind"] == "raw"                                         # the material opens, not the list of sub-assemblies
     assert "Used by tasks" in " ".join(t.label for t in at.tabs)                           # the raw material's own screen is showing
+
+
+# ---------------------------------------------------------------- Materials > Labels made
+def _labels_tab(shop):
+    a, b, _c = shop["tasks"]
+    skid = services.save_skid(b, shop["job"], "P-1 x10\nSA-1 x5", shop["operator"])
+    lot = services.receive_lot(shop["steel"], 5, "Acme", "PO-7", "", shop["admin"])
+    at = signed_in("views/materials.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.segmented_control(key="mat_kind_w").set_value("labels").run()
+    assert not at.exception, [e.value for e in at.exception]
+    return at, skid, lot
+
+
+def test_the_labels_made_tab_lists_every_label_and_a_scanned_number_opens_the_label(shop):
+    at, skid, lot = _labels_tab(shop)
+    page = _html(at)
+    assert skid["code"] in page and lot["code"] in page and "15 pcs · 2 part numbers" in page and "5 sheet" in page.replace("5.0", "5")
+    assert "Labels made (2)" in at.segmented_control(key="mat_kind_w").options
+    at.text_input(key="lbl_scan").set_value(skid["code"].lower()).run()                      # a scanner types the number and presses Enter
+    assert not at.exception, [e.value for e in at.exception]
+    assert [m.value for m in at.metric][:2] == ["15", "2"]                                   # total pieces, part numbers
+    assert skid["code"] in _html(at) or any(skid["code"] in (m.value or "") for m in at.markdown)
+
+
+def test_scanning_a_lot_label_opens_the_lot_and_an_unknown_number_shows_a_message(shop):
+    at, skid, lot = _labels_tab(shop)
+    at.text_input(key="lbl_scan").set_value("LT999999").run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("No label is numbered LT999999" in w.value for w in at.warning)
+    assert at.text_input(key="lbl_scan").value == ""                                         # emptied, ready for the next scan
+    at.text_input(key="lbl_scan").set_value(lot["code"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert [m.label for m in at.metric][:3] == ["Received", "Left in the lot", "Received on"]

@@ -1,4 +1,5 @@
 """The barcode label of a skid: one HTML page (the label at its real size, ready for the browser's print dialog and a label printer)."""
+import re
 from html import escape
 
 from .barcode import code128_svg
@@ -14,6 +15,40 @@ DEFAULT_SIZE = "4 × 6 in (portrait)"
 PREVIEW_ZOOM = 0.8          # the label is shown smaller on the screen than it is on paper
 
 
+_QTY = re.compile(r"\s[x×X]\s*(\d+)\s*$")
+
+
+def split_parts(text: str) -> list[str]:
+    """The lines of a label's part numbers box: one per line, or separated by commas."""
+    return [p.strip() for p in str(text or "").replace(",", "\n").splitlines() if p.strip()]
+
+
+def parts_summary(text: str) -> dict:
+    """What the part numbers of a skid add up to: {"count": how many part numbers, "pieces": the total of the quantities ('P001-01-24-003 x6' is 6),
+    or None when a line has no quantity (a total of only some of them would mislead)}."""
+    parts = split_parts(text)
+    qtys = [_QTY.search(p) for p in parts]
+    return {"count": len(parts), "pieces": sum(int(m.group(1)) for m in qtys) if parts and all(qtys) else None}
+
+
+def parse_parts(text: str) -> list[tuple[str, int | None]]:
+    """[(code, pieces)] of a label's part numbers: 'P001-01-24-003 x6' is ('P001-01-24-003', 6); a line without a quantity has None."""
+    out = []
+    for p in split_parts(text):
+        m = _QTY.search(p)
+        out.append((p[:m.start()].strip(), int(m.group(1))) if m else (p, None))
+    return out
+
+
+def total_text(text: str) -> str:
+    """'142 pcs · 11 part numbers' (or only the part numbers when the lines have no quantities); empty when there are none."""
+    t = parts_summary(text)
+    if not t["count"]:
+        return ""
+    names = f'{t["count"]} part number{"" if t["count"] == 1 else "s"}'
+    return f'{t["pieces"]} pcs · {names}' if t["pieces"] is not None else names
+
+
 def _row(name: str, value: str) -> str:
     return f'<div class="r"><span>{escape(name)}</span><b>{escape(value or "")}</b></div>'
 
@@ -21,12 +56,16 @@ def _row(name: str, value: str) -> str:
 def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
     """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, scope (optional), task, department, finished_by, date, parts."""
     bh = SIZES.get(size, SIZES[DEFAULT_SIZE])[3]
-    parts = [p.strip() for p in str(f.get("parts") or "").replace(",", "\n").splitlines() if p.strip()]
+    parts = split_parts(f.get("parts"))
+    t = parts_summary(f.get("parts"))
+    size_em = 1 if len(parts) <= 14 else .88 if len(parts) <= 24 else .76              # a long list is set smaller so the whole list fits above the total
+    total = (f'<div class="total"><span>TOTAL</span><b>{t["pieces"]} pcs</b><span>{t["count"]} part number{"" if t["count"] == 1 else "s"}</span></div>'
+             if t["pieces"] is not None else f'<div class="total"><span>TOTAL</span><b>{t["count"]} part number{"" if t["count"] == 1 else "s"}</b></div>') if parts else ""
     label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>
 <div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
 <div class="job"><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>
 {_row("PROJECT", f.get("project"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{_row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
-<div class="parts"><span>PART NUMBERS</span><div>{escape(" · ".join(parts))}</div></div></div>"""
+<div class="parts"><span>PART NUMBERS</span><div style="font-size:{size_em}em">{" · ".join(f'<span style="white-space:nowrap">{escape(p)}</span>' for p in parts)}</div></div>{total}</div>"""
     return _page(label, size, copies)
 
 
@@ -67,8 +106,17 @@ body{{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000;background:#ece
 .r b{{font-size:1.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
 .parts{{flex:1;min-height:0;border-top:1px solid #000;padding-top:.25em;overflow:hidden}}
 .parts div{{font-size:1em;font-weight:700;margin-top:.15em;line-height:1.25}}
+.total{{flex:none;display:flex;align-items:baseline;gap:.6em;border-top:2px solid #000;padding-top:.25em}}
+.total span{{font-size:.62em;font-weight:700;color:#444;letter-spacing:.04em}}.total b{{font-size:1.5em;line-height:1}}
 @media print{{body{{background:#fff}}.bar{{display:none}}.sheet{{padding:0}}.copy{{zoom:1;box-shadow:none;display:block!important}}}}
 </style></head><body><div class="bar"><button onclick="window.print()">Print</button>
 <small>Choose your label printer and the paper size {w} × {h} in in the print window.{f" {copies} copies." if copies > 1 else ""}</small></div>
-<div class="sheet">{"".join(f'<div class="copy">{label}</div>' for _ in range(max(1, copies)))}</div></body></html>"""
+<div class="sheet">{"".join(f'<div class="copy">{label}</div>' for _ in range(max(1, copies)))}</div>
+<script>
+/* a long list of part numbers: make its text smaller until all of it fits above the total (the same size on every copy) */
+(function(){{var all=[].slice.call(document.querySelectorAll('.parts'));var first=all[0];if(!first)return;var d=first.querySelector('div');if(!d)return;
+var fs=parseFloat(getComputedStyle(d).fontSize),n=0;
+while(first.scrollHeight>first.clientHeight+1&&fs>6&&n<80){{fs-=.5;d.style.fontSize=fs+'px';n++;}}
+all.forEach(function(b){{var x=b.querySelector('div');if(x)x.style.fontSize=fs+'px';}});}})();
+</script></body></html>"""
     return page, int(h * 96 * PREVIEW_ZOOM + 90)
