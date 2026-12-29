@@ -186,7 +186,7 @@ def card(t, is_queue: bool):
     on_clock = clock.get(int(t.id), [])
     my_draws = draws_all[draws_all["task_id"] == t.id]
     if t.status == "pending" and not len(item_counts[item_counts["task_id"] == t.id]):
-        makes, uses = items.io_text(task_io, int(t.id), "output"), items.io_text(task_io, int(t.id), "input")
+        makes, uses = items.io_text(task_io, int(t.id), "output", full=True), items.io_text(task_io, int(t.id), "input", full=True)
     else:                                                          # started: show how far each line has come (6 of 10)
         makes, uses = items.io_progress(task_io, item_counts, int(t.id), "output"), items.io_progress(task_io, item_counts, int(t.id), "input")
 

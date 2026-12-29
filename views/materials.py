@@ -1,12 +1,28 @@
 import pandas as pd
 import streamlit as st
 
-from merp import auth, catalog, db, lots_ui, services, ui, util
+from merp import auth, catalog, db, items, lots_ui, services, stock_ui, ui, util
 
 user = auth.current_user()
 st.title("Materials")
 st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Tap a material to see where it is used "
-           "or adjust its stock." + (" Add or edit materials in Setups." if user["role"] == "admin" else ""))
+           "or adjust its stock." + (" Add or edit materials in Setups." if user["role"] == "admin" else "")
+           + " The pieces that tasks make (parts, sub-assemblies, assemblies) are under the Made tabs, each with the scope and job it belongs to.")
+
+# ---- what has been made: parts, sub-assemblies and assemblies, each with its full code (part - scope - job) ----
+ss = st.session_state
+ss.setdefault("mat_kind", "raw")
+if ss.get("mat_forced") is not None or ss.get("mat_mode") is not None:
+    ss["mat_kind"] = "raw"                                            # a material was opened (from the overview or a notification)
+made = items.stock_df(include_unmade=bool(ss.get("mitem_all_v")))
+if ss.get("mat_forced") is None and ss.get("mat_mode") is None and ss.get("mitem_forced") is None and ss.get("mitem_mode") is None:
+    n = stock_ui.level_counts(made)
+    st.segmented_control("Kind", list(stock_ui.KINDS), default=ss["mat_kind"], key="mat_kind_w", label_visibility="collapsed",
+                         format_func=lambda k: stock_ui.KINDS[k] + ("" if k == "raw" else f" ({n[k]})"),
+                         on_change=lambda: ss.update(mat_kind=ss.get("mat_kind_w") or ss["mat_kind"]))
+if ss["mat_kind"] != "raw":
+    stock_ui.view(ss["mat_kind"], made)
+    st.stop()
 
 mats = db.df("""
     SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.stock_qty, m.reorder_level, m.active, m.type_id,

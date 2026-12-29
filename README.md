@@ -138,7 +138,7 @@ The shop works with four levels: **raw material, parts, sub-assemblies, assembli
   **Fill 'uses' from the recipes** puts those in (change them if the shop does it differently; the page only warns). The quantity of a made item starts from what the scope's other tasks do not already make.
   The same item cannot be both used and made by one task; a task outside a scope has no items. **Raw material stays under Materials** (and the lots, scanned at the task).
 - The table shows **Planned** per item: *10 of 10* (green) when the tasks make exactly what is needed, *6 of 10 (4 missing)* / *12 of 10 (2 extra)* / *No task makes it yet* (orange), so a part nobody makes is easy to see.
-  The task cards (job page and My work) show **Uses** and **Makes**. The skid label's part numbers start from what the task makes (*P001 x10*), and can be changed.
+  The task cards (job page and My work) show **Uses** and **Makes**. The skid label's part numbers start from what the task makes with their full codes (*P001-01-24-003 x10*), and can be changed.
 - Deleting a scope deletes its list and recipes; its tasks stay and lose their makes/uses lines. Moving a task to another scope empties its makes/uses lines. Tables `scope_items`, `item_components`, `task_items`
   (migration `006`; the tree is `item_components`, no new tables); the rules are in `merp/items.py` (`items.violations()` lists rows that break them, including a total that does not match the tree), the screens in `merp/items_ui.py`.
 - **Counting while the work is done (progress):** a task that is running or paused has a **Count pieces** button (on the job page and in My work). For each part the task *makes* there are **Made** and **Scrap**
@@ -151,8 +151,18 @@ The shop works with four levels: **raw material, parts, sub-assemblies, assembli
   - **Rules:** counts need a started task (a finished one must be reopened by an admin first); a part can only be counted in the role it has on the task; the quantity is a whole number from 1 to 1,000,000; using more than
     was made is allowed and warned about (not refused, as with stock); a part that has been counted can no longer be deleted, change level, be taken off its task or move with the task to another scope; counts of a deleted task
     stay (the pieces exist), counts of a deleted job, scope or item go with it. The counts are in `merp/items.py` (`record`, `undo_last`, `finish_counts`), migration `007`; `items.violations()` also checks the counts (no negative totals, same scope, right role, a taking back mirrors its count).
-  - The skid label's part numbers use the quantities really made (the plan for a part nobody counted).
+  - The skid label's part numbers use the quantities really made (the plan for a part nobody counted), each as its full code.
 - Not built yet: using the made parts as scanned inputs to the next task, and offcuts.
+
+### The full code and the made parts in Materials
+- **Full code:** part numbers repeat from scope to scope and from job to job (every scope has its P001), so a piece is named by its **full code: part number - scope number - job number**, for example **P001-01-24-003** (part P001 of scope 01 of
+  job 24-003). It is worked out when it is shown (never stored), so it follows a renumbered scope or job. It is on the skid label's part numbers, in the task lines of **My work** (*Makes* / *Uses*), and in Materials. The job page, where
+  the job and scope are already in the heading, keeps the short part numbers.
+- **Materials > Made parts / Made sub-assemblies / Made assemblies:** every piece a task has counted (the Count pieces buttons, or the Pieces boxes of Finish task) is in stock here, as soon as it is counted. Each row is one item of one scope of one job:
+  its **code**, job (with project), scope, **In stock** (made minus what later tasks used), **Made** (against what the scope needs), **Used** and a status (*In stock*, *None left*, *Used more than made*). Scrap is counted but is not stock.
+  The search box finds a code, a job or a scope. *Also list the ones that are not made yet* adds the items nothing has counted.
+  Tap a row for the numbers, **Open job**, the **History** of every count (who, when, which task, taken-back counts) and **Made and used by** (the tasks that make or use it, and what it is made of).
+- **Stock items** (the first tab) is the list of materials as before (raw material, and anything kept as a stocked material, with the Level buttons of the catalog). The Made tabs read the counts that already exist: no new table, no migration.
 
 ## Jobs and scopes (a level between job and task)
 A **job has no title of its own**: it is its **job number** (typed by the office, unique) and its **project** (a project belongs to one customer). A scope has a **number and a title**. Migration `005` (once, at the first start after this update) deletes the old job titles and numbers the scopes that already exist 1, 2, 3 ... per job, in the order they were made. **Back up the database before that first start**: the titles are gone for good.
