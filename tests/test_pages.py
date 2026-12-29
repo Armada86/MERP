@@ -755,7 +755,7 @@ def test_the_task_serial_is_shown_on_the_job_page_and_in_my_work(shop):
 
 
 # ---------------------------------------------------------------- manufacturing steps
-def test_clicking_step_letters_in_the_tree_builds_the_route_in_the_order_clicked(shop):
+def test_clicking_step_letters_in_the_tree_builds_a_draft_route_in_the_order_clicked_and_save_changes_writes_it(shop):
     sc, sa = shop["scope"], shop["items"]["sa"]
     at = _open_tree_editor(shop)
     labels_ = {b.key: b.label for b in at.button}
@@ -763,24 +763,99 @@ def test_clicking_step_letters_in_the_tree_builds_the_route_in_the_order_clicked
     at.button(key=f"st{sc}_0_{sa}_L").click().run()
     at.button(key=f"st{sc}_0_{sa}_M").click().run()
     assert not at.exception, [e.value for e in at.exception]
-    assert steps.routes([sa]) == {sa: ["L", "M"]}                                                      # first laser, then machining
+    assert steps.routes([sa]) == {}                                                                    # nothing is written by a click
     labels_ = {b.key: b.label for b in at.button}
     assert labels_[f"st{sc}_0_{sa}_L"] == "L¹" and labels_[f"st{sc}_0_{sa}_M"] == "M²" and labels_[f"st{sc}_0_{sa}_F"] == "F"
-    at.button(key=f"st{sc}_0_{sa}_L").click().run()                                                    # a second click takes it out
-    assert steps.routes([sa]) == {sa: ["M"]} and {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_M"] == "M¹"
+    at.button(key=f"st{sc}_0_{sa}_L").click().run()                                                    # a second click takes it out of the draft
+    assert {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_M"] == "M¹"
+    at.button(key=f"st{sc}_0_{sa}_L").click().run()                                                    # L again: M¹ L²
+    assert steps.routes([sa]) == {}
+    at.button(key=f"items-save-{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert steps.routes([sa]) == {sa: ["M", "L"]}                                                      # saved in the order clicked
+    assert any("Saved the steps of 1 item" in e.value for e in at.success)
+    assert not any(b.key == f"items-save-{sc}" for b in at.button)                                     # and the editor is closed
 
 
-def test_a_route_that_cannot_change_says_why_in_the_tree(shop):
-    sc, p1 = shop["scope"], shop["items"]["p1"]
+def test_discard_changes_forgets_the_clicked_steps(shop):
+    sc, sa = shop["scope"], shop["items"]["sa"]
+    steps.set_route(sa, ["R"])
+    at = _open_tree_editor(shop)
+    at.button(key=f"st{sc}_0_{sa}_L").click().run()
+    at.button(key=f"st{sc}_0_{sa}_R").click().run()                                                    # R out, L in (draft: L)
+    assert {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_L"] == "L¹"
+    at.button(key=f"items-discard-{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert steps.routes([sa]) == {sa: ["R"]}
+    at.button(key=f"items-edit-tree-{sc}").click().run()                                               # opening it again starts from what is saved
+    assert {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_R"] == "R¹" and {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_L"] == "L"
+
+
+def test_the_same_steps_are_put_on_every_ticked_item_at_once(shop):
+    sc, sa, p1, p2 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"], shop["items"]["p2"]
+    at = _open_tree_editor(shop)
+    at.button(key=f"bapply{sc}").click().run()
+    assert any("Tick the items first" in e.value for e in at.error)                                    # nothing ticked
+    at.checkbox(key=f"sel{sc}_{p1}").check().run()
+    at.checkbox(key=f"sel{sc}_{p2}").check().run()
+    at.button(key=f"bst{sc}_L").click().run()
+    at.button(key=f"bst{sc}_M").click().run()
+    at.button(key=f"bapply{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert steps.routes([sa, p1, p2]) == {}                                                            # still only a draft
+    assert any("L › M put on 2 items" in e.value for e in at.success)
+    labels_ = {b.key: b.label for b in at.button}
+    assert labels_[f"st{sc}_{sa}_{p1}_L"] == "L¹" and labels_[f"st{sc}_{sa}_{p1}_M"] == "M²" and labels_[f"st{sc}_{sa}_{p2}_L"] == "L¹"
+    assert labels_[f"st{sc}_0_{sa}_L"] == "L"                                                          # the unticked assembly is untouched
+    assert not at.checkbox(key=f"sel{sc}_{p1}").value                                                  # the ticks are cleared after Apply
+    at.button(key=f"items-save-{sc}").click().run()
+    assert steps.routes([sa, p1, p2]) == {p1: ["L", "M"], p2: ["L", "M"]}
+
+
+def test_a_whole_level_is_ticked_with_one_button_and_an_empty_bar_clears_the_steps(shop):
+    sc, sa, p1, p2 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"], shop["items"]["p2"]
+    steps.set_route(p1, ["F"])
+    steps.set_route(p2, ["W"])
+    at = _open_tree_editor(shop)
+    at.button(key=f"btick_part_{sc}").click().run()
+    assert at.checkbox(key=f"sel{sc}_{p1}").value and at.checkbox(key=f"sel{sc}_{p2}").value and not at.checkbox(key=f"sel{sc}_{sa}").value
+    at.button(key=f"bapply{sc}").click().run()                                                         # no letters chosen in the bar: clears the ticked parts
+    at.button(key=f"items-save-{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert steps.routes([sa, p1, p2]) == {}
+
+
+def test_a_route_that_cannot_change_is_greyed_out_and_skipped_by_the_bulk_apply(shop):
+    sc, sa, p1, p2 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"], shop["items"]["p2"]
     steps.set_route(p1, ["L", "M"])
     a = shop["tasks"][0]
     db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=a)
     db.run("INSERT INTO item_movements (item_id, task_id, kind, qty, step) VALUES (:i, :t, 'step', 5, 'L')", i=p1, t=a)
     at = _open_tree_editor(shop)
-    sa = shop["items"]["sa"]
-    at.button(key=f"st{sc}_{sa}_{p1}_F").click().run()                                                  # P-1 is listed inside SA-1
+    assert at.button(key=f"st{sc}_{sa}_{p1}_F").disabled and not at.button(key=f"st{sc}_{sa}_{p2}_F").disabled
+    at.button(key=f"btick_part_{sc}").click().run()
+    at.button(key=f"bst{sc}_F").click().run()
+    at.button(key=f"bapply{sc}").click().run()
+    assert any("left as they were" in e.value for e in at.success)
+    at.button(key=f"items-save-{sc}").click().run()
     assert not at.exception, [e.value for e in at.exception]
-    assert any("route cannot change" in e.value for e in at.error) and steps.routes([p1]) == {p1: ["L", "M"]}
+    assert steps.routes([p1, p2]) == {p1: ["L", "M"], p2: ["F"]}
+
+
+def test_a_save_that_is_refused_saves_nothing_and_says_why(shop):
+    sc, sa, p1 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"]
+    at = _open_tree_editor(shop)
+    at.button(key=f"st{sc}_0_{sa}_L").click().run()
+    at.button(key=f"st{sc}_{sa}_{p1}_M").click().run()
+    a = shop["tasks"][0]                                                                               # meanwhile somebody counts pieces through P-1's steps
+    steps.set_route(p1, ["L", "M"])
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=a)
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty, step) VALUES (:i, :t, 'step', 5, 'L')", i=p1, t=a)
+    at.button(key=f"items-save-{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("Nothing was saved" in e.value and "route cannot change" in e.value for e in at.error)
+    assert steps.routes([sa, p1]) == {p1: ["L", "M"]}                                                  # the assembly's draft was not written either
+    assert any(b.key == f"items-save-{sc}" for b in at.button)                                         # still editing, the draft is kept
 
 
 def test_the_scope_table_shows_the_route_as_chips_with_the_pieces_counted_at_each_step(shop):

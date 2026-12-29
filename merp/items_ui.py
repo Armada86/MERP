@@ -82,6 +82,14 @@ def _open(sid: int, editing: bool) -> None:
     """Callback: open the list of this scope, in editing mode or not."""
     st.session_state[f"topen{sid}"] = True
     st.session_state[f"tedit{sid}"] = editing
+    _forget_drafts(sid)
+
+
+def _forget_drafts(sid: int) -> None:
+    """Drop the step clicks that were not saved, the ticked items and the letters of the 'same steps for several' bar."""
+    ss = st.session_state
+    for k in [k for k in ss if isinstance(k, str) and (k.startswith(f"sel{sid}_") or k in (f"sd{sid}", f"bd{sid}"))]:
+        del ss[k]
 
 
 def _start_add(sid: int, parent: int | None, at: int | None, label: str | None, level: str) -> None:
@@ -146,15 +154,95 @@ def _set_qty(sid: int, parent: int | None, item: int, key: str) -> None:
                                          + (" ..." if len(changed) > 6 else "") + "." if changed else "")
 
 
-def _toggle_step(sid: int, item_id: int, letter: str) -> None:
-    """A click on a step letter of an item in the tree: the letter joins the end of its route, or leaves it."""
+def _toggle_step(sid: int, item_id: int, letter: str, saved: list[str]) -> None:
+    """A click on a step letter of an item in the tree: the letter joins the end of its draft route, or leaves it. Nothing is written until Save changes."""
+    d = st.session_state.setdefault(f"sd{sid}", {})
+    cur = list(d.get(item_id, saved))
+    cur = [x for x in cur if x != letter] if letter in cur else cur + [letter]
+    if cur == list(saved):
+        d.pop(item_id, None)                                # back to what is saved: not a change any more
+    else:
+        d[item_id] = cur
+
+
+def _toggle_bulk(sid: int, letter: str) -> None:
+    cur = list(st.session_state.get(f"bd{sid}", []))
+    st.session_state[f"bd{sid}"] = [x for x in cur if x != letter] if letter in cur else cur + [letter]
+
+
+def _tick(sid: int, ids: list[int], value: bool) -> None:
+    for i in ids:
+        st.session_state[f"sel{sid}_{i}"] = value
+
+
+def _apply_bulk(sid: int, info: dict[int, tuple[list[str], bool]]) -> None:
+    """Callback: the letters clicked in the 'same steps for several items' bar go into the draft of every ticked item (a locked item is skipped)."""
+    ss = st.session_state
+    ticked = [i for i in info if ss.get(f"sel{sid}_{i}")]
+    if not ticked:
+        ss[f"_items_err_{sid}"] = "Tick the items first: the box beside Steps on each line."
+        return
+    bulk = list(ss.get(f"bd{sid}", []))
+    d = ss.setdefault(f"sd{sid}", {})
+    done = skipped = 0
+    for i in ticked:
+        saved, lock = info[i]
+        if lock:
+            skipped += 1
+            continue
+        if bulk == list(saved):
+            d.pop(i, None)
+        else:
+            d[i] = list(bulk)
+        done += 1
+        ss[f"sel{sid}_{i}"] = False
+    what = steps.route_text(bulk) if bulk else "no steps"
+    ss[f"_items_ok_{sid}"] = (f"{what} put on {done} item{'s' if done != 1 else ''}. Press Save changes to keep it." if done else "") + \
+        (f" {skipped} left as they were: pieces are counted through their steps." if skipped else "")
+    if not done:
+        ss.pop(f"_items_ok_{sid}")
+        ss[f"_items_err_{sid}"] = "Those items have pieces counted through their steps, so their routes cannot change."
+
+
+def _save_changes(sid: int) -> None:
+    """Callback of Save changes: the step clicks of this visit go into the database together (all or none), then the editor closes."""
+    ss = st.session_state
+    d = dict(ss.get(f"sd{sid}", {}))
     try:
-        steps.toggle(item_id, letter, (st.session_state.get("user") or {}).get("id"))
+        n = steps.set_routes(d, (ss.get("user") or {}).get("id")) if d else 0
     except ValueError as e:
-        st.session_state[f"_items_err_{sid}"] = str(e)
+        ss[f"_items_err_{sid}"] = f"Nothing was saved. {e}"
+        return
+    _open(sid, False)
+    ss[f"_items_ok_{sid}"] = f"Saved the steps of {n} item{'s' if n != 1 else ''}." if n else "Saved."
 
 
-def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[str] | None = None, letters: pd.DataFrame | None = None) -> None:
+def _discard_changes(sid: int) -> None:
+    _open(sid, False)
+    st.session_state[f"_items_ok_{sid}"] = "Step changes discarded."
+
+
+@st.fragment
+def _steps_row(sid: int, key: str, rid: int, depth: int, saved: list[str], letters: pd.DataFrame, locked: bool) -> None:
+    """The steps of one item: a tick box (to give several items the same steps) and the letters. A fragment: a click reruns only this line, from the draft in
+    the session, with no database read, so the page does not fade; nothing is saved until Save changes."""
+    draft = st.session_state.get(f"sd{sid}", {})
+    route = draft.get(rid, saved)
+    dirty = rid in draft
+    with st.container(key=f"tstep-{key}" + ("_dirty" if dirty else "")):
+        cols = st.columns([1.7] + [1] * len(letters), vertical_alignment="center")
+        with cols[0]:
+            st.checkbox("Steps", key=f"sel{sid}_{rid}", help="Tick this item to give it the same steps as the other ticked items (the bar above the list).")
+        for col, s in zip(cols[1:], letters.itertuples()):
+            on = s.letter in route
+            col.button(f"{s.letter}{_sup(route.index(s.letter) + 1)}" if on else s.letter, key=f"st{key}_{s.letter}", width="stretch", disabled=locked,
+                       type="primary" if on else "secondary", on_click=_toggle_step, args=(sid, rid, s.letter, saved),
+                       help=("Pieces are counted through its steps, so its route cannot change. Take those counts back first." if locked else
+                             f"{s.name}: " + (f"step {route.index(s.letter) + 1} of {len(route)}. Click to take it out." if on else "click to add it as the next step.")))
+
+
+def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[str] | None = None, letters: pd.DataFrame | None = None,
+         locked: bool = False) -> None:
     """One line of the interactive tree: the item, its quantity boxes, a plus button (add inside it) and a menu (edit, take out, delete)."""
     r, d, par, first = x["row"], x["depth"], x["parent"], x["first"]
     rid = int(r.id)
@@ -196,15 +284,12 @@ def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[st
                     ui.confirm(f"Delete {r.part_number}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
                                lambda i=rid: items.delete_item(i), keep_label="No, keep it")
         if letters is not None and not letters.empty:                      # the steps this item goes through: click the letters in the order of the work
-            route = route or []
-            with st.container(key=f"tstep-{sid}-{par or 0}-{rid}{sfx}"):
-                cols = st.columns([1.1] + [1] * len(letters), vertical_alignment="center")
-                cols[0].html(f'<div class="tri-steps" style="padding-left:{d * 1.1:.1f}rem">Steps</div>')
-                for col, s in zip(cols[1:], letters.itertuples()):
-                    on = s.letter in route
-                    col.button(f"{s.letter}{_sup(route.index(s.letter) + 1)}" if on else s.letter, key=f"st{sid}_{par or 0}_{rid}{sfx}_{s.letter}", width="stretch",
-                               type="primary" if on else "secondary", on_click=_toggle_step, args=(sid, rid, s.letter),
-                               help=f"{s.name}: " + (f"step {route.index(s.letter) + 1} of {len(route)}. Click to take it out." if on else "click to add it as the next step."))
+            if first:
+                _steps_row(sid, f"{sid}_{par or 0}_{rid}{sfx}", rid, d, list(route or []), letters, locked)
+            else:                                                          # a second place of the same item: its steps are set where it is first listed
+                shown = st.session_state.get(f"sd{sid}", {}).get(rid, route or [])
+                st.html(f'<div class="tri-steps" style="padding-left:{d * 1.1:.1f}rem">Steps: ' + (ui.e(steps.route_text(shown)) if shown else "none")
+                        + " · set where this item is listed first</div>")
 
 
 def _add_form(sid: int, depth: int, by_id: dict) -> None:
@@ -232,6 +317,35 @@ def _add_form(sid: int, depth: int, by_id: dict) -> None:
             st.button("Close", key=f"iacl{sid}", icon=":material/close:", on_click=_cancel_add, args=(sid,))
 
 
+@st.fragment
+def _bulk_letters(sid: int, letters: pd.DataFrame) -> None:
+    bulk = st.session_state.get(f"bd{sid}", [])
+    st.caption("These steps, in this order: " + (steps.route_text(bulk) if bulk else "none (Apply then clears the steps of the ticked items)"))
+    with st.container(key=f"tstep-bulk{sid}"):
+        cols = st.columns([1.7] + [1] * len(letters), vertical_alignment="center")
+        cols[0].html('<div class="tri-steps">Steps</div>')
+        for col, s in zip(cols[1:], letters.itertuples()):
+            on = s.letter in bulk
+            col.button(f"{s.letter}{_sup(bulk.index(s.letter) + 1)}" if on else s.letter, key=f"bst{sid}_{s.letter}", width="stretch", type="primary" if on else "secondary",
+                       on_click=_toggle_bulk, args=(sid, s.letter), help=f"{s.name}: " + ("click to take it out." if on else "click to add it as the next step."))
+
+
+def _bulk_bar(sid: int, df: pd.DataFrame, routes: dict, lock: set, letters: pd.DataFrame) -> None:
+    """Same steps for several items: tick them, click the letters here, press Apply. (Ticking and clicking only change the draft.)"""
+    info = {int(i): (list(routes.get(int(i), [])), int(i) in lock) for i in df["id"]}
+    with st.container(key=f"bulk-{sid}", border=True):
+        st.markdown("**Same steps for several items**")
+        st.caption("1. Tick the box beside Steps on each item, or tick all of a level. 2. Click the letters in the order of the work. 3. Press Apply.")
+        a, b, c, d = st.columns(4)
+        for col, (lv, label) in zip((a, b, c), (("part", "All parts"), ("subassembly", "All sub-assemblies"), ("assembly", "All assemblies"))):
+            col.button(label, key=f"btick_{lv}_{sid}", icon=":material/check_box:", width="stretch", on_click=_tick,
+                       args=(sid, [int(r.id) for r in df.itertuples() if r.level == lv], True))
+        d.button("Untick all", key=f"buntick{sid}", icon=":material/check_box_outline_blank:", width="stretch", on_click=_tick, args=(sid, list(info), False))
+        _bulk_letters(sid, letters)
+        st.button("Apply to the ticked items", key=f"bapply{sid}", icon=":material/done_all:", type="primary", on_click=_apply_bulk, args=(sid, info),
+                  help="Puts these steps in the draft of every ticked item. Nothing is saved until you press Save changes.")
+
+
 def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
     """The scope's tree with its controls: plus buttons to add inside an item, quantity boxes, a menu per item, and the totals."""
     ss = st.session_state
@@ -247,6 +361,9 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
     rows = items.tree_order(df, links)
     routes = steps.routes(df["id"]) if not df.empty else {}
     letters = steps.steps_df() if rows else None
+    lock = steps.locked(df["id"]) if rows else set()
+    if rows and letters is not None and not letters.empty:
+        _bulk_bar(sid, df, routes, lock, letters)
     if rows:
         with st.container(key=f"trow-head-{sid}"):                 # a row container too: the headings stay on one line on a phone
             for col, t in zip(st.columns([6, 2, 2, 2.4]), ("Item", "In one", "Needed", "")):
@@ -258,7 +375,7 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
             _add_form(sid, pending + 1, by_id)
             pending = None
         k2 = (x["parent"], int(x["row"].id))
-        _row(sid, x, number, seen.get(k2, 0), routes.get(int(x["row"].id)), letters)
+        _row(sid, x, number, seen.get(k2, 0), routes.get(int(x["row"].id)), letters, int(x["row"].id) in lock)
         seen[k2] = seen.get(k2, 0) + 1
         if ia and pending is None and ia["parent"] is not None and ia["parent"] == int(x["row"].id) and x["first"]:
             pending = x["depth"]                            # (one form only: under the first place the item is listed)
@@ -286,22 +403,28 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
     prog = items.step_progress(df["id"]) if routes else {}
     names = steps.names() if routes else {}
     with st.expander(f"Parts and assemblies ({len(df)})", expanded=opened, icon=":material/category:", key=f"items-exp-{sid}-{int(editing)}-{int(opened)}"):
+        if editing and not df.empty:                           # Save / Discard at the top of the list
+            top = st.columns([1.3, 1.3, 2.4])
+            top[0].button("Save changes", key=f"items-save-{sid}", icon=":material/check:", type="primary", on_click=_save_changes, args=(sid,), width="stretch",
+                          help="Save the steps you clicked and close the editor.")
+            top[1].button("Discard changes", key=f"items-discard-{sid}", icon=":material/undo:", on_click=_discard_changes, args=(sid,), width="stretch",
+                          help="Forget the steps you clicked since you opened the editor and close it.")
+            st.caption("Step clicks wait here until you press Save changes. Quantities, new items and deletions are saved as you make them.")
         if df.empty and not ss.get(f"ia{sid}"):
             st.caption("Nothing here yet. Start with the assemblies and how many of each this scope needs, then use the plus button on an assembly "
                        "to add its sub-assemblies and parts, and on a sub-assembly to add its parts. The totals are worked out for you.")
         if editing:
             _edit_tree(sid, df, links)
         else:
-            err = ss.pop(f"_items_err_{sid}", None)
-            if err:
-                st.error(err)
+            for kind, show in (("err", st.error), ("ok", st.success)):
+                msg = ss.pop(f"_items_{kind}_{sid}", None)
+                if msg:
+                    show(msg)
             st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th>Steps</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
                     f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links, routes, prog, names)}</tbody></table></div>')
             st.html(_totals_html(df))
         slots = iter(st.columns([1.3, 1.3, 2.4]))
-        if editing and not df.empty:
-            next(slots).button("Done editing", key=f"items-done-{sid}", icon=":material/check:", on_click=_open, args=(sid, False), width="stretch")
-        elif not editing:
+        if not editing:
             next(slots).button("Edit tree", key=f"items-edit-tree-{sid}", icon=":material/edit:", on_click=_open, args=(sid, True), width="stretch",
                                help="Add and change assemblies, sub-assemblies and parts right in the tree.")
         if next(slots).button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", width="stretch",

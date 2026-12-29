@@ -30,30 +30,54 @@ def route_text(letters) -> str:
     return " › ".join(letters or [])
 
 
-def set_route(item_id: int, letters: list[str], by: int | None = None) -> list[str]:
-    """Replace the route of an item. Letters must be active steps, each once. Refused (ValueError) while pieces are counted 'through step' on it, because
-    changing the route would change what counts as made. Returns the new route."""
+def locked(item_ids) -> set[int]:
+    """The items whose route cannot change now: pieces are counted 'through step' on them (taking those counts back unlocks them)."""
+    ids = sorted({int(i) for i in item_ids})
+    if not ids:
+        return set()
+    return {int(r.item_id) for r in db.df("SELECT item_id FROM item_movements WHERE item_id = ANY(:ids) AND kind = 'step' GROUP BY item_id HAVING SUM(qty) <> 0", ids=ids).itertuples()}
+
+
+def _apply(conn, item_id: int, letters: list[str], ok: set[str]) -> list[str]:
     letters = [str(x).strip().upper() for x in letters]
     if len(set(letters)) != len(letters):
         raise ValueError("A step can be in the route only once.")
-    with db.get_engine().begin() as conn:
-        row = conn.execute(text("SELECT part_number, scope_id FROM scope_items WHERE id = :i FOR UPDATE"), {"i": item_id}).first()
-        if row is None:
-            raise ValueError("This item no longer exists.")
-        ok = {r[0] for r in conn.execute(text("SELECT letter FROM process_steps WHERE active"))}
-        old = [r[0] for r in conn.execute(text("SELECT step FROM item_steps WHERE item_id = :i ORDER BY position"), {"i": item_id})]
-        bad = [x for x in letters if x not in ok and x not in old]
-        if bad:
-            raise ValueError(f"Unknown or switched-off step: {', '.join(bad)}.")
-        if letters == old:
-            return old
-        if conn.execute(text("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE item_id = :i AND kind = 'step'"), {"i": item_id}).scalar():
-            raise ValueError(f"{row[0]} has pieces counted through its steps, so its route cannot change. Take those counts back first.")
-        conn.execute(text("DELETE FROM item_steps WHERE item_id = :i"), {"i": item_id})
-        for pos, x in enumerate(letters, 1):
-            conn.execute(text("INSERT INTO item_steps (item_id, step, position) VALUES (:i, :s, :p)"), {"i": item_id, "s": x, "p": pos})
-        audit.record("item.steps", "scope", int(row[1]), {"part_number": row[0], "before": old, "after": letters}, conn=conn)
+    row = conn.execute(text("SELECT part_number, scope_id FROM scope_items WHERE id = :i FOR UPDATE"), {"i": item_id}).first()
+    if row is None:
+        raise ValueError("This item no longer exists.")
+    old = [r[0] for r in conn.execute(text("SELECT step FROM item_steps WHERE item_id = :i ORDER BY position"), {"i": item_id})]
+    bad = [x for x in letters if x not in ok and x not in old]
+    if bad:
+        raise ValueError(f"Unknown or switched-off step: {', '.join(bad)}.")
+    if letters == old:
+        return old
+    if conn.execute(text("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE item_id = :i AND kind = 'step'"), {"i": item_id}).scalar():
+        raise ValueError(f"{row[0]} has pieces counted through its steps, so its route cannot change. Take those counts back first.")
+    conn.execute(text("DELETE FROM item_steps WHERE item_id = :i"), {"i": item_id})
+    for pos, x in enumerate(letters, 1):
+        conn.execute(text("INSERT INTO item_steps (item_id, step, position) VALUES (:i, :s, :p)"), {"i": item_id, "s": x, "p": pos})
+    audit.record("item.steps", "scope", int(row[1]), {"part_number": row[0], "before": old, "after": letters}, conn=conn)
     return letters
+
+
+def set_route(item_id: int, letters: list[str], by: int | None = None) -> list[str]:
+    """Replace the route of an item. Letters must be active steps, each once. Refused (ValueError) while pieces are counted 'through step' on it, because
+    changing the route would change what counts as made. Returns the new route."""
+    with db.get_engine().begin() as conn:
+        ok = {r[0] for r in conn.execute(text("SELECT letter FROM process_steps WHERE active"))}
+        return _apply(conn, int(item_id), letters, ok)
+
+
+def set_routes(changes: dict[int, list[str]], by: int | None = None) -> int:
+    """Save the routes of several items together: all of them or none (one refused item stops the whole save, with its reason). Returns how many routes changed."""
+    n = 0
+    with db.get_engine().begin() as conn:
+        ok = {r[0] for r in conn.execute(text("SELECT letter FROM process_steps WHERE active"))}
+        for item_id in sorted(changes):                        # (in a fixed order, so two saves at once cannot wait for each other)
+            before = [r[0] for r in conn.execute(text("SELECT step FROM item_steps WHERE item_id = :i ORDER BY position"), {"i": int(item_id)})]
+            if _apply(conn, int(item_id), changes[item_id], ok) != before:
+                n += 1
+    return n
 
 
 def toggle(item_id: int, letter: str, by: int | None = None) -> list[str]:
