@@ -227,3 +227,32 @@ def test_set_routes_is_all_or_none_one_refused_item_stops_the_save():
         steps.set_routes({x["p2"]: ["L", "L"]})
     with pytest.raises(ValueError, match="no longer exists"):
         steps.set_routes({999999: ["L"]})
+
+
+# ---------------------------------------------------------------- Materials: pieces between steps are listed too
+def test_pieces_counted_before_the_last_step_are_listed_as_in_process_not_missing():
+    """The laser task made 6 of a part that still has machining to go: they are not in stock yet, but they must show in Materials (as in process)."""
+    from merp import stock_ui
+    x = _routed()
+    assert items.stock_df().empty
+    f.start(x["cut"])
+    items.record(x["cut"], x["p1"], "made", 6)
+    d = items.stock_df().set_index("id")
+    assert list(d.index) == [x["p1"]]                                                       # listed, though nothing is made or in stock
+    r = d.loc[x["p1"]]
+    assert (int(r["in_process"]), int(r["made"]), int(r["available"]), r["progress"]) == (6, 0, 0, "L 6")
+    assert stock_ui.level_counts(items.stock_df())["part"] == 1 and "In process" in stock_ui._status(r)
+    f.start(x["mach"])
+    items.record(x["mach"], x["p1"], "made", 4)                                              # machining made 4 of them: 4 in stock, 2 still waiting for machining
+    r = items.stock_df().set_index("id").loc[x["p1"]]
+    assert (int(r["in_process"]), int(r["made"]), int(r["available"]), r["progress"]) == (2, 4, 4, "L 6 · M 4")
+    assert "In stock" in stock_ui._status(r)
+    assert items.violations() == []
+
+
+def test_an_item_with_no_route_has_nothing_in_process():
+    x = _plant()
+    f.start(x["cut"])
+    items.record(x["cut"], x["p1"], "made", 5)
+    r = items.stock_df().set_index("id").loc[x["p1"]]
+    assert (int(r["in_process"]), int(r["made"]), r["progress"]) == (0, 5, "")

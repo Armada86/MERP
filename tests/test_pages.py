@@ -627,7 +627,7 @@ def test_the_materials_page_lists_what_was_made_with_its_full_code_and_opens_its
     at.button(key="mitem_open_0").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert any(code in (e.value or "") for e in at.markdown) or code in _html(at)
-    assert [m.value for m in at.metric][:3] == ["3", "3 of 5", "0"]                      # in stock, made of needed, used
+    assert [m.value for m in at.metric][:4] == ["3", "0", "3 of 5", "0"]                  # in stock, in process, made of needed, used
     assert any(df_.value.shape[0] == 1 for df_ in at.dataframe)                          # the history: one count
 
 
