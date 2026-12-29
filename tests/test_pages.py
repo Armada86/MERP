@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from merp import db, items, services, util
+from merp import db, items, services, steps, util
 from tests import factories as f
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -752,3 +752,97 @@ def test_the_task_serial_is_shown_on_the_job_page_and_in_my_work(shop):
     op = signed_in("views/my_tasks.py", shop["operator"], token="tok-op").run()
     assert not op.exception, [e.value for e in op.exception]
     assert util.task_code(shop["tasks"][1]) in _html(op)
+
+
+# ---------------------------------------------------------------- manufacturing steps
+def test_clicking_step_letters_in_the_tree_builds_the_route_in_the_order_clicked(shop):
+    sc, sa = shop["scope"], shop["items"]["sa"]
+    at = _open_tree_editor(shop)
+    labels_ = {b.key: b.label for b in at.button}
+    assert [labels_[f"st{sc}_0_{sa}_{x}"] for x in "JLBRMFTPWN"] == list("JLBRMFTPWN")                 # the ten letters beside every line, none chosen yet
+    at.button(key=f"st{sc}_0_{sa}_L").click().run()
+    at.button(key=f"st{sc}_0_{sa}_M").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert steps.routes([sa]) == {sa: ["L", "M"]}                                                      # first laser, then machining
+    labels_ = {b.key: b.label for b in at.button}
+    assert labels_[f"st{sc}_0_{sa}_L"] == "L¹" and labels_[f"st{sc}_0_{sa}_M"] == "M²" and labels_[f"st{sc}_0_{sa}_F"] == "F"
+    at.button(key=f"st{sc}_0_{sa}_L").click().run()                                                    # a second click takes it out
+    assert steps.routes([sa]) == {sa: ["M"]} and {b.key: b.label for b in at.button}[f"st{sc}_0_{sa}_M"] == "M¹"
+
+
+def test_a_route_that_cannot_change_says_why_in_the_tree(shop):
+    sc, p1 = shop["scope"], shop["items"]["p1"]
+    steps.set_route(p1, ["L", "M"])
+    a = shop["tasks"][0]
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=a)
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty, step) VALUES (:i, :t, 'step', 5, 'L')", i=p1, t=a)
+    at = _open_tree_editor(shop)
+    sa = shop["items"]["sa"]
+    at.button(key=f"st{sc}_{sa}_{p1}_F").click().run()                                                  # P-1 is listed inside SA-1
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("route cannot change" in e.value for e in at.error) and steps.routes([p1]) == {p1: ["L", "M"]}
+
+
+def test_the_scope_table_shows_the_route_as_chips_with_the_pieces_counted_at_each_step(shop):
+    p1 = shop["items"]["p1"]
+    steps.set_route(p1, ["L", "M"])
+    a = shop["tasks"][0]
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=a)
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty, step) VALUES (:i, :t, 'step', 10, 'L')", i=p1, t=a)
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert '<span class="stp done" title="Laser">L<i>10</i></span><span class="stp" title="Machining">M</span>' in page
+
+
+def test_a_task_shows_its_step_as_a_letter_beside_its_name_on_the_job_page_and_in_my_work(shop):
+    b = shop["tasks"][1]
+    db.run("UPDATE tasks SET step = 'W' WHERE id = :t", t=b)
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert '<span class="stepb" title="Welding">W</span>' in _html(at)
+    op = signed_in("views/my_tasks.py", shop["operator"], token="tok-op").run()
+    assert not op.exception, [e.value for e in op.exception]
+    assert '<span class="stepb" title="Welding">W</span>' in _html(op)
+
+
+def test_the_task_dialog_starts_from_the_step_named_like_the_department_and_the_step_is_saved_with_the_task(shop):
+    laser = f.department("Laser")
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"addtask_{shop['job']}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.selectbox(key=f"nt_dept_{shop['job']}").set_value(laser).run()
+    assert at.selectbox(key=f"nt_step_{shop['job']}_{laser}").value == "L"                            # Laser department -> step L
+    [t for t in at.text_input if t.label == "Task name"][0].set_value("Cut brackets")
+    [x for x in at.button if x.label == "Add task" and x.key and x.key.startswith("FormSubmitter")][0].click().run()                 # the form's own button
+    assert not at.exception, [e.value for e in at.exception]
+    assert db.scalar("SELECT step FROM tasks WHERE name = 'Cut brackets'") == "L"
+
+
+def test_setups_has_a_steps_area_where_a_step_is_added_and_switched_off(shop):
+    at = signed_in("views/setups.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.segmented_control(key="setups_area").set_value("Steps").run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert all(n in page for n in ("Water jet", "Laser", "Beam cut (plasma)", "Fitting"))
+    steps.save_step("Q", "Quality check")
+    at.run()
+    assert "Quality check" in _html(at)
+    steps.save_step("Q", "Quality check", active=False)
+    assert "Q" not in steps.steps_df()["letter"].tolist() and "Q" in steps.steps_df(active_only=False)["letter"].tolist()
+
+
+def test_a_label_made_at_a_task_with_a_step_prints_the_letter_and_the_dialog_offers_the_steps(shop):
+    a = shop["tasks"][0]
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=a)
+    s = services.save_skid(a, shop["job"], "P-1-1-J-100 x10", shop["admin"])
+    at, *_ = _labels_tab(shop)
+    at.text_input(key="lbl_scan").set_value(s["code"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "step L Laser" in _html(at)

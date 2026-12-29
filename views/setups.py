@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from merp import audit, auth, catalog, db, live, services, ui, util
+from merp import steps as steps_mod
 from merp.shop_layout_ui import shop_layout_area
 
 user = auth.current_user()
@@ -14,7 +15,7 @@ if user["role"] not in ui.SETUP_AREAS:
 st.title("Setups")
 st.caption("Add and change employees, departments, materials and the shop layout. Jobs, tasks and assignments are on the Jobs & tasks page.")
 
-AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Shop layout": "map"}
+AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Steps": "pin", "Shop layout": "map"}
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
@@ -264,4 +265,47 @@ def materials_area():
                 st.rerun()
 
 
-{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area, "Shop layout": shop_layout_area}[area]()
+# =============================================================================== Steps
+def steps_area():
+    st.caption("The manufacturing steps, one letter each. In a scope's tree each part, sub-assembly and assembly gets the steps it goes through, in order, and a "
+               "task has one step. The label made at a task prints its letter big. A step is never deleted, only switched off.")
+    sdf = steps_mod.steps_df(active_only=False)
+
+    @st.dialog("Add a step")
+    def add_dialog():
+        with st.form("add_step"):
+            letter = st.text_input("Letter", max_chars=1, help="One letter, A to Z. It cannot be changed later.")
+            name = st.text_input("Name", placeholder="Quality check")
+            if st.form_submit_button("Add step", type="primary"):
+                try:
+                    if letter.strip().upper() in sdf["letter"].tolist():
+                        raise ValueError(f"The letter {letter.strip().upper()} is already a step.")
+                    steps_mod.save_step(letter, name)
+                except ValueError as ex:
+                    st.error(str(ex))
+                else:
+                    ui.open_item("su_step", ord(letter.strip().upper()))
+                    live.release()
+                    st.rerun()
+
+    step_id, mode = ui.master_detail(
+        "su_step", sdf.assign(state=sdf["active"].map(yes_no)), sdf["letter"].map(ord),                # (lists open a row by a number: the number of the letter)
+        [ui.Col("Letter", "letter", width=".5fr"), ui.Col("Name", "name", width="2fr"), ui.Col("Status", "state", width=".7fr")],
+        actions={"add": ("Add step", lambda: ui.show_dialog(add_dialog))},
+        empty=("No steps yet", "Use Add step to create the first one."), back="All steps")
+    if step_id is not None:
+        step_id = chr(int(step_id))
+        row = sdf.set_index("letter").loc[step_id]
+        ui.detail_header("su_step", f"{step_id} · {row['name']}")
+        with st.form(f"edit_step_{step_id}"):
+            name = st.text_input("Name", row["name"])
+            active = st.checkbox("Active", bool(row["active"]), help="A switched-off step cannot be added to a part's route or a task any more; what already has it keeps it.")
+            if st.form_submit_button("Save changes", type="primary"):
+                try:
+                    steps_mod.save_step(step_id, name, active)
+                    st.rerun()
+                except ValueError as ex:
+                    st.error(str(ex))
+
+
+{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area, "Steps": steps_area, "Shop layout": shop_layout_area}[area]()

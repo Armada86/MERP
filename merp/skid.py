@@ -45,7 +45,7 @@ def over_counted(conn, task_id: int | None) -> list[str]:
         FROM (SELECT si.item_id, SUM(si.qty)::int AS carried FROM skid_items si JOIN skids s ON s.id = si.skid_id
               WHERE s.task_id = :t AND s.voided_at IS NULL GROUP BY si.item_id) l
         JOIN scope_items i ON i.id = l.item_id JOIN scopes sc ON sc.id = i.scope_id JOIN jobs j ON j.id = sc.job_id
-        LEFT JOIN LATERAL (SELECT COALESCE(SUM(qty), 0)::int AS made FROM item_movements WHERE task_id = :t AND item_id = l.item_id AND kind = 'made') m ON TRUE
+        LEFT JOIN LATERAL (SELECT COALESCE(SUM(qty), 0)::int AS made FROM item_movements WHERE task_id = :t AND item_id = l.item_id AND kind IN ('made', 'step')) m ON TRUE
         WHERE l.carried > m.made ORDER BY 1"""), {"t": task_id}).all()
     return [f"{r[0]} (labels carry {r[1]}, counted {r[2]})" for r in rows]
 
@@ -68,13 +68,15 @@ def lines(conn, skid_id: int) -> tuple[list[dict], list[str]]:
     return [{"item_id": i, "code": codes[i], "qty": q} for i, q in sorted(linked.items(), key=lambda kv: codes[kv[0]])], unlinked
 
 
-def _take(conn, skid_task: int | None, item_id: int, qty: int) -> int:
-    """How many of the label's pieces can be taken back: not more than the task counted as made (not more than exists, if the task is gone)."""
-    if skid_task is not None:
-        net = items.net(conn, skid_task, item_id, "made")
-    else:
-        net = int(conn.execute(text("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE item_id = :i AND kind = 'made'"), {"i": item_id}).scalar())
-    return max(0, min(qty, net))
+def _take(conn, skid_task: int | None, item_id: int, qty: int) -> tuple[int, int]:
+    """(how many of the label's pieces can be taken back, how many of those are in stock): not more than the task counted as made (not more than exists,
+    if the task is gone). Pieces counted before the last step of the item's route are not in stock yet, so taking them back does not change the stock."""
+    rows = {k: (items.net(conn, skid_task, item_id, k) if skid_task is not None else
+                int(conn.execute(text("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE item_id = :i AND kind = :k"), {"i": item_id, "k": k}).scalar()))
+            for k in ("made", "step")}
+    made, step = max(0, rows["made"]), max(0, rows["step"])
+    take = max(0, min(qty, made + step))
+    return take, min(take, made)
 
 
 def preview(skid_id: int) -> dict | None:
@@ -86,9 +88,9 @@ def preview(skid_id: int) -> dict | None:
         ls, unlinked = lines(conn, skid_id)
         rows = []
         for ln in ls:
-            take = _take(conn, s[1], ln["item_id"], ln["qty"])
+            take, in_stock = _take(conn, s[1], ln["item_id"], ln["qty"])
             stock = items.available(conn, ln["item_id"])
-            rows.append({"item_id": ln["item_id"], "code": ln["code"], "on_label": ln["qty"], "taken_back": take, "stock": stock, "stock_after": stock - take})
+            rows.append({"item_id": ln["item_id"], "code": ln["code"], "on_label": ln["qty"], "taken_back": take, "stock": stock, "stock_after": stock - in_stock})
     return {"code": s[0], "voided": s[2] is not None, "parts": pd.DataFrame(rows, columns=["item_id", "code", "on_label", "taken_back", "stock", "stock_after"]),
             "unlinked": unlinked}
 
@@ -113,10 +115,8 @@ def void(skid_id: int, by: int | None, parts: str = "take_back", reason: str = "
         if parts == "take_back":
             ls, _ = lines(conn, skid_id)
             for ln in ls:
-                q = _take(conn, s[0], ln["item_id"], ln["qty"])
+                q, _ = items.retract(conn, s[0], ln["item_id"], ln["qty"], f"Label {row[0]} voided: parts taken back" + (f" ({reason})" if reason else ""), by)
                 if q:
-                    conn.execute(text("INSERT INTO item_movements (item_id, task_id, kind, qty, note, created_by) VALUES (:i, :t, 'made', :q, :n, :b)"),
-                                 {"i": ln["item_id"], "t": s[0], "q": -q, "n": f"Label {row[0]} voided: parts taken back" + (f" ({reason})" if reason else ""), "b": by})
                     taken.append(f"{ln['code']} x{q}")
         audit.record("skid.void", "skid", skid_id, {"label": row[0], "parts": "taken back" if parts == "take_back" else "kept", "taken_back": taken, "reason": reason or None}, conn=conn)
     return True

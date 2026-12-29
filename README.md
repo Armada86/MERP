@@ -32,6 +32,20 @@ Unlike NestoCAM, nobody registers on their own in MERP: the sign-in page has no 
 Sign-in records the last sign-in and locks an account after wrong passwords (see *Sign-in and sessions*). New columns on `employees` (`must_change`,
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
 
+## Manufacturing steps (J, L, B, R, M, F, T, P, W, N)
+Every part, sub-assembly and assembly goes through steps, and each step is a letter. They start as **J** water jet, **L** laser, **B** beam cut (plasma), **R** router, **M** machining, **F** finishing, **T** patina,
+**P** painting, **W** welding, **N** fitting. The list is in **Setups > Steps** (table `process_steps`, migration 010): an administrator can add a step (one letter) and rename or switch one off; a step is never deleted.
+- **The route of an item:** in a scope's tree (**Edit tree**), every line has the step letters under it. **Click the letters in the order of the work**: L then M means laser first, then machining. A chosen letter shows its
+  place (L¹ M²); clicking it again takes it out and the others keep their order. The table view shows the route as chips (*L M F*) and, once work is counted, the pieces counted at each step (green when a step reached what is needed).
+  A route cannot change while pieces are counted *through* its steps (take those counts back first). Table `item_steps`.
+- **The step of a task:** the Add task and Edit task boxes have a **Step**; it starts from the department when its name fits (a department called *Laser* suggests **L**). The step shows as a dark letter beside the task name, and cannot change once pieces are counted on the task.
+  A note appears when the task makes an item whose route does not include the task's step.
+- **What counts as made:** a piece counted at a task whose step is in the item's route but **not its last step** is *through its step*, not *made* (ledger kind `step`, with the step stored on the row). Only the last step of the route makes it **made**,
+  so it is only then in stock, in the Made tabs and in the needed-versus-made counts; an item with no route (or a task with no step) counts as made right away, as before. A part routed L then M that the laser task counts 10 of and the machining task counts 9 of is **9 made**, not 19.
+  Finishing, undoing a count, taking back a task's counts, reopening, deleting a task and voiding a label all work on both kinds, and taking back pieces that are still on their route does not change the stock.
+- **The label prints the step:** the skid label has the step letter in a large black box beside the job number (with the step's name under it). The Print barcode dialog has a **Step** box that starts as the task's step (it can be changed or cleared); the step is kept with the label
+  (`skids.step`), shown in **Materials > Labels made** and on a reprint. A label without a step prints as before.
+
 ## Barcode label for a skid
 When an operator presses **Mark as done** (My work, or the job page), the page offers **Print barcode** (or *Not now*). A finished task also has a
 **Print barcode** button on its job, so a label can be printed again later. The button opens a dialog:
