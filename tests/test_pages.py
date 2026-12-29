@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from merp import db, items, services
+from merp import db, items, services, util
 from tests import factories as f
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -700,3 +700,55 @@ def test_a_finished_task_with_no_counts_and_no_label_is_reopened_with_the_plain_
     assert not at.exception, [e.value for e in at.exception]
     assert not [r for r in at.radio if r.key and r.key.startswith(f"ro_{a}_")]            # no choices to make
     assert any(b.label == "Yes, reopen the task" for b in at.button)
+
+
+# ---------------------------------------------------------------- deleting a task and voiding one label ask what happens to the parts
+def test_deleting_a_task_that_counted_parts_asks_and_can_void_its_labels_and_take_the_parts_back(shop):
+    a = shop["tasks"][0]
+    p1 = shop["items"]["p1"]
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty) VALUES (:i, :t, 'made', 10)", i=p1, t=a)
+    s1 = services.save_skid(a, shop["job"], "P-1-1-J-100 x6", shop["admin"])
+    s2 = services.save_skid(a, shop["job"], "P-1-1-J-100 x4", shop["admin"])
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"danger-deltask-{a}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.radio(key=f"rd_{a}_parts").value == "take_back" and at.radio(key=f"rd_{a}_labels").value == "void"       # deleting undoes what it made
+    at.button(key=f"rd_{a}_go").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert db.scalar("SELECT COUNT(*) FROM tasks WHERE id = :t", t=a) == 0
+    assert db.scalar("SELECT COUNT(*) FROM skids WHERE voided_at IS NOT NULL AND id = ANY(:i)", i=[int(s1["id"]), int(s2["id"])]) == 2
+    assert int(db.scalar("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE item_id = :i AND kind = 'made'", i=p1)) == 0
+
+
+def test_a_label_can_be_voided_from_labels_made_and_takes_back_only_its_parts(shop):
+    a = shop["tasks"][0]
+    p1 = shop["items"]["p1"]
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty) VALUES (:i, :t, 'made', 10)", i=p1, t=a)
+    s1 = services.save_skid(a, shop["job"], "P-1-1-J-100 x6", shop["admin"])
+    s2 = services.save_skid(a, shop["job"], "P-1-1-J-100 x4", shop["admin"])
+    at = signed_in("views/materials.py", shop["admin"]).run()
+    at.segmented_control(key="mat_kind_w").set_value("labels").run()
+    at.text_input(key="lbl_scan").set_value(s1["code"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("tied to" in c.value for c in at.caption) and util.task_code(a) in _html(at)
+    at.button(key=f"mlabel_void_{s1['id']}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.radio(key=f"vl_{s1['id']}_parts").value == "take_back"
+    at.text_input(key=f"vl_{s1['id']}_reason").set_value("wrong sheet")
+    at.button(key=f"vl_{s1['id']}_go").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert db.scalar("SELECT voided_at IS NOT NULL FROM skids WHERE id = :i", i=int(s1["id"])) and db.scalar("SELECT voided_at IS NULL FROM skids WHERE id = :i", i=int(s2["id"]))
+    assert int(db.scalar("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE item_id = :i AND kind = 'made'", i=p1)) == 4
+
+
+def test_the_task_serial_is_shown_on_the_job_page_and_in_my_work(shop):
+    a = shop["tasks"][0]
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert util.task_code(a) in _html(at)
+    op = signed_in("views/my_tasks.py", shop["operator"], token="tok-op").run()
+    assert not op.exception, [e.value for e in op.exception]
+    assert util.task_code(shop["tasks"][1]) in _html(op)

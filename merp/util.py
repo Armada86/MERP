@@ -23,6 +23,11 @@ def local(ts) -> pd.Timestamp | None:
     return ts.tz_convert(SHOP_TZ)
 
 
+def task_code(task_id) -> str:
+    """The serial number of a task, TK000123: automatic (it is the task's own number), the same wherever the task is shown and on its labels."""
+    return f"TK{int(task_id):06d}"
+
+
 def nn(value):
     """Normalise pandas missing values (None / NaN / NaT / pd.NA) to None."""
     return None if pd.isna(value) else value

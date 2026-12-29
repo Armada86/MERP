@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import text
 
-from . import audit, db, items, notifications, util
+from . import audit, db, items, notifications, skid, util
 
 TASK_STATUSES = ["pending", "in_progress", "paused", "blocked", "completed"]
 
@@ -253,17 +253,28 @@ def delete_scope(scope_id: int) -> None:
         conn.execute(text("DELETE FROM scopes WHERE id = :s"), {"s": scope_id})
 
 
-def delete_task(task_id: int, by: int | None = None) -> None:
-    """Delete a task. The material it used, or took from a lot, goes back into stock (and the ledger says so)."""
+def delete_task(task_id: int, by: int | None = None, parts: str = "keep", labels: str = "keep", reason: str = "") -> None:
+    """Delete a task. The material it used, or took from a lot, goes back into stock (and the ledger says so).
+    parts: 'keep' leaves the pieces it counted in stock (they stay, no longer tied to a task); 'take_back' cancels every count of the task first.
+    labels: 'keep' leaves its skid labels valid; 'void' marks them voided (they stay in the list). reason is kept with the voided labels."""
+    if parts not in ("keep", "take_back") or labels not in ("keep", "void"):
+        raise ValueError("Choose to keep or take back the parts, and to keep or void the labels.")
+    reason = " ".join((reason or "").split())[:300]
     with db.get_engine().begin() as conn:
-        info = conn.execute(text("SELECT t.name, t.status, j.job_number FROM tasks t JOIN jobs j ON j.id = t.job_id WHERE t.id = :t"),
+        info = conn.execute(text("SELECT t.name, t.status, j.job_number FROM tasks t JOIN jobs j ON j.id = t.job_id WHERE t.id = :t FOR UPDATE OF t"),
                             {"t": task_id}).first()
         restored = _restore_task_stock(conn, [task_id], "Task deleted", by) if info else 0
+        taken = items.take_back_task(conn, task_id, by, "Task deleted: counts taken back" + (f" ({reason})" if reason else "")) if info and parts == "take_back" else []
+        voided = [r[0] for r in conn.execute(text("UPDATE skids SET voided_at = now(), voided_by = :b, void_reason = :r WHERE task_id = :t AND voided_at IS NULL "
+                                                  "RETURNING code"), {"t": task_id, "b": by, "r": reason or None})] if info and labels == "void" else []
         job_id = conn.execute(text("DELETE FROM tasks WHERE id = :t RETURNING job_id"),
                               {"t": task_id}).scalar()
         if job_id:
             refresh_job_status(conn, job_id)
-            audit.record("task.delete", "task", task_id, {"task": info[0], "job": info[2], "status": info[1], "materials_returned_to_stock": restored}, conn=conn)
+            audit.record("task.delete", "task", task_id, {"task": info[0], "serial": util.task_code(task_id), "job": info[2], "status": info[1],
+                                                          "materials_returned_to_stock": restored, "parts": "taken back" if parts == "take_back" else "kept",
+                                                          "counts_taken_back": len(taken), "labels": "voided" if labels == "void" else "kept",
+                                                          "labels_voided": sorted(voided), "reason": reason or None}, conn=conn)
 
 
 def delete_job(job_id: int, by: int | None = None) -> None:
@@ -816,7 +827,7 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
 def label_info(task_id: int) -> dict | None:
     """What goes on the label of a task by default: job number, project, scope (if any), task, department, who finished it and when."""
     r = db.df("""
-        SELECT t.id AS task_id, j.id AS job_id, j.job_number, p.name AS project, c.name AS customer, t.name AS task,
+        SELECT t.id AS task_id, 'TK' || lpad(t.id::text, 6, '0') AS task_code, j.id AS job_id, j.job_number, p.name AS project, c.name AS customer, t.name AS task,
                d.name AS department, e.full_name AS finished_by, t.completed_at, sc.number || ' · ' || sc.title AS scope, sc.number AS scope_number
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
         LEFT JOIN scopes sc ON sc.id = t.scope_id
@@ -838,14 +849,20 @@ def skids_for_task(task_id: int) -> list[dict]:
 
 
 def save_skid(task_id: int, job_id: int, part_numbers: str, by: int, skid_id: int | None = None) -> dict:
-    """The skid a label is for: a new one (gets its code, SK000123) or an existing one whose part numbers are updated (a reprint)."""
-    if skid_id is not None:
-        db.run("UPDATE skids SET part_numbers = :p WHERE id = :i", p=part_numbers, i=skid_id)
-        return db.df("SELECT id, code FROM skids WHERE id = :i", i=skid_id).iloc[0].to_dict()
+    """The skid a label is for: a new one (gets its code, SK000123) or an existing one whose part numbers are updated (a reprint). The lines that name
+    a part of the job with a quantity are linked to that part, so voiding the label can take them back. The result also says which lines could not be
+    linked ('unlinked') and which parts the task's labels now carry more of than it counted ('over')."""
     with db.get_engine().begin() as conn:                                    # (db.df only reads: it would not keep the new row)
-        row = conn.execute(text("""
-            WITH n AS (SELECT nextval(pg_get_serial_sequence('skids', 'id')) AS id)
-            INSERT INTO skids (id, code, job_id, task_id, part_numbers, created_by)
-            SELECT id, 'SK' || lpad(id::text, 6, '0'), :j, :t, :p, :u FROM n RETURNING id, code"""),
-            {"j": job_id, "t": task_id, "p": part_numbers, "u": by}).mappings().first()
-    return dict(row)
+        if skid_id is not None:
+            row = conn.execute(text("UPDATE skids SET part_numbers = :p WHERE id = :i AND voided_at IS NULL RETURNING id, code"), {"p": part_numbers, "i": skid_id}).mappings().first()
+            if row is None:
+                raise ValueError("This label was voided and cannot be printed again.")
+        else:
+            row = conn.execute(text("""
+                WITH n AS (SELECT nextval(pg_get_serial_sequence('skids', 'id')) AS id)
+                INSERT INTO skids (id, code, job_id, task_id, part_numbers, created_by)
+                SELECT id, 'SK' || lpad(id::text, 6, '0'), :j, :t, :p, :u FROM n RETURNING id, code"""),
+                {"j": job_id, "t": task_id, "p": part_numbers, "u": by}).mappings().first()
+        _, unlinked = skid.sync(conn, int(row["id"]), task_id, job_id, part_numbers)
+        over = skid.over_counted(conn, task_id)
+    return dict(row) | {"unlinked": unlinked, "over": over}

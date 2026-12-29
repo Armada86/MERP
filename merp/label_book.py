@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from merp import db, labels, lots_ui, services, ui, util
+from merp import auth, db, labels, lots_ui, reopen_ui, services, skid, ui, util
 
 _SPLIT = re.compile(r"^(SK|LT)?(\d+)$")
 
@@ -19,7 +19,8 @@ def labels_df() -> pd.DataFrame:
     """Every label, newest first. id is the skid's id, or minus the lot's id (the two tables count separately)."""
     return db.df("""
         SELECT * FROM (
-            SELECT s.id::bigint AS id, s.code, 'skid' AS kind, j.job_number AS title, COALESCE(p.name, '') AS sub, COALESCE(t.name, '') AS what,
+            SELECT s.id::bigint AS id, s.code, 'skid' AS kind, j.job_number AS title, COALESCE(p.name, '') AS sub,
+                   CASE WHEN t.id IS NULL THEN '' ELSE 'TK' || lpad(t.id::text, 6, '0') || ' · ' || t.name END AS what,
                    s.part_numbers AS detail, s.created_at AS at, COALESCE(e.full_name, '') AS who, (s.voided_at IS NOT NULL) AS voided
             FROM skids s JOIN jobs j ON j.id = s.job_id LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN tasks t ON t.id = s.task_id
                  LEFT JOIN employees e ON e.id = s.created_by
@@ -58,7 +59,8 @@ def find(text: str) -> tuple[int | None, str]:
 def skid_fields(skid_id: int) -> dict | None:
     """What the label of a skid shows, from what is stored (the person who finished the task; the date it was made)."""
     r = db.df_fresh("""
-        SELECT s.id, s.code, s.part_numbers, s.created_at, j.id AS job_id, j.job_number, p.name AS project, t.name AS task, d.name AS department,
+        SELECT s.id, s.code, s.part_numbers, s.created_at, j.id AS job_id, j.job_number, p.name AS project, t.name AS task,
+               CASE WHEN t.id IS NULL THEN NULL ELSE 'TK' || lpad(t.id::text, 6, '0') END AS task_code, d.name AS department,
                sc.number || ' · ' || sc.title AS scope, COALESCE(ce.full_name, e.full_name) AS finished_by,
                s.voided_at, s.void_reason, ve.full_name AS voided_by
         FROM skids s JOIN jobs j ON j.id = s.job_id LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN tasks t ON t.id = s.task_id
@@ -134,7 +136,7 @@ def _skid_detail(skid_id: int) -> None:
         return
     t = labels.parts_summary(d["part_numbers"])
     ui.detail_header("mlabel", d["code"], f'Skid label · job {d["job_number"]}{" · " + d["project"] if d.get("project") else ""}'
-                     f'{" · " + d["task"] if d.get("task") else ""}')
+                     f'{" · " + d["task_code"] + " " + d["task"] if d.get("task") else ""}')
     a, b, c = st.columns(3)
     a.metric("Total pieces", "-" if t["pieces"] is None else t["pieces"], help="The quantities of the part numbers on the label added up.")
     b.metric("Part numbers", t["count"])
@@ -142,16 +144,28 @@ def _skid_detail(skid_id: int) -> None:
     if d.get("voided_at"):
         st.error(f'This label was voided on {util.local(d["voided_at"]).strftime("%Y-%m-%d %H:%M")}'
                  f'{" by " + d["voided_by"] if d.get("voided_by") else ""}{": " + d["void_reason"] if d.get("void_reason") else ""}. '
-                 "Do not use it: the task was reopened and its labels were voided.")
+                 "Do not use it: it was voided, so it must not be used or scanned as parts.")
     if st.button(f"Open job {d['job_number']}", key=f"mlabel_job_{skid_id}", icon=":material/open_in_new:"):
         ui.open_item("job", int(d["job_id"]))
         st.switch_page("views/jobs.py")
-    rows = labels.parse_parts(d["part_numbers"])
-    if rows:
+    with db.get_engine().connect() as conn:
+        linked, unlinked = skid.lines(conn, skid_id)
+    if linked:
+        st.caption(f"Parts on this label, tied to {d['task_code'] or 'their task'}" + (f" ({d['task']})" if d.get("task") else "") + ": voiding the label takes these back.")
+        st.dataframe(pd.DataFrame({"Part": [x["code"] for x in linked], "Pieces on this label": [x["qty"] for x in linked]}), hide_index=True, width="stretch")
+    rows = [(c, q) for c, q in labels.parse_parts(d["part_numbers"]) if c in unlinked]
+    if rows or (not linked and d["part_numbers"].strip()):
+        rows = rows or labels.parse_parts(d["part_numbers"])
+        st.caption("Printed on the label but not tied to a counted part (no quantity, or not a part of this job):")
         st.dataframe(pd.DataFrame({"Part number": [c for c, _ in rows], "Pieces": [q for _, q in rows]}), hide_index=True, width="stretch")
+    user = auth.current_user()
+    if user and user["role"] == "admin" and not d.get("voided_at"):
+        if st.button("Void this label", key=f"mlabel_void_{skid_id}", icon=":material/block:",
+                     help="Takes the label out of use and, if you choose, takes back the parts that were made with it."):
+            reopen_ui.open_void_label(skid_id, user["id"])
     size, copies = _size_and_copies()
     f = {"job_number": d["job_number"], "project": d.get("project") or "", "scope": d.get("scope") or "", "task": d.get("task") or "",
-         "department": d.get("department") or "", "finished_by": d.get("finished_by") or "", "parts": d["part_numbers"],
+         "task_code": d.get("task_code") or "", "department": d.get("department") or "", "finished_by": d.get("finished_by") or "", "parts": d["part_numbers"],
          "date": util.local(d["created_at"]).strftime("%Y-%m-%d"), "void": bool(d.get("voided_at"))}
     html, height = labels.label_html(d["code"], f, size, copies)
     components.html(html, height=height)

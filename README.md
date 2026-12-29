@@ -51,6 +51,16 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
   *3* when only one label has that number; the box is emptied for the next scan). An unknown number says so. The list's search box also finds a job, a part number, a task or a supplier. An opened skid shows the total, its part numbers with their pieces, **Open job**,
   and **the label itself**, ready to print again (size and copies); an opened lot shows what was received and what is left, **Open material**, and its label. A skid's label is shown from what was saved with the skid (the part numbers it was printed with); a
   skid label printed before the full codes keeps its short part numbers.
+- **Task serial number:** every task has an automatic serial number, **TK000123** (it is the task's own number, never reused, the same everywhere). It is shown next to the task name on the job page, the tree and My work, in the reopen / delete
+  dialogs, in Labels made and in the audit log. On the label the **TASK** line is the serial number and the task's name is on its own **TASK NAME** line (a label saved before this still shows only the name).
+- **A task can make several labels, and each label carries its own parts.** The part numbers box of the label takes the part and its quantity, one per line (*P001-01-24-003 x6*): one label can hold P01-P03 and another P04-P06 of the same task, or the same part split
+  over two skids. Every line that names a part of the job (by its full code, or by the short part number inside the task's own scope) and has a quantity is **linked** to that part (table `skid_items`, migration 009; a reprint replaces the links). A line that
+  is not linked (no quantity, or not a part of this job) stays printed text and the dialog says so. If the labels of a task carry more of a part than the task counted as made, the dialog warns. Labels made before links existed are read from their text when needed.
+- **Void a label (Materials > Labels made, administrators):** open the label and press **Void this label**. The dialog lists the parts on it (what the label carries, what would be taken back, the stock now and after) and asks: **take these parts back** (default) or
+  keep the parts and void only the label. Taking back writes cancelling rows in `item_movements` (the history stays) for exactly the pieces on that label, never more than the task counted, so the **other labels of the task and their parts are untouched**. A voided
+  label stays in the list (the barcode may be on a skid) marked **Voided**; it is not offered for printing again and a second void does nothing. Pieces that a later task already used are not refused: stock may go below zero and the dialog says so.
+- **Deleting a task asks too:** if the task counted parts or made labels, **Delete task** asks what happens to them, with *take the parts back* and *void all its labels* chosen by default (each can be changed, and a reason is kept). A task that counted nothing and made no label is
+  deleted with the plain question as before. Reopening a task asks the same (see *Reopen task*), and all the choices are written to the audit log (`task.reopen`, `task.delete`, `skid.void`).
 - Not built yet: scanning the raw material from this tab into a task, and scanning a skid into a location on the shop layout.
 
 ## Overview: the four blocks

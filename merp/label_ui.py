@@ -48,13 +48,15 @@ def _dialog(task_id: int) -> None:
         f = {"job_number": a.text_input("Job number", info["job_number"] or "", key=k("job"), max_chars=40),
              "department": b.text_input("Department", info["department"] or "", key=k("dept"), max_chars=60),
              "project": a.text_input("Project name", info["project"] or "", key=k("project"), max_chars=80),
-             "task": b.text_input("Task", info["task"] or "", key=k("task"), max_chars=80)}
+             "task": b.text_input("Task name", info["task"] or "", key=k("task"), max_chars=80)}
+        f["task_code"] = info["task_code"]                                  # the serial number of the task: automatic, printed on the TASK line
+        st.caption(f"Task number {info['task_code']} (automatic). A task can make several labels, each with its own part numbers.")
         if info.get("scope"):                      # only tasks that belong to a scope; it is printed on the label as SCOPE
             f["scope"] = st.text_input("Scope", info["scope"], key=k("scope"), max_chars=80)
         f["finished_by"] = st.text_input("Finished by", info["finished_by"] or user["full_name"], key=k("by"), max_chars=60)
-        f["parts"] = st.text_area("Part numbers", key=k("parts"), height=90, max_chars=600,
+        f["parts"] = st.text_area("Part numbers on this label", key=k("parts"), height=90, max_chars=600,
                                   value=skids[0]["part_numbers"] if skids else (info.get("parts") or ""),
-                                  help="One per line (or separated by commas). They are printed on the label and kept with the skid.")
+                                  help="One per line, with the quantity: P001-01-24-003 x10. They are printed on the label and kept with it: voiding the label takes these parts back.")
         a, b = st.columns([2, 1])
         size = a.selectbox("Label size", list(labels.SIZES), key="label_size", help="Set the same paper size in the print window.")
         copies = b.number_input("Copies", 1, 20, 1, key=k("copies"))
@@ -72,6 +74,11 @@ def _dialog(task_id: int) -> None:
             f["date"] = util.today().strftime("%Y-%m-%d")
             html, height = labels.label_html(made["code"], f, size, int(copies))
             st.success(f"Skid {made['code']}: the label is ready. Press Print below the label.")
+            if made.get("unlinked"):
+                st.warning("Not linked to a part of this job (it has no quantity, or the part number is not in the scope): " + ", ".join(made["unlinked"])
+                           + ". Voiding this label will not take these back.")
+            if made.get("over"):
+                st.warning("The labels of this task carry more than was counted as made: " + "; ".join(made["over"]) + ".")
             components.html(html, height=height)
             st.caption("If you change a box on the left, press Make the label again to update it.")
         else:
