@@ -158,6 +158,7 @@ The shop works with four levels: **raw material, parts, sub-assemblies, assembli
     its other parents) and **Delete** (refused while the item is in a recipe or a task, and the message says where; what was inside it stays at the top).
   - Under the tree a line adds it all up: **This scope needs in total: N pieces of parts (K part numbers) · sub-assemblies · assemblies** (the *Needed* quantities, so a part that goes into several places is counted in all of them).
     Press **Save changes** (or **Discard changes**), both at the top of the list, to go back to the table with the progress columns (Planned, Made, Available).
+- **The buttons are on top and at the bottom:** **Edit tree** and **Paste a list** are at the top of the opened list as well as under it, so a long list needs no scrolling (while editing, **Paste a list** sits beside **Save changes** and **Discard changes**).
 - **Pasting a list:** **Paste a list** (next to *Edit tree*) opens the older dialog for many items at once (each Add is saved at once; **Done** closes it).
   - **Step by step:** choose **Add under** (*Top of the tree*, or an assembly, or a sub-assembly), what you are adding, optionally pick **items already in the scope** (with how many go into one of the parent), and type new ones one per line:
     *part number, quantity, description* (description optional; commas, semicolons or tabs, so a list from Excel can be pasted).
