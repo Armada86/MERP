@@ -257,9 +257,13 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 [class*="st-key-tstep-"] button { min-height: 1.9rem; padding: 0; font-weight: 700; }
 [class*="st-key-tstep-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .25rem !important; }
 [class*="st-key-tstep-"] [data-testid="stColumn"] { min-width: 0 !important; }
-[class*="st-key-tstep-"][class*="_dirty"] { background: rgba(224, 168, 0, .13); border-left: 3px solid #e0a800; border-radius: .25rem; padding-left: .25rem; }
-[class*="st-key-tstep-"] [data-testid="stCheckbox"] label { align-items: center; gap: .35rem; }
-[class*="st-key-tstep-"] label p { font-size: .72rem; font-weight: 700; letter-spacing: .05em; color: var(--muted); text-transform: uppercase; }
+[class*="st-key-sname-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .25rem !important; }
+[class*="st-key-sname-"] [data-testid="stColumn"] { min-width: 0 !important; }
+[class*="st-key-sname-"] [data-testid="stColumn"]:first-child { flex: 0 0 2.3rem !important; width: 2.3rem !important; }
+[class*="st-key-sname-"] button { min-height: 1.9rem; padding: 0; font-weight: 700; }
+[class*="st-key-sname-"][class*="_dirty"] { background: rgba(224, 168, 0, .13); border-left: 3px solid #e0a800; border-radius: .25rem; padding-left: .25rem; }
+.tri .rt { font-size: .7rem; font-weight: 700; letter-spacing: .04em; color: var(--navy, #1f4a73); background: rgba(31, 74, 115, .1); border-radius: .25rem; padding: .05rem .35rem; margin-left: .45rem; }
+.tri-meta { font-size: .78rem; color: var(--muted, #5b6770); margin-left: .5rem; }
 .tri-steps { font-size: .72rem; font-weight: 700; letter-spacing: .05em; color: var(--muted); text-transform: uppercase; }
 .itbl td.steps { white-space: nowrap; }
 .stp { display: inline-block; min-width: 1.6rem; text-align: center; margin-right: .25rem; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; font-weight: 700; font-size: .82rem; color: var(--muted); background: var(--sheet); }
