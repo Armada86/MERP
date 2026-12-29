@@ -44,7 +44,14 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
 - The *Skid* box prints the same skid again (the barcode does not change) or makes the label of another skid from the same task. A skid belongs to one job.
 - The employee who finished a task is now stored with the task (`tasks.completed_by`; tasks finished before have none, the label then shows the person
   who prints it). The barcode is made by `merp/barcode.py` (library `python-barcode`), the label is `merp/labels.py`, the dialog `merp/label_ui.py`.
-- Not built yet: scanning the raw material, scanning a skid into a location on the shop layout, and searching for a skid.
+- **Total at the bottom:** under the part numbers the label prints **TOTAL, the pieces added up, and how many part numbers** (*100 pcs · 12 part numbers*; each line's quantity is the number after the *x*). If a line has no quantity, only the number of
+  part numbers is printed (a total of only some of them would mislead). A long list is set in smaller text, by the label itself, until all of it fits above the total (the same on every copy).
+- **Labels made (Materials):** every label that was made, skid labels (SK...) and the labels of received material (LT...), is in **Materials > Labels made**, newest first, with the job and project (or material and supplier), the task or delivery note,
+  the contents (*100 pcs · 12 part numbers*, or *12 sheet*), when and by whom. **Scan or type a label number** at the top opens the label: a keyboard-style scanner types the number and presses Enter; typing works the same (*SK000003*, *sk3*, or a plain
+  *3* when only one label has that number; the box is emptied for the next scan). An unknown number says so. The list's search box also finds a job, a part number, a task or a supplier. An opened skid shows the total, its part numbers with their pieces, **Open job**,
+  and **the label itself**, ready to print again (size and copies); an opened lot shows what was received and what is left, **Open material**, and its label. A skid's label is shown from what was saved with the skid (the part numbers it was printed with); a
+  skid label printed before the full codes keeps its short part numbers.
+- Not built yet: scanning the raw material from this tab into a task, and scanning a skid into a location on the shop layout.
 
 ## Overview: the four blocks
 The four blocks at the top of the Overview are links: **Not started** opens Jobs & tasks, **In progress** scrolls to *In progress*, **Late tasks**

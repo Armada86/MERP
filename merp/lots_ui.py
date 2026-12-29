@@ -19,6 +19,11 @@ def _label(lot_id: int, size: str, copies: int, key: str) -> None:
     components.html(html, height=height)
 
 
+def show_label(lot_id: int, size: str, copies: int) -> None:
+    """The label of a lot, with its Print button (used by the Labels made tab)."""
+    _label(lot_id, size, copies, "book")
+
+
 def open_receive(material_id: int | None = None) -> None:
     for k in [k for k in st.session_state if str(k).startswith("rcv_")]:
         del st.session_state[k]
