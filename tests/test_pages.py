@@ -970,3 +970,20 @@ def test_the_steps_editor_is_one_fragment_so_a_click_needs_no_database_read(shop
     src = inspect.getsource(items_ui._steps_editor)
     assert "db." not in src and "steps.steps_df" not in src and "steps.routes" not in src and "steps.locked" not in src
     assert items_ui._steps_editor.__class__.__name__ != "function" or hasattr(items_ui._steps_editor, "__wrapped__")   # (decorated with st.fragment)
+
+
+def test_making_a_label_keeps_the_live_refresh_paused_so_the_dialog_does_not_close_by_itself(shop):
+    """The label shows inside the Print barcode dialog. A refresh of the page (made when the label's own save changed the data) would close it a few
+    seconds after the button was pressed, so the hold on refreshing has to be in force after Make the label, not released."""
+    import time
+    a = shop["tasks"][0]
+    db.run("UPDATE tasks SET status = 'completed', completed_at = now() WHERE id = :t", t=a)
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"jlbl_{a}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.button(key=f"lb_{a}_make").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("label is ready" in s.value for s in at.success)                       # the label was made, in the dialog
+    assert at.session_state["_hold_until"] > time.time() + 60                         # and refreshing stays paused while it is on screen

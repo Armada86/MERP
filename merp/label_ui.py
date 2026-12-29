@@ -75,7 +75,7 @@ def _dialog(task_id: int) -> None:
         if st.button("Make the label", type="primary", icon=":material/qr_code_2:", width="stretch", key=k("make")):
             ss[k("made")] = made = services.save_skid(task_id, int(info["job_id"]), f["parts"].strip(), user["id"], skid_id, f["step"])
             ss[k("skid_pending")] = int(made["id"])
-            live.release()
+            live.hold(600)          # the label is shown in this dialog: a background refresh must not close it
             st.rerun(scope="fragment")
     with right:
         made = ss.get(k("made"))

@@ -61,7 +61,7 @@ def _receive_dialog() -> None:
                          disabled=mid is None or qty <= 0):
                 try:
                     ss["rcv_made"] = services.receive_lot(int(mid), float(qty), supplier, ref, note, user["id"])["id"]
-                    live.release()
+                    live.hold(600)          # the label is shown in this dialog: a background refresh must not close it
                     st.rerun(scope="fragment")
                 except ValueError as ex:
                     st.error(str(ex))
