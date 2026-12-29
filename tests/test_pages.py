@@ -921,3 +921,19 @@ def test_a_label_made_at_a_task_with_a_step_prints_the_letter_and_the_dialog_off
     at.text_input(key="lbl_scan").set_value(s["code"]).run()
     assert not at.exception, [e.value for e in at.exception]
     assert "step L Laser" in _html(at)
+
+
+def test_edit_tree_and_paste_a_list_are_at_the_top_of_the_list_as_well_as_the_bottom(shop):
+    sc = shop["scope"]
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    keys = [b.key for b in at.button]
+    assert keys.index(f"items-edit-tree-top-{sc}") < keys.index(f"items-edit-tree-{sc}")               # on top, before the table, and again below it
+    assert keys.index(f"items-add-top-{sc}") < keys.index(f"items-add-{sc}")
+    at.button(key=f"items-edit-tree-top-{sc}").click().run()                                           # the top one opens the editor too
+    assert not at.exception, [e.value for e in at.exception]
+    keys = [b.key for b in at.button]
+    assert keys.index(f"items-save-{sc}") < keys.index(f"items-discard-{sc}") < keys.index(f"items-add-top-{sc}") < keys.index(f"items-add-{sc}")   # Paste a list beside Save / Discard
+    assert f"items-edit-tree-top-{sc}" not in keys and f"items-edit-tree-{sc}" not in keys

@@ -403,13 +403,23 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
     prog = items.step_progress(df["id"]) if routes else {}
     names = steps.names() if routes else {}
     with st.expander(f"Parts and assemblies ({len(df)})", expanded=opened, icon=":material/category:", key=f"items-exp-{sid}-{int(editing)}-{int(opened)}"):
-        if editing and not df.empty:                           # Save / Discard at the top of the list
-            top = st.columns([1.3, 1.3, 2.4])
-            top[0].button("Save changes", key=f"items-save-{sid}", icon=":material/check:", type="primary", on_click=_save_changes, args=(sid,), width="stretch",
-                          help="Save the steps you clicked and close the editor.")
-            top[1].button("Discard changes", key=f"items-discard-{sid}", icon=":material/undo:", on_click=_discard_changes, args=(sid,), width="stretch",
-                          help="Forget the steps you clicked since you opened the editor and close it.")
-            st.caption("Step clicks wait here until you press Save changes. Quantities, new items and deletions are saved as you make them.")
+        paste_help = "Add many at once: type or paste lines, or a whole indented tree copied from Excel."
+        if not df.empty:                                       # the buttons are at the top of the list too (and again at the bottom, after a long list)
+            top = st.columns([1.3, 1.3, 1.3, 1.1] if editing else [1.3, 1.3, 2.4])
+            if editing:                                        # Save / Discard
+                top[0].button("Save changes", key=f"items-save-{sid}", icon=":material/check:", type="primary", on_click=_save_changes, args=(sid,), width="stretch",
+                              help="Save the steps you clicked and close the editor.")
+                top[1].button("Discard changes", key=f"items-discard-{sid}", icon=":material/undo:", on_click=_discard_changes, args=(sid,), width="stretch",
+                              help="Forget the steps you clicked since you opened the editor and close it.")
+                paste_col = top[2]
+            else:
+                top[0].button("Edit tree", key=f"items-edit-tree-top-{sid}", icon=":material/edit:", on_click=_open, args=(sid, True), width="stretch",
+                              help="Add and change assemblies, sub-assemblies and parts right in the tree.")
+                paste_col = top[1]
+            if paste_col.button("Paste a list", key=f"items-add-top-{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
+                ui.show_dialog(tree_dialog, sid, name)
+            if editing:
+                st.caption("Step clicks wait here until you press Save changes. Quantities, new items and deletions are saved as you make them.")
         if df.empty and not ss.get(f"ia{sid}"):
             st.caption("Nothing here yet. Start with the assemblies and how many of each this scope needs, then use the plus button on an assembly "
                        "to add its sub-assemblies and parts, and on a sub-assembly to add its parts. The totals are worked out for you.")
@@ -427,8 +437,7 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
         if not editing:
             next(slots).button("Edit tree", key=f"items-edit-tree-{sid}", icon=":material/edit:", on_click=_open, args=(sid, True), width="stretch",
                                help="Add and change assemblies, sub-assemblies and parts right in the tree.")
-        if next(slots).button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", width="stretch",
-                              help="Add many at once: type or paste lines, or a whole indented tree copied from Excel."):
+        if next(slots).button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
             ui.show_dialog(tree_dialog, sid, name)
 
 
