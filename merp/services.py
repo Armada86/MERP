@@ -789,7 +789,7 @@ def label_info(task_id: int) -> dict | None:
     """What goes on the label of a task by default: job number, project, scope (if any), task, department, who finished it and when."""
     r = db.df("""
         SELECT t.id AS task_id, j.id AS job_id, j.job_number, p.name AS project, c.name AS customer, t.name AS task,
-               d.name AS department, e.full_name AS finished_by, t.completed_at, sc.number || ' · ' || sc.title AS scope
+               d.name AS department, e.full_name AS finished_by, t.completed_at, sc.number || ' · ' || sc.title AS scope, sc.number AS scope_number
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
         LEFT JOIN scopes sc ON sc.id = t.scope_id
         LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
@@ -800,7 +800,7 @@ def label_info(task_id: int) -> dict | None:
     info = {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
     tio = items.task_items_df([task_id])                  # the label starts from what the task makes
     made = items.counts_df([task_id]).set_index("item_id")["made"].to_dict()
-    info["parts"] = "\n".join(f"{x.part_number} x{int(made.get(x.item_id) or x.qty)}" for x in tio[tio["role"] == "output"].itertuples())      # what was counted, else the plan
+    info["parts"] = "\n".join(f"{x.code} x{int(made.get(x.item_id) or x.qty)}" for x in tio[tio["role"] == "output"].itertuples())      # what was counted, else the plan; the full code says which scope of which job
     return info
 
 

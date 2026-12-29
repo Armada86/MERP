@@ -164,7 +164,7 @@ def test_the_label_lists_what_was_made_and_falls_back_to_the_plan():
     x = _plant()
     f.start(x["cut"])
     items.record(x["cut"], x["p1"], "made", 7)
-    assert services.label_info(x["cut"])["parts"] == "P1 x7\nP2 x20"                            # P1 as counted, P2 as planned
+    assert services.label_info(x["cut"])["parts"] == "P1-1-J-1 x7\nP2-1-J-1 x20"               # P1 as counted, P2 as planned; each with its scope and job
 
 
 # ---------------------------------------------------------------- what may not be changed once pieces were counted

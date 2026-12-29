@@ -187,7 +187,7 @@ def test_deleting_a_scope_keeps_its_tasks_and_deleting_a_job_removes_everything_
 def test_the_label_starts_from_what_the_task_made():
     x = _frame()
     t = f.task(x["job"], x["dept"], "Laser", scope=x["scope"], outputs={x["p1"]: 6, x["p2"]: 20})
-    assert services.label_info(t)["parts"] == "P001 x6\nP002 x20"
+    assert services.label_info(t)["parts"] == "P001-1-J-1 x6\nP002-1-J-1 x20"
     assert services.label_info(f.task(x["job"], x["dept"], "Nothing"))["parts"] == ""
 
 

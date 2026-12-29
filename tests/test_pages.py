@@ -600,3 +600,36 @@ def test_the_tree_editor_opens_when_an_item_goes_into_two_places_and_its_parts_a
     first.click().run()                                                                      # a plus on a repeated item shows ONE form
     assert not at.exception, [e.value for e in at.exception]
     assert len([t for t in at.text_input if t.key == f"ian{new}"]) == 1
+
+
+# ---------------------------------------------------------------- made parts in the Materials page
+def test_the_materials_page_lists_what_was_made_with_its_full_code_and_opens_its_history(shop):
+    a, b, _c = shop["tasks"]
+    sa = shop["items"]["sa"]
+    items.record(b, sa, "made", 3)                                                       # the running task made 3 of SA-1
+    at = signed_in("views/materials.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    at.segmented_control(key="mat_kind_w").set_value("subassembly").run()
+    assert not at.exception, [e.value for e in at.exception]
+    code = items.full_code("SA-1", db.scalar("SELECT number FROM scopes WHERE id = :s", s=shop["scope"]),
+                           db.scalar("SELECT job_number FROM jobs WHERE id = :j", j=shop["job"]))
+    assert code in _html(at) and "<b>3</b> pcs" in _html(at) and "In stock" in _html(at)           # the code says the part, scope and job
+    at.button(key="mitem_open_0").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any(code in (e.value or "") for e in at.markdown) or code in _html(at)
+    assert [m.value for m in at.metric][:3] == ["3", "3 of 5", "0"]                      # in stock, made of needed, used
+    assert any(df_.value.shape[0] == 1 for df_ in at.dataframe)                          # the history: one count
+
+
+def test_the_kind_switch_shows_how_many_of_each_were_made_and_a_material_opened_elsewhere_goes_back_to_raw(shop):
+    a, b, _c = shop["tasks"]
+    items.record(b, shop["items"]["sa"], "made", 1)
+    at = signed_in("views/materials.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.segmented_control(key="mat_kind_w").options[:4] == ["Stock items", "Made parts (0)", "Made sub-assemblies (1)", "Made assemblies (0)"]
+    at.segmented_control(key="mat_kind_w").set_value("subassembly").run()
+    at.session_state["mat_forced"] = int(shop["steel"])                                   # a material link from the overview or a notification
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["mat_kind"] == "raw"                                         # the material opens, not the list of sub-assemblies
+    assert "Used by tasks" in " ".join(t.label for t in at.tabs)                           # the raw material's own screen is showing

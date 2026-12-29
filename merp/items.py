@@ -61,18 +61,51 @@ def components_of(item_id: int) -> dict[int, int]:
     return {int(r.component_id): int(r.qty_per) for r in d.itertuples()}
 
 
+def full_code(part_number: str, scope_number: str, job_number: str) -> str:
+    """The code that says which scope of which job a part belongs to: P001-01-24-003 (part number, scope number, job number). Part numbers
+    repeat from scope to scope and job to job; this does not. It is worked out when shown (never stored), so it follows a renumbered scope or job."""
+    return "-".join(x for x in (str(part_number or "").strip(), str(scope_number or "").strip(), str(job_number or "").strip()) if x)
+
+
 def task_items_df(task_ids: list[int]) -> pd.DataFrame:
-    """What the tasks make and use, with the item's part number and level."""
+    """What the tasks make and use, with the item's part number, its full code (part-scope-job) and level."""
     return db.df("""
-        SELECT ti.task_id, ti.item_id, ti.role, ti.qty, i.part_number, i.level, i.description
-        FROM task_items ti JOIN scope_items i ON i.id = ti.item_id WHERE ti.task_id = ANY(:ids)
+        SELECT ti.task_id, ti.item_id, ti.role, ti.qty, i.part_number, i.level, i.description,
+               i.part_number || '-' || sc.number || '-' || j.job_number AS code
+        FROM task_items ti JOIN scope_items i ON i.id = ti.item_id JOIN scopes sc ON sc.id = i.scope_id JOIN jobs j ON j.id = sc.job_id
+        WHERE ti.task_id = ANY(:ids)
         ORDER BY ti.task_id, ti.role DESC, lower(i.part_number)""", ids=[int(t) for t in task_ids])
 
 
-def io_text(df: pd.DataFrame, task_id: int, role: str) -> str:
-    """'10 × P001, 4 × P002' for what a task makes (role 'output') or uses ('input')."""
+def io_text(df: pd.DataFrame, task_id: int, role: str, full: bool = False) -> str:
+    """'10 × P001, 4 × P002' for what a task makes (role 'output') or uses ('input'); full=True: with the full codes ('10 × P001-01-24-003')."""
     d = df[(df["task_id"] == task_id) & (df["role"] == role)]
-    return ", ".join(f"{int(r.qty)} × {r.part_number}" for r in d.itertuples())
+    return ", ".join(f"{int(r.qty)} × {r.code if full else r.part_number}" for r in d.itertuples())
+
+
+def stock_df(include_unmade: bool = False) -> pd.DataFrame:
+    """The parts, sub-assemblies and assemblies of every scope of every job, as stock: what was made, used by later tasks and scrapped, and what is
+    available (made - used). Only items somebody has counted, unless include_unmade. code = part number - scope number - job number."""
+    return db.df(f"""
+        SELECT i.id, i.level, i.part_number, i.description, i.qty_needed, sc.id AS scope_id, sc.number AS scope_number, sc.title AS scope_title,
+               j.id AS job_id, j.job_number, j.status AS job_status, p.name AS project,
+               i.part_number || '-' || sc.number || '-' || j.job_number AS code,
+               COALESCE(m.made, 0)::int AS made, COALESCE(m.used, 0)::int AS used, COALESCE(m.scrap, 0)::int AS scrap,
+               (COALESCE(m.made, 0) - COALESCE(m.used, 0))::int AS available, m.last_at
+        FROM scope_items i JOIN scopes sc ON sc.id = i.scope_id JOIN jobs j ON j.id = sc.job_id LEFT JOIN projects p ON p.id = j.project_id
+        LEFT JOIN (SELECT item_id, SUM(qty) FILTER (WHERE kind = 'made') AS made, SUM(qty) FILTER (WHERE kind = 'used') AS used,
+                          SUM(qty) FILTER (WHERE kind = 'scrap') AS scrap, MAX(created_at) AS last_at
+                   FROM item_movements GROUP BY item_id) m ON m.item_id = i.id
+        {"" if include_unmade else "WHERE COALESCE(m.made, 0) <> 0 OR COALESCE(m.used, 0) <> 0 OR COALESCE(m.scrap, 0) <> 0"}
+        ORDER BY m.last_at DESC NULLS LAST, j.job_number, lower(sc.number), {_LEVEL_ORDER}, lower(i.part_number)""")
+
+
+def made_by(item_id: int) -> pd.DataFrame:
+    """The tasks that make or use an item (for the Materials page): job, task, status, role and quantity."""
+    return db.df_fresh("""
+        SELECT t.id AS task_id, t.sequence, t.name AS task, t.status, ti.role, ti.qty, d.name AS department
+        FROM task_items ti JOIN tasks t ON t.id = ti.task_id JOIN departments d ON d.id = t.department_id
+        WHERE ti.item_id = :i ORDER BY ti.role DESC, t.sequence""", i=int(item_id))
 
 
 def task_io(task_id: int) -> tuple[dict[int, int], dict[int, int]]:
