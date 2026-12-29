@@ -20,7 +20,7 @@ def labels_df() -> pd.DataFrame:
     return db.df("""
         SELECT * FROM (
             SELECT s.id::bigint AS id, s.code, 'skid' AS kind, j.job_number AS title, COALESCE(p.name, '') AS sub,
-                   CASE WHEN t.id IS NULL THEN '' ELSE 'TK' || lpad(t.id::text, 6, '0') || ' · ' || t.name END AS what,
+                   CASE WHEN t.id IS NULL THEN '' ELSE COALESCE(s.step || ' · ', '') || 'TK' || lpad(t.id::text, 6, '0') || ' · ' || t.name END AS what,
                    s.part_numbers AS detail, s.created_at AS at, COALESCE(e.full_name, '') AS who, (s.voided_at IS NOT NULL) AS voided
             FROM skids s JOIN jobs j ON j.id = s.job_id LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN tasks t ON t.id = s.task_id
                  LEFT JOIN employees e ON e.id = s.created_by
@@ -62,10 +62,11 @@ def skid_fields(skid_id: int) -> dict | None:
         SELECT s.id, s.code, s.part_numbers, s.created_at, j.id AS job_id, j.job_number, p.name AS project, t.name AS task,
                CASE WHEN t.id IS NULL THEN NULL ELSE 'TK' || lpad(t.id::text, 6, '0') END AS task_code, d.name AS department,
                sc.number || ' · ' || sc.title AS scope, COALESCE(ce.full_name, e.full_name) AS finished_by,
-               s.voided_at, s.void_reason, ve.full_name AS voided_by
+               s.voided_at, s.void_reason, ve.full_name AS voided_by, s.step, ps.name AS step_name
         FROM skids s JOIN jobs j ON j.id = s.job_id LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN tasks t ON t.id = s.task_id
              LEFT JOIN departments d ON d.id = t.department_id LEFT JOIN scopes sc ON sc.id = t.scope_id
              LEFT JOIN employees ce ON ce.id = t.completed_by LEFT JOIN employees e ON e.id = s.created_by LEFT JOIN employees ve ON ve.id = s.voided_by
+             LEFT JOIN process_steps ps ON ps.letter = s.step
         WHERE s.id = :i""", i=int(skid_id))
     return None if r.empty else {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
 
@@ -135,7 +136,7 @@ def _skid_detail(skid_id: int) -> None:
         ui.close_detail("mlabel")
         return
     t = labels.parts_summary(d["part_numbers"])
-    ui.detail_header("mlabel", d["code"], f'Skid label · job {d["job_number"]}{" · " + d["project"] if d.get("project") else ""}'
+    ui.detail_header("mlabel", d["code"], f'Skid label{" · step " + d["step"] + " " + (d.get("step_name") or "") if d.get("step") else ""} · job {d["job_number"]}{" · " + d["project"] if d.get("project") else ""}'
                      f'{" · " + d["task_code"] + " " + d["task"] if d.get("task") else ""}')
     a, b, c = st.columns(3)
     a.metric("Total pieces", "-" if t["pieces"] is None else t["pieces"], help="The quantities of the part numbers on the label added up.")
@@ -165,7 +166,7 @@ def _skid_detail(skid_id: int) -> None:
             reopen_ui.open_void_label(skid_id, user["id"])
     size, copies = _size_and_copies()
     f = {"job_number": d["job_number"], "project": d.get("project") or "", "scope": d.get("scope") or "", "task": d.get("task") or "",
-         "task_code": d.get("task_code") or "", "department": d.get("department") or "", "finished_by": d.get("finished_by") or "", "parts": d["part_numbers"],
+         "task_code": d.get("task_code") or "", "step": d.get("step") or "", "step_name": d.get("step_name") or "", "department": d.get("department") or "", "finished_by": d.get("finished_by") or "", "parts": d["part_numbers"],
          "date": util.local(d["created_at"]).strftime("%Y-%m-%d"), "void": bool(d.get("voided_at"))}
     html, height = labels.label_html(d["code"], f, size, copies)
     components.html(html, height=height)

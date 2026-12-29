@@ -195,17 +195,19 @@ def waiting_on(task_id: int) -> list[str]:
 
 
 def add_task(job_id, name, description, department_id, start_date, due_date,
-             est_hours, employee_ids, materials, prereq_ids=(), station_id=None, scope_id=None, inputs=None, outputs=None) -> int:
+             est_hours, employee_ids, materials, prereq_ids=(), station_id=None, scope_id=None, inputs=None, outputs=None, step=None) -> int:
     """materials: list of (material_id, qty_required). prereq_ids: tasks of this job that must be completed first.
-    inputs / outputs: {item id: qty} of the scope's parts and assemblies the task uses / makes (ValueError when a rule of items.py is broken)."""
+    inputs / outputs: {item id: qty} of the scope's parts and assemblies the task uses / makes (ValueError when a rule of items.py is broken).
+    step: the manufacturing step (a letter, see steps.py) of the task; the label made at the task prints it."""
     with db.get_engine().begin() as conn:
+        step = _check_step(conn, step)
         task_id = conn.execute(text("""
             INSERT INTO tasks (job_id, sequence, name, description, department_id,
-                               start_date, due_date, estimated_hours, station_id, scope_id)
+                               start_date, due_date, estimated_hours, station_id, scope_id, step)
             VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM tasks WHERE job_id = :j),
-                    :n, :d, :dep, :s, :due, :h, :st, :sc) RETURNING id"""),
+                    :n, :d, :dep, :s, :due, :h, :st, :sc, :step) RETURNING id"""),
             dict(st=station_id, sc=scope_id, j=job_id, n=name, d=description or None, dep=department_id,
-                 s=start_date, due=due_date, h=est_hours or None)).scalar()
+                 s=start_date, due=due_date, h=est_hours or None, step=step)).scalar()
         for eid in employee_ids:
             conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
         for mid, qty in materials:
@@ -218,6 +220,17 @@ def add_task(job_id, name, description, department_id, start_date, due_date,
             items.set_task_items(conn, task_id, inputs or {}, outputs or {})
         refresh_job_status(conn, job_id)
     return task_id
+
+
+def _check_step(conn, step) -> str | None:
+    """A task's step: None, or the letter of a step that exists (a switched-off step is refused for a task that does not have it already)."""
+    step = (str(step).strip().upper() if step else None) or None
+    if step is not None and not conn.execute(text("SELECT 1 FROM process_steps WHERE letter = :l"), {"l": step}).scalar():
+        raise ValueError(f"There is no step {step}.")
+    return step
+
+
+_KEEP = object()
 
 
 def set_assignments(task_id: int, employee_ids: list[int]) -> None:
@@ -302,15 +315,16 @@ def reopen_preview(task_id: int) -> dict:
     scrapped and used, the stock of each now and if the counts were taken back) and the live skid labels made from it."""
     parts = db.df_fresh("""
         SELECT i.id AS item_id, i.part_number || '-' || sc.number || '-' || j.job_number AS code,
-               COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'made'), 0)::int AS made, COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'scrap'), 0)::int AS scrap,
+               COALESCE(SUM(m.qty) FILTER (WHERE m.kind IN ('made', 'step')), 0)::int AS made, COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'made'), 0)::int AS made_final,
+               COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'scrap'), 0)::int AS scrap,
                COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'used'), 0)::int AS used,
                (SELECT COALESCE(SUM(x.qty) FILTER (WHERE x.kind = 'made'), 0) - COALESCE(SUM(x.qty) FILTER (WHERE x.kind = 'used'), 0)
                 FROM item_movements x WHERE x.item_id = i.id)::int AS stock
         FROM item_movements m JOIN scope_items i ON i.id = m.item_id JOIN scopes sc ON sc.id = i.scope_id JOIN jobs j ON j.id = sc.job_id
         WHERE m.task_id = :t GROUP BY i.id, i.part_number, sc.number, j.job_number
-        HAVING SUM(m.qty) FILTER (WHERE m.kind = 'made') <> 0 OR SUM(m.qty) FILTER (WHERE m.kind = 'scrap') <> 0 OR SUM(m.qty) FILTER (WHERE m.kind = 'used') <> 0
+        HAVING SUM(m.qty) FILTER (WHERE m.kind IN ('made', 'step')) <> 0 OR SUM(m.qty) FILTER (WHERE m.kind = 'scrap') <> 0 OR SUM(m.qty) FILTER (WHERE m.kind = 'used') <> 0
         ORDER BY i.part_number""", t=task_id)
-    parts["stock_after"] = parts["stock"] - parts["made"] + parts["used"]                        # without what this task made, and with what it used put back
+    parts["stock_after"] = parts["stock"] - parts["made_final"] + parts["used"]                  # without what this task made (pieces still on their route are not in stock), and with what it used put back
     skids = db.df_fresh("SELECT id, code, part_numbers FROM skids WHERE task_id = :t AND voided_at IS NULL ORDER BY id", t=task_id)
     return {"parts": parts, "skids": skids}
 
@@ -792,20 +806,24 @@ def set_departments(assignments: dict[int, int | None]) -> None:
 
 
 def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,
-                est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None, scope_id=None, inputs=None, outputs=None) -> bool:
+                est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None, scope_id=None, inputs=None, outputs=None, step=_KEEP) -> bool:
     """Edit a task that is not finished yet. Replaces the *planned* materials; anything an operator
     added is left alone. Returns False if the task is already completed.
-    inputs / outputs replace what the task uses / makes (None for both: unchanged, unless the task moves to another scope, which empties them)."""
+    inputs / outputs replace what the task uses / makes (None for both: unchanged, unless the task moves to another scope, which empties them).
+    step: the task's manufacturing step (unchanged when left out); it cannot change once pieces are counted on the task."""
     with db.get_engine().begin() as conn:
-        old_scope = conn.execute(text("SELECT scope_id FROM tasks WHERE id = :t"), {"t": task_id}).scalar()
+        old_scope, old_step = conn.execute(text("SELECT scope_id, step FROM tasks WHERE id = :t"), {"t": task_id}).first() or (None, None)
+        new_step = old_step if step is _KEEP else _check_step(conn, step)
+        if new_step != old_step and conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_movements WHERE task_id = :t)"), {"t": task_id}).scalar():
+            raise ValueError("Pieces have been counted on this task, so its step cannot change.")
         if old_scope != scope_id and conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_movements WHERE task_id = :t)"), {"t": task_id}).scalar():
             raise ValueError("Pieces have been counted on this task, so it cannot move to another scope.")
         job_id = conn.execute(text("""
             UPDATE tasks SET name = :n, description = :d, department_id = :dep, start_date = :s,
-                             due_date = :due, estimated_hours = :h, station_id = :st, scope_id = :sc
+                             due_date = :due, estimated_hours = :h, station_id = :st, scope_id = :sc, step = :step
             WHERE id = :t AND status <> 'completed' RETURNING job_id"""),
             dict(n=name, d=description or None, dep=department_id, s=start_date, due=due_date,
-                 h=est_hours or None, t=task_id, st=station_id, sc=scope_id)).scalar()
+                 h=est_hours or None, t=task_id, st=station_id, sc=scope_id, step=new_step)).scalar()
         if job_id is None:
             return False
         conn.execute(text("DELETE FROM task_materials WHERE task_id = :t AND added_by IS NULL"), {"t": task_id})
@@ -827,7 +845,7 @@ def update_task(task_id: int, name: str, description: str, department_id: int, s
 def label_info(task_id: int) -> dict | None:
     """What goes on the label of a task by default: job number, project, scope (if any), task, department, who finished it and when."""
     r = db.df("""
-        SELECT t.id AS task_id, 'TK' || lpad(t.id::text, 6, '0') AS task_code, j.id AS job_id, j.job_number, p.name AS project, c.name AS customer, t.name AS task,
+        SELECT t.id AS task_id, 'TK' || lpad(t.id::text, 6, '0') AS task_code, t.step, j.id AS job_id, j.job_number, p.name AS project, c.name AS customer, t.name AS task,
                d.name AS department, e.full_name AS finished_by, t.completed_at, sc.number || ' · ' || sc.title AS scope, sc.number AS scope_number
         FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
         LEFT JOIN scopes sc ON sc.id = t.scope_id
@@ -844,25 +862,28 @@ def label_info(task_id: int) -> dict | None:
 
 
 def skids_for_task(task_id: int) -> list[dict]:
-    r = db.df("SELECT id, code, part_numbers FROM skids WHERE task_id = :t AND voided_at IS NULL ORDER BY id", t=task_id)          # (a voided label is not printed again)
+    r = db.df("SELECT id, code, part_numbers, step FROM skids WHERE task_id = :t AND voided_at IS NULL ORDER BY id", t=task_id)          # (a voided label is not printed again)
     return r.to_dict("records")
 
 
-def save_skid(task_id: int, job_id: int, part_numbers: str, by: int, skid_id: int | None = None) -> dict:
+def save_skid(task_id: int, job_id: int, part_numbers: str, by: int, skid_id: int | None = None, step: str | None = None) -> dict:
     """The skid a label is for: a new one (gets its code, SK000123) or an existing one whose part numbers are updated (a reprint). The lines that name
     a part of the job with a quantity are linked to that part, so voiding the label can take them back. The result also says which lines could not be
-    linked ('unlinked') and which parts the task's labels now carry more of than it counted ('over')."""
+    linked ('unlinked') and which parts the task's labels now carry more of than it counted ('over'). step: the letter printed on the label
+    (the task's step, unless another one is given)."""
     with db.get_engine().begin() as conn:                                    # (db.df only reads: it would not keep the new row)
         if skid_id is not None:
-            row = conn.execute(text("UPDATE skids SET part_numbers = :p WHERE id = :i AND voided_at IS NULL RETURNING id, code"), {"p": part_numbers, "i": skid_id}).mappings().first()
+            step = _check_step(conn, step)
+            row = conn.execute(text("UPDATE skids SET part_numbers = :p, step = COALESCE(:s, step) WHERE id = :i AND voided_at IS NULL RETURNING id, code"),
+                               {"p": part_numbers, "i": skid_id, "s": step}).mappings().first()
             if row is None:
                 raise ValueError("This label was voided and cannot be printed again.")
         else:
             row = conn.execute(text("""
                 WITH n AS (SELECT nextval(pg_get_serial_sequence('skids', 'id')) AS id)
-                INSERT INTO skids (id, code, job_id, task_id, part_numbers, created_by)
-                SELECT id, 'SK' || lpad(id::text, 6, '0'), :j, :t, :p, :u FROM n RETURNING id, code"""),
-                {"j": job_id, "t": task_id, "p": part_numbers, "u": by}).mappings().first()
+                INSERT INTO skids (id, code, job_id, task_id, part_numbers, created_by, step)
+                SELECT id, 'SK' || lpad(id::text, 6, '0'), :j, :t, :p, :u, COALESCE(:s, (SELECT step FROM tasks WHERE id = :t)) FROM n RETURNING id, code"""),
+                {"j": job_id, "t": task_id, "p": part_numbers, "u": by, "s": _check_step(conn, step)}).mappings().first()
         _, unlinked = skid.sync(conn, int(row["id"]), task_id, job_id, part_numbers)
         over = skid.over_counted(conn, task_id)
     return dict(row) | {"unlinked": unlinked, "over": over}

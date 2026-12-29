@@ -1,0 +1,92 @@
+"""Manufacturing steps: the list of steps (a letter each: J water jet, L laser ...), the route of a part, sub-assembly or assembly (the steps it goes through,
+in order), and the step of a task. Counting at each step is in items.py (pieces counted at a step before the last one of the route are 'through step', not 'made')."""
+import pandas as pd
+from sqlalchemy import text
+
+from merp import audit, db
+
+
+def steps_df(active_only: bool = True) -> pd.DataFrame:
+    return db.df("SELECT letter, name, sequence, active FROM process_steps" + (" WHERE active" if active_only else "") + " ORDER BY sequence, letter")
+
+
+def names() -> dict[str, str]:
+    """{letter: name} of every step, active or not (a task or a label keeps its letter when the step is switched off)."""
+    return dict(db.df("SELECT letter, name FROM process_steps").itertuples(index=False, name=None))
+
+
+def routes(item_ids) -> dict[int, list[str]]:
+    """{item id: [letters in order]} for the items that have a route."""
+    ids = sorted({int(i) for i in item_ids})
+    if not ids:
+        return {}
+    out: dict[int, list[str]] = {}
+    for r in db.df("SELECT item_id, step FROM item_steps WHERE item_id = ANY(:ids) ORDER BY item_id, position", ids=ids).itertuples():
+        out.setdefault(int(r.item_id), []).append(r.step)
+    return out
+
+
+def route_text(letters) -> str:
+    return " › ".join(letters or [])
+
+
+def set_route(item_id: int, letters: list[str], by: int | None = None) -> list[str]:
+    """Replace the route of an item. Letters must be active steps, each once. Refused (ValueError) while pieces are counted 'through step' on it, because
+    changing the route would change what counts as made. Returns the new route."""
+    letters = [str(x).strip().upper() for x in letters]
+    if len(set(letters)) != len(letters):
+        raise ValueError("A step can be in the route only once.")
+    with db.get_engine().begin() as conn:
+        row = conn.execute(text("SELECT part_number, scope_id FROM scope_items WHERE id = :i FOR UPDATE"), {"i": item_id}).first()
+        if row is None:
+            raise ValueError("This item no longer exists.")
+        ok = {r[0] for r in conn.execute(text("SELECT letter FROM process_steps WHERE active"))}
+        old = [r[0] for r in conn.execute(text("SELECT step FROM item_steps WHERE item_id = :i ORDER BY position"), {"i": item_id})]
+        bad = [x for x in letters if x not in ok and x not in old]
+        if bad:
+            raise ValueError(f"Unknown or switched-off step: {', '.join(bad)}.")
+        if letters == old:
+            return old
+        if conn.execute(text("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE item_id = :i AND kind = 'step'"), {"i": item_id}).scalar():
+            raise ValueError(f"{row[0]} has pieces counted through its steps, so its route cannot change. Take those counts back first.")
+        conn.execute(text("DELETE FROM item_steps WHERE item_id = :i"), {"i": item_id})
+        for pos, x in enumerate(letters, 1):
+            conn.execute(text("INSERT INTO item_steps (item_id, step, position) VALUES (:i, :s, :p)"), {"i": item_id, "s": x, "p": pos})
+        audit.record("item.steps", "scope", int(row[1]), {"part_number": row[0], "before": old, "after": letters}, conn=conn)
+    return letters
+
+
+def toggle(item_id: int, letter: str, by: int | None = None) -> list[str]:
+    """A click on a letter: add it at the end of the route, or take it out if it is in the route (the others keep their order)."""
+    letter = str(letter).strip().upper()
+    cur = routes([item_id]).get(int(item_id), [])
+    return set_route(item_id, [x for x in cur if x != letter] if letter in cur else cur + [letter], by)
+
+
+def suggest(department_name: str | None) -> str | None:
+    """The step a department most likely belongs to, by name (a department called Laser -> L). None when no step name fits."""
+    d = (department_name or "").strip().lower()
+    if len(d) < 3:
+        return None
+    for r in steps_df().itertuples():
+        n = r.name.lower()
+        if d == n or d in n or n.split(" (")[0] in d:
+            return r.letter
+    return None
+
+
+def save_step(letter: str, name: str, active: bool = True) -> None:
+    """Add a step (a new letter) or rename / switch off an existing one (the letter itself never changes)."""
+    letter, name = str(letter).strip().upper(), " ".join(str(name).split())
+    if len(letter) != 1 or not letter.isalpha() or not letter.isascii():
+        raise ValueError("A step is one letter, A to Z.")
+    if not name:
+        raise ValueError("Give the step a name.")
+    with db.get_engine().begin() as conn:
+        exists = conn.execute(text("SELECT 1 FROM process_steps WHERE letter = :l"), {"l": letter}).scalar()
+        if exists:
+            conn.execute(text("UPDATE process_steps SET name = :n, active = :a WHERE letter = :l"), {"l": letter, "n": name, "a": active})
+        else:
+            conn.execute(text("INSERT INTO process_steps (letter, name, sequence, active) VALUES (:l, :n, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM process_steps), :a)"),
+                         {"l": letter, "n": name, "a": active})
+        audit.record("step.save", "step", None, {"letter": letter, "name": name, "active": active, "new": not exists}, conn=conn)

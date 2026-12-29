@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import items, live, ui, util
+from merp import db, items, live, steps, ui, util
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
 PLURAL = {"part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies"}
@@ -25,9 +25,27 @@ def _made(r) -> str:
     return f"{int(r.made)} of {int(r.qty_needed)}" + (f" · {int(r.scrap)} scrapped" if int(r.scrap) else "")
 
 
-def _tree_rows(df: pd.DataFrame, links: pd.DataFrame) -> str:
+SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+
+def _sup(n: int) -> str:
+    return "".join(SUP[int(c)] for c in str(n))
+
+
+def _chips(rid: int, need: int, routes: dict, prog: dict, names: dict) -> str:
+    """The route of an item as chips, in order: L M F. A step with pieces counted shows the number (green once it reached what is needed)."""
+    out = []
+    for letter in routes.get(rid, []):
+        got = prog.get(rid, {}).get(letter)
+        cls = "stp" + (" done" if got is not None and got >= need else " part" if got else "")
+        out.append(f'<span class="{cls}" title="{ui.e(names.get(letter, letter))}">{letter}' + (f'<i>{got}</i>' if got else "") + "</span>")
+    return "".join(out)
+
+
+def _tree_rows(df: pd.DataFrame, links: pd.DataFrame, routes: dict | None = None, prog: dict | None = None, names: dict | None = None) -> str:
     """The rows of the tree table: each assembly with what goes into it below, indented; progress only on the first time an item is listed."""
     number = {int(r.id): r.part_number for r in df.itertuples()}
+    routes, prog, names = routes or {}, prog or {}, names or {}
     out = []
     for x in items.tree_order(df, links):
         r, d, first = x["row"], x["depth"], x["first"]
@@ -36,14 +54,15 @@ def _tree_rows(df: pd.DataFrame, links: pd.DataFrame) -> str:
         item = (f'<td class="item" data-l="Item"><span class="ind" style="padding-left:{d * 1.4:.1f}rem">{"<span class=arr>↳</span>" if d else ""}'
                 f'<b>{ui.e(r.part_number)}</b><span class="lvl">{ui.e(LABEL[r.level])}</span></span>'
                 + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(desc)}</div>' if desc else "") + "</td>")
+        chips = f'<td class="steps" data-l="Steps">{_chips(int(r.id), int(r.qty_needed), routes, prog if first else {}, names)}</td>'
         if first:
-            cells = (f'<td data-l="Needed" class="n">{int(r.qty_needed)}</td>'
+            cells = (chips + f'<td data-l="Needed" class="n">{int(r.qty_needed)}</td>'
                      f'<td data-l="Planned" class="{"ok" if int(r.planned) == int(r.qty_needed) else "warn"}">{ui.e(_plan(r))}</td>'
                      f'<td data-l="Made" class="{"ok" if int(r.made) >= int(r.qty_needed) else ""}">{ui.e(_made(r))}</td>'
                      f'<td data-l="Available" class="n {"warn" if int(r.made) - int(r.used) < 0 else ""}">'
                      f'{int(r.made) - int(r.used) if (int(r.made) or int(r.used)) else ""}</td>')
         else:
-            cells = '<td class="n"></td><td></td><td></td><td class="n"></td>'
+            cells = chips + '<td class="n"></td><td></td><td></td><td class="n"></td>'
         out.append(f'<tr class="{"top" if d == 0 else ""}{" rep" if not first else ""}" style="--d:{d}">{item}{per}{cells}</tr>')
     return "".join(out)
 
@@ -127,7 +146,15 @@ def _set_qty(sid: int, parent: int | None, item: int, key: str) -> None:
                                          + (" ..." if len(changed) > 6 else "") + "." if changed else "")
 
 
-def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0) -> None:
+def _toggle_step(sid: int, item_id: int, letter: str) -> None:
+    """A click on a step letter of an item in the tree: the letter joins the end of its route, or leaves it."""
+    try:
+        steps.toggle(item_id, letter, (st.session_state.get("user") or {}).get("id"))
+    except ValueError as e:
+        st.session_state[f"_items_err_{sid}"] = str(e)
+
+
+def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[str] | None = None, letters: pd.DataFrame | None = None) -> None:
     """One line of the interactive tree: the item, its quantity boxes, a plus button (add inside it) and a menu (edit, take out, delete)."""
     r, d, par, first = x["row"], x["depth"], x["parent"], x["first"]
     rid = int(r.id)
@@ -168,6 +195,16 @@ def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0) -> None:
                 else:
                     ui.confirm(f"Delete {r.part_number}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
                                lambda i=rid: items.delete_item(i), keep_label="No, keep it")
+        if letters is not None and not letters.empty:                      # the steps this item goes through: click the letters in the order of the work
+            route = route or []
+            with st.container(key=f"tstep-{sid}-{par or 0}-{rid}{sfx}"):
+                cols = st.columns([1.1] + [1] * len(letters), vertical_alignment="center")
+                cols[0].html(f'<div class="tri-steps" style="padding-left:{d * 1.1:.1f}rem">Steps</div>')
+                for col, s in zip(cols[1:], letters.itertuples()):
+                    on = s.letter in route
+                    col.button(f"{s.letter}{_sup(route.index(s.letter) + 1)}" if on else s.letter, key=f"st{sid}_{par or 0}_{rid}{sfx}_{s.letter}", width="stretch",
+                               type="primary" if on else "secondary", on_click=_toggle_step, args=(sid, rid, s.letter),
+                               help=f"{s.name}: " + (f"step {route.index(s.letter) + 1} of {len(route)}. Click to take it out." if on else "click to add it as the next step."))
 
 
 def _add_form(sid: int, depth: int, by_id: dict) -> None:
@@ -208,6 +245,8 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
     messages()                                              # what a button callback set before this run
     ia = ss.get(f"ia{sid}")
     rows = items.tree_order(df, links)
+    routes = steps.routes(df["id"]) if not df.empty else {}
+    letters = steps.steps_df() if rows else None
     if rows:
         with st.container(key=f"trow-head-{sid}"):                 # a row container too: the headings stay on one line on a phone
             for col, t in zip(st.columns([6, 2, 2, 2.4]), ("Item", "In one", "Needed", "")):
@@ -219,7 +258,7 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
             _add_form(sid, pending + 1, by_id)
             pending = None
         k2 = (x["parent"], int(x["row"].id))
-        _row(sid, x, number, seen.get(k2, 0))
+        _row(sid, x, number, seen.get(k2, 0), routes.get(int(x["row"].id)), letters)
         seen[k2] = seen.get(k2, 0) + 1
         if ia and pending is None and ia["parent"] is not None and ia["parent"] == int(x["row"].id) and x["first"]:
             pending = x["depth"]                            # (one form only: under the first place the item is listed)
@@ -243,6 +282,9 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
     name = ui.scope_name(sc["number"], sc["title"])
     editing = df.empty or bool(ss.get(f"tedit{sid}"))
     opened = df.empty or bool(ss.get(f"topen{sid}"))
+    routes = steps.routes(df["id"]) if not df.empty else {}
+    prog = items.step_progress(df["id"]) if routes else {}
+    names = steps.names() if routes else {}
     with st.expander(f"Parts and assemblies ({len(df)})", expanded=opened, icon=":material/category:", key=f"items-exp-{sid}-{int(editing)}-{int(opened)}"):
         if df.empty and not ss.get(f"ia{sid}"):
             st.caption("Nothing here yet. Start with the assemblies and how many of each this scope needs, then use the plus button on an assembly "
@@ -253,8 +295,8 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
             err = ss.pop(f"_items_err_{sid}", None)
             if err:
                 st.error(err)
-            st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
-                    f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links)}</tbody></table></div>')
+            st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th>Steps</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
+                    f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links, routes, prog, names)}</tbody></table></div>')
             st.html(_totals_html(df))
         slots = iter(st.columns([1.3, 1.3, 2.4]))
         if editing and not df.empty:
@@ -530,6 +572,19 @@ def task_items_editor(scope_id: int | None, key: str, task_id: int | None = None
 
 
 # ---------------------------------------------------------------- counting while the work is done
+def route_check(step: str | None, io) -> None:
+    """Under the makes-and-uses boxes of a task dialog: a note for each item the task makes whose route does not include the task's step."""
+    if not step or not io or not io[1]:
+        return
+    routes = steps.routes(list(io[1]))
+    odd = [r for iid, r in routes.items() if step not in r]
+    if not odd:
+        return
+    pn = {int(r.id): r.part_number for r in db.df("SELECT id, part_number FROM scope_items WHERE id = ANY(:i)", i=[int(i) for i in routes]).itertuples()}
+    st.caption(":material/info: This task is step " + step + ", but " + ", ".join(f"{pn.get(i, i)} ({steps.route_text(routes[i])})" for i in routes if step not in routes[i])
+               + " does not go through it. Its pieces will count as made when this task counts them.")
+
+
 def _count(task_id: int, item_id: int, kind: str, qkey: str, user_id: int) -> None:
     """Button callback: the operator counts pieces made / used / scrapped."""
     ss = st.session_state

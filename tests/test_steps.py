@@ -1,0 +1,204 @@
+"""Manufacturing steps: the list of steps, the route of an item, the step of a task, and what counts as 'made' when an item has several steps."""
+import pytest
+
+from merp import db, items, labels, services, skid, steps
+from tests import factories as f
+from tests.test_item_counts import _plant
+
+pytestmark = pytest.mark.usefixtures("clean")
+
+
+def _routed():
+    """P1 goes through laser then machining. 'Cut' is the laser task, a new 'Machine' task is the machining task; both make P1 (10 needed)."""
+    x = _plant()
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=x["cut"])
+    mach = f.task(x["job"], x["dept"], "Machine", scope=x["scope"], outputs={x["p1"]: 10})
+    db.run("UPDATE tasks SET step = 'M' WHERE id = :t", t=mach)
+    steps.set_route(x["p1"], ["L", "M"])
+    return x | {"mach": mach, "admin": f.employee("ada", "admin")}
+
+
+def _made(item):
+    return int(items.items_df([db.scalar("SELECT scope_id FROM scope_items WHERE id = :i", i=item)]).set_index("id").loc[item, "made"])
+
+
+# ---------------------------------------------------------------- the list of steps and the route of an item
+def test_the_ten_steps_are_there_from_the_start_with_their_letters():
+    got = {r.letter: r.name for r in steps.steps_df().itertuples()}
+    assert got == {"J": "Water jet", "L": "Laser", "B": "Beam cut (plasma)", "R": "Router", "M": "Machining", "F": "Finishing", "T": "Patina",
+                   "P": "Painting", "W": "Welding", "N": "Fitting"}
+    assert list(steps.steps_df()["letter"]) == list("JLBRMFTPWN")                          # in the order they were given
+
+
+def test_clicking_letters_builds_the_route_in_the_order_clicked_and_a_second_click_takes_one_out():
+    x = _plant()
+    assert steps.toggle(x["p1"], "L") == ["L"]
+    assert steps.toggle(x["p1"], "M") == ["L", "M"]
+    assert steps.toggle(x["p1"], "f") == ["L", "M", "F"]                                    # (a lower-case letter is the same step)
+    assert steps.toggle(x["p1"], "L") == ["M", "F"]                                         # taking one out keeps the order of the others
+    assert steps.toggle(x["p1"], "L") == ["M", "F", "L"]                                    # and putting it back adds it at the end
+    assert steps.routes([x["p1"], x["p2"]]) == {x["p1"]: ["M", "F", "L"]}
+
+
+def test_a_route_cannot_repeat_a_step_or_use_an_unknown_or_switched_off_step():
+    x = _plant()
+    with pytest.raises(ValueError, match="only once"):
+        steps.set_route(x["p1"], ["L", "L"])
+    with pytest.raises(ValueError, match="Unknown"):
+        steps.set_route(x["p1"], ["Z"])
+    steps.save_step("M", "Machining", active=False)
+    with pytest.raises(ValueError, match="Unknown or switched-off"):
+        steps.set_route(x["p1"], ["M"])
+    steps.save_step("M", "Machining", active=True)
+    assert steps.set_route(x["p1"], ["M"]) == ["M"]
+
+
+def test_steps_can_be_added_and_renamed_but_a_letter_is_one_letter():
+    steps.save_step("Q", "Quality check")
+    assert steps.names()["Q"] == "Quality check"
+    steps.save_step("q", "QC")
+    assert steps.names()["Q"] == "QC"
+    for bad in ("", "AB", "1", "é"):
+        with pytest.raises(ValueError):
+            steps.save_step(bad, "x")
+    with pytest.raises(ValueError):
+        steps.save_step("X", "  ")
+
+
+def test_a_department_called_like_a_step_suggests_that_step():
+    assert steps.suggest("Laser") == "L" and steps.suggest("welding") == "W" and steps.suggest("Painting dept") == "P"
+    assert steps.suggest("Office") is None and steps.suggest("") is None
+
+
+# ---------------------------------------------------------------- the step of a task
+def test_a_task_has_a_step_that_can_change_until_pieces_are_counted_on_it():
+    x = _plant()
+    t = services.add_task(x["job"], "Laser job", "", x["dept"], None, None, None, [], [], scope_id=x["scope"], step="l")
+    assert db.scalar("SELECT step FROM tasks WHERE id = :t", t=t) == "L"
+    with pytest.raises(ValueError, match="no step"):
+        services.add_task(x["job"], "Bad", "", x["dept"], None, None, None, [], [], step="Z")
+    args = dict(name="Laser job", description="", department_id=x["dept"], start_date=None, due_date=None, est_hours=None, materials=[], scope_id=x["scope"])
+    assert services.update_task(t, **args) is True and db.scalar("SELECT step FROM tasks WHERE id = :t", t=t) == "L"      # left out: unchanged
+    assert services.update_task(t, **args, step="M") is True and db.scalar("SELECT step FROM tasks WHERE id = :t", t=t) == "M"
+    assert services.update_task(t, **args, step=None) is True and db.scalar("SELECT step FROM tasks WHERE id = :t", t=t) is None
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=x["cut"])
+    f.start(x["cut"])
+    items.record(x["cut"], x["p1"], "made", 1)
+    with pytest.raises(ValueError, match="step cannot change"):
+        services.update_task(x["cut"], "Cut", "", x["dept"], None, None, None, [], scope_id=x["scope"], step="M")
+
+
+# ---------------------------------------------------------------- counting at the steps of a route
+def test_pieces_counted_before_the_last_step_are_through_step_not_made_and_not_in_stock():
+    x = _routed()
+    f.start(x["cut"])
+    items.record(x["cut"], x["p1"], "made", 6)                                              # laser: not the last step of L > M
+    assert db.scalar("SELECT kind FROM item_movements WHERE task_id = :t", t=x["cut"]) == "step"
+    assert db.scalar("SELECT step FROM item_movements WHERE task_id = :t", t=x["cut"]) == "L"
+    assert _made(x["p1"]) == 0                                                              # not made yet: it still has machining to go
+    with db.get_engine().connect() as conn:
+        assert items.available(conn, x["p1"]) == 0
+    c = items.counts_df([x["cut"]]).set_index("item_id")
+    assert int(c.loc[x["p1"], "made"]) == 6                                                 # but the laser task has counted 6 as its own
+    f.start(x["mach"])
+    r = items.record(x["mach"], x["p1"], "made", 4)                                          # machining is the last step: made, in stock
+    assert db.scalar("SELECT kind FROM item_movements WHERE task_id = :t", t=x["mach"]) == "made"
+    assert _made(x["p1"]) == 4 and r["available"] == 4
+    assert items.violations() == []
+
+
+def test_an_item_without_a_route_or_a_task_without_a_step_counts_made_as_before():
+    x = _plant()
+    f.start(x["cut"])
+    items.record(x["cut"], x["p2"], "made", 3)
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=x["cut"])                          # the task has a step, the item has no route
+    items.record(x["cut"], x["p2"], "made", 2)
+    steps.set_route(x["p1"], ["M", "F"])                                                    # the route does not include the task's step L
+    items.record(x["cut"], x["p1"], "made", 5)
+    assert set(db.df_fresh("SELECT DISTINCT kind FROM item_movements")["kind"]) == {"made"}
+
+
+def test_finishing_a_task_counts_its_pieces_through_step_or_made_by_the_same_rule():
+    x = _routed()
+    f.start(x["cut"])
+    services.complete_task(x["cut"], {}, by=x["admin"], item_final={x["p1"]: 10, x["p2"]: 20})
+    assert _made(x["p1"]) == 0 and _made(x["p2"]) == 20
+    assert int(items.counts_df([x["cut"]]).set_index("item_id").loc[x["p1"], "made"]) == 10
+    f.start(x["mach"])
+    services.complete_task(x["mach"], {}, by=x["admin"], item_final={x["p1"]: 9})
+    assert _made(x["p1"]) == 9
+    assert items.violations() == []
+
+
+def test_a_correction_at_the_finish_that_lowers_a_through_step_count_is_written_against_it():
+    x = _routed()
+    f.start(x["cut"])
+    items.record(x["cut"], x["p1"], "made", 10)
+    services.complete_task(x["cut"], {}, by=x["admin"], item_final={x["p1"]: 7, x["p2"]: 20})
+    assert int(items.counts_df([x["cut"]]).set_index("item_id").loc[x["p1"], "made"]) == 7
+    assert int(db.scalar("SELECT SUM(qty) FROM item_movements WHERE task_id = :t AND item_id = :i AND kind = 'made'", t=x["cut"], i=x["p1"]) or 0) == 0
+    assert items.violations() == []
+
+
+def test_taking_back_a_count_works_for_a_through_step_count_too():
+    x = _routed()
+    f.start(x["cut"])
+    items.record(x["cut"], x["p1"], "made", 6)
+    items.record(x["cut"], x["p1"], "made", 2)
+    assert items.undo_last(x["cut"], x["p1"], "made")["total"] == 6
+    assert items.undo_last(x["cut"], x["p1"])["total"] == 0
+    assert items.violations() == []
+
+
+def test_the_route_of_an_item_cannot_change_while_pieces_are_counted_through_its_steps():
+    x = _routed()
+    f.start(x["cut"])
+    items.record(x["cut"], x["p1"], "made", 6)
+    with pytest.raises(ValueError, match="route cannot change"):
+        steps.set_route(x["p1"], ["L"])
+    items.undo_last(x["cut"], x["p1"])
+    assert steps.set_route(x["p1"], ["L"]) == ["L"]                                          # nothing counted through the steps any more
+
+
+# ---------------------------------------------------------------- undoing a task or a label whose pieces are still on their route
+def test_reopening_with_the_counts_taken_back_does_not_take_stock_for_pieces_that_were_never_in_it():
+    x = _routed()
+    f.start(x["cut"])
+    services.complete_task(x["cut"], {}, by=x["admin"], item_final={x["p1"]: 10, x["p2"]: 20})
+    pv = services.reopen_task and services.reopen_preview(x["cut"])
+    row = pv["parts"].set_index("code").loc["P1-1-J-1"]
+    assert (int(row["made"]), int(row["stock"]), int(row["stock_after"])) == (10, 0, 0)       # 10 counted, none of it in stock, so nothing comes off the stock
+    services.reopen_task(x["cut"], by=x["admin"], parts="take_back")
+    assert int(items.counts_df([x["cut"]]).set_index("item_id").loc[x["p1"], "made"]) == 0
+    assert items.violations() == []
+
+
+def test_voiding_the_label_of_a_step_takes_back_its_through_step_pieces_and_leaves_the_stock_alone():
+    x = _routed()
+    f.start(x["cut"])
+    services.complete_task(x["cut"], {}, by=x["admin"], item_final={x["p1"]: 10, x["p2"]: 20})
+    s = services.save_skid(x["cut"], x["job"], "P1-1-J-1 x10\nP2-1-J-1 x20", x["admin"])
+    assert db.scalar("SELECT step FROM skids WHERE id = :i", i=int(s["id"])) == "L"          # the label carries the task's step
+    pv = skid.preview(int(s["id"]))["parts"].set_index("code")
+    assert (int(pv.loc["P1-1-J-1", "taken_back"]), int(pv.loc["P1-1-J-1", "stock_after"]), int(pv.loc["P2-1-J-1", "stock_after"])) == (10, 0, 0)
+    skid.void(int(s["id"]), x["admin"])
+    assert int(items.counts_df([x["cut"]])["made"].sum()) == 0 and _made(x["p2"]) == 0
+    assert items.violations() == []
+
+
+# ---------------------------------------------------------------- the label
+def test_the_label_prints_the_step_letter_big_and_a_label_without_a_step_is_as_before():
+    html, _ = labels.label_html("SK000001", {"job_number": "J-1", "step": "l", "step_name": "Laser", "parts": "P1 x1"})
+    assert '<div class="stage"' in html and "<b>L</b><small>Laser</small>" in html
+    plain, _ = labels.label_html("SK000001", {"job_number": "J-1", "parts": "P1 x1"})
+    assert 'class="stage"' not in plain and 'class="job">' in plain
+
+
+def test_a_label_takes_the_tasks_step_or_the_one_given_and_a_reprint_keeps_it():
+    x = _routed()
+    a = services.save_skid(x["cut"], x["job"], "P1-1-J-1 x1", None)
+    b = services.save_skid(x["cut"], x["job"], "P1-1-J-1 x1", None, step="F")
+    assert db.scalar("SELECT step FROM skids WHERE id = :i", i=int(a["id"])) == "L" and db.scalar("SELECT step FROM skids WHERE id = :i", i=int(b["id"])) == "F"
+    services.save_skid(x["cut"], x["job"], "P1-1-J-1 x2", None, int(b["id"]))
+    assert db.scalar("SELECT step FROM skids WHERE id = :i", i=int(b["id"])) == "F"
+    assert services.label_info(x["cut"])["step"] == "L"

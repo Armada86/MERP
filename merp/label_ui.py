@@ -3,7 +3,7 @@
 import streamlit as st
 import streamlit.components.v1 as components
 
-from merp import auth, labels, live, services, ui, util
+from merp import auth, labels, live, services, steps, ui, util
 
 
 def offer(where: str) -> None:
@@ -50,6 +50,15 @@ def _dialog(task_id: int) -> None:
              "project": a.text_input("Project name", info["project"] or "", key=k("project"), max_chars=80),
              "task": b.text_input("Task name", info["task"] or "", key=k("task"), max_chars=80)}
         f["task_code"] = info["task_code"]                                  # the serial number of the task: automatic, printed on the TASK line
+        names = steps.names()
+        opts = [None] + [r.letter for r in steps.steps_df().itertuples()]
+        if info.get("step") and info["step"] not in opts:
+            opts.append(info["step"])
+        start = (util.nn(skids[0].get("step")) if skids else None) or info.get("step")
+        f["step"] = st.selectbox("Step (the big letter on the label)", opts, index=opts.index(start) if start in opts else 0, key=k("step"),
+                                 format_func=lambda x: "No step" if x is None else f"{x} · {names.get(x, '')}",
+                                 help="The manufacturing step the pieces on this label came out of. It starts as the step of the task.")
+        f["step_name"] = names.get(f["step"], "") if f["step"] else ''
         st.caption(f"Task number {info['task_code']} (automatic). A task can make several labels, each with its own part numbers.")
         if info.get("scope"):                      # only tasks that belong to a scope; it is printed on the label as SCOPE
             f["scope"] = st.text_input("Scope", info["scope"], key=k("scope"), max_chars=80)
@@ -64,7 +73,7 @@ def _dialog(task_id: int) -> None:
         skid_id = st.selectbox("Skid", list(options), format_func=options.get, key=k("skid"),
                                help="Print the same skid's label again, or make the label of another skid from this task.") if skids else None
         if st.button("Make the label", type="primary", icon=":material/qr_code_2:", width="stretch", key=k("make")):
-            ss[k("made")] = made = services.save_skid(task_id, int(info["job_id"]), f["parts"].strip(), user["id"], skid_id)
+            ss[k("made")] = made = services.save_skid(task_id, int(info["job_id"]), f["parts"].strip(), user["id"], skid_id, f["step"])
             ss[k("skid_pending")] = int(made["id"])
             live.release()
             st.rerun(scope="fragment")

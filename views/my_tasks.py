@@ -1,14 +1,15 @@
 import streamlit as st
 
-from merp import auth, db, items, items_ui, label_ui, services, ui, util
+from merp import auth, db, items, items_ui, label_ui, services, steps, ui, util
 
 user = auth.current_user()
 st.title("My work")
 label_ui.offer("my")
 
 PRIO_LABEL = ui.PRIORITY_LABEL
+step_names = steps.names()
 tasks = db.df("""
-    SELECT t.id, j.job_number, pr.name AS job, j.priority, t.sequence, t.name, t.description,
+    SELECT t.id, t.step, j.job_number, pr.name AS job, j.priority, t.sequence, t.name, t.description,
            d.name AS department, t.status, t.start_date, t.due_date, t.estimated_hours,
            (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
            (t.run_started_at IS NOT NULL) AS running,
@@ -200,7 +201,7 @@ def card(t, is_queue: bool):
         st.markdown(
             f'<div class="t-head"><div class="t-job">{ui.e(t.job_number)}<span>{ui.e(t.job)}</span></div>'
             f'<div>{urgent} {"" if is_queue else ui.chip(t.status)}</div></div>'
-            f'<div class="t-name">{ui.e(t.name)} <span class="serial">{util.task_code(t.id)}</span></div>'
+            f'<div class="t-name">{ui.step_badge(util.nn(t.step), step_names.get(util.nn(t.step)))}{ui.e(t.name)} <span class="serial">{util.task_code(t.id)}</span></div>'
             f'<div class="t-meta">{ui.e(t.department)} · {due}{prio}{team}</div>'
             + (f'<div class="t-meta"><b>On the clock:</b> {ui.e(", ".join(on_clock))}</div>' if on_clock else "")
             + (f'<div class="t-meta"><b>Taken from lots:</b> {ui.e(", ".join(f"{r.code} ({float(r.qty):g} {r.unit})" for r in my_draws.itertuples()))}</div>'

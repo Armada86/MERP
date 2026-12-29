@@ -17,6 +17,10 @@ needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")
 
 from merp import db  # noqa: E402  (after DATABASE_URL is set)
 
+import re  # noqa: E402
+
+_STEP_SEED = re.search(r"INSERT INTO process_steps.*?;", (Path(__file__).resolve().parent.parent / "merp" / "migrations" / "010_process_steps.sql").read_text(), re.S).group(0)
+
 _WIPE = """
 DO $$ DECLARE r record;
 BEGIN
@@ -36,6 +40,7 @@ def clean():
     with engine.begin() as conn:
         conn.exec_driver_sql(_WIPE)
         conn.exec_driver_sql("INSERT INTO app_state (id) VALUES (1) ON CONFLICT DO NOTHING")
+        conn.exec_driver_sql(_STEP_SEED)                                  # the ten steps come with the app, not with a test
     db._cached_df.clear()
     yield engine
     db._cached_df.clear()

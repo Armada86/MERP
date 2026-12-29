@@ -206,6 +206,7 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .tr-node.s-completed { background: #F3F6FA; }
 .tr-node.waits { border-style: dashed; border-left-style: solid; }
 .serial { font-size: .72rem; font-weight: 700; letter-spacing: .04em; color: var(--muted); border: 1px solid var(--line, #c9d1da); border-radius: 6px; padding: 1px 6px; margin: 0 .5rem; white-space: nowrap; vertical-align: middle; }
+.stepb { display: inline-block; min-width: 1.35rem; text-align: center; margin-right: .35rem; padding: 0 .3rem; border-radius: 5px; background: var(--ink); color: #fff; font-weight: 800; font-size: .8rem; letter-spacing: .02em; vertical-align: middle; }
 .tr-name { font-weight: 700; } .tr-meta { color: var(--muted); font-size: .85rem; }
 .tr-wait { color: var(--oxide); font-size: .85rem; font-weight: 600; } .tr-also { color: var(--muted); font-size: .8rem; font-style: italic; }
 .tr-scope > summary { cursor: pointer; list-style: none; font-weight: 700; background: #E3ECF3; border-left-color: var(--brand); }
@@ -253,6 +254,15 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 [class*="st-key-trow-"] [data-testid="stNumberInputStepUp"], [class*="st-key-trow-"] [data-testid="stNumberInputStepDown"] { display: none; }
 [class*="st-key-trow-"] input[type="number"], [class*="st-key-trow-"] [data-testid="stNumberInput"] input { text-align: right; font-weight: 700; }
 [class*="st-key-trow-"] button { min-height: 2.2rem; padding: 0 .3rem; }
+[class*="st-key-tstep-"] button { min-height: 1.9rem; padding: 0; font-weight: 700; }
+[class*="st-key-tstep-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .25rem !important; }
+[class*="st-key-tstep-"] [data-testid="stColumn"] { min-width: 0 !important; }
+.tri-steps { font-size: .72rem; font-weight: 700; letter-spacing: .05em; color: var(--muted); text-transform: uppercase; }
+.itbl td.steps { white-space: nowrap; }
+.stp { display: inline-block; min-width: 1.6rem; text-align: center; margin-right: .25rem; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; font-weight: 700; font-size: .82rem; color: var(--muted); background: var(--sheet); }
+.stp i { font-style: normal; font-weight: 600; margin-left: .3rem; font-size: .72rem; }
+.stp.part { color: #8a5a00; border-color: #e0b24d; background: #fff6df; }
+.stp.done { color: #1d6b3a; border-color: #86c79a; background: #e6f5ec; }
 .itbl { overflow-x: auto; margin: 0 0 .6rem; }
 .itbl table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .itbl th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #5b6770); padding: .35rem .5rem; border-bottom: 2px solid var(--line, #cfd6db); }
@@ -664,7 +674,7 @@ def close_detail(key: str) -> None:
 
 
 # Which Setups sections each role may open, and the list key each section uses.
-SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials", "Shop layout"]}
+SETUP_AREAS = {"admin": ["Employees", "Departments", "Materials", "Steps", "Shop layout"]}
 SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat"}
 
 
@@ -828,6 +838,12 @@ def short_stock_message(short) -> str:
     items = ", ".join(f"{name}: {qty:g}" for name, qty in short)
     return (f"The task is done. Stock is now below zero for {items}. The count is probably out of date: "
             "ask a supervisor to check the stock of the material.")
+
+
+def step_badge(letter, name: str | None = None) -> str:
+    """The manufacturing step of a task as a small dark letter (nothing when the task has no step)."""
+    letter = str(letter or "").strip()[:1].upper()
+    return f'<span class="stepb" title="{e(name or letter)}">{e(letter)}</span>' if letter else ""
 
 
 def e(value) -> str:

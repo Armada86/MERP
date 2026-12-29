@@ -2,7 +2,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import auth, db, items, items_ui, label_ui, live, reopen_ui, services, shop_layout_ui, ui, util
+from merp import auth, db, items, items_ui, label_ui, live, reopen_ui, services, shop_layout_ui, steps, ui, util
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
@@ -22,6 +22,7 @@ ss = st.session_state
 depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
 mats = db.df("SELECT id, name, unit FROM raw_materials ORDER BY name")
 dept_name = dict(zip(depts["id"], depts["name"]))
+step_names = steps.names()
 mat_label = {r.id: f"{r.name} ({r.unit})" for r in mats.itertuples()}
 label_to_mat = {v: k for k, v in mat_label.items()}
 emps = db.df("SELECT id, full_name, role, department_id FROM employees WHERE active AND shop_floor ORDER BY full_name")
@@ -139,6 +140,20 @@ def edit_job_dialog(job):
                 st.error(str(ex))
 
 
+def step_pick(dep, current, key, locked=False):
+    """The manufacturing step of the task (a letter; the label made at the task prints it). Starts from the department when its name fits a step
+    (Laser -> L). Kept outside the form so it follows the department. Locked once pieces are counted on the task."""
+    sdf = steps.steps_df(active_only=False)
+    opts = {r.letter: f"{r.letter} · {r.name}" for r in sdf.itertuples() if r.active or r.letter == current}
+    start = current or (steps.suggest(dept_name.get(dep)) if current is None and not locked else None)
+    ids = [None] + list(opts)
+    return st.selectbox("Step", ids, index=ids.index(start) if start in opts else 0, key=key, disabled=locked,
+                        format_func=lambda i: "No step" if i is None else opts[i],
+                        help="Which manufacturing step this task is (J water jet, L laser, M machining ...). The label made at this task prints the letter big. "
+                             + ("Pieces are counted on this task, so its step cannot change." if locked else
+                                "Pieces counted before the last step of a part's route are 'through step', not 'made' yet."))
+
+
 def station_pick(dep, current, key):
     """The station of the department (a shape of the shop plan) the task is done at; shown only when the department has
     stations in the plan. Kept outside the form so it follows the department without reloading the page."""
@@ -228,7 +243,9 @@ def add_task_dialog(job_id: int):
     dep = st.selectbox("Department", depts["id"].tolist(), format_func=dept_name.get, key=f"nt_dept_{job_id}")
     scp = scope_pick(job_id, st.session_state.pop("_new_task_scope", None), f"nt_scope_{job_id}")
     stn = station_pick(dep, None, f"nt_stn_{job_id}_{dep}")
+    stp = step_pick(dep, None, f"nt_step_{job_id}_{dep}")
     io = items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
+    items_ui.route_check(stp, io)
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
     pool = emps if any_dept else emps[emps["department_id"] == dep]
     with st.form(f"new_task_{job_id}"):
@@ -258,7 +275,7 @@ def add_task_dialog(job_id: int):
                 try:
                     services.add_task(job_id, name.strip(), desc.strip(), int(dep), start, due_t, hours,
                                       [int(o) for o in ops], need_from(mat_rows), prereq_ids=prereqs, station_id=stn, scope_id=scp,
-                                      inputs=io[0] if io else None, outputs=io[1] if io else None)
+                                      inputs=io[0] if io else None, outputs=io[1] if io else None, step=stp)
                 except ValueError as ex:
                     st.error(str(ex))
                     return
@@ -275,7 +292,10 @@ def edit_task_dialog(t):
                        format_func=dept_name.get, key=f"et_dept_{t['id']}")
     scp = scope_pick(t["job_id"], util.nn(t["scope_id"]) and int(t["scope_id"]), f"et_scope_{t['id']}")
     stn = station_pick(dep, util.nn(t["station_id"]), f"et_stn_{t['id']}_{dep}")
+    counted = bool(db.scalar("SELECT EXISTS (SELECT 1 FROM item_movements WHERE task_id = :t)", t=int(t["id"])))
+    stp = step_pick(dep, util.nn(t["step"]), f"et_step_{t['id']}_{dep}", locked=counted) if (util.nn(t["step"]) or not counted) else None
     io = items_ui.task_items_editor(scp, f"et{t['id']}", int(t["id"]))
+    items_ui.route_check(stp, io)
     with st.form(f"edit_task_{t['id']}"):
         name = st.text_input("Task name", t["name"])
         desc = st.text_area("Instructions", util.nn(t["description"]) or "", height=80)
@@ -301,7 +321,7 @@ def edit_task_dialog(t):
                 try:
                     services.update_task(int(t["id"]), name.strip(), desc.strip(), int(dep), start, due_t, hours, need_from(mats_ed),
                                          prereq_ids=prereqs, station_id=stn, scope_id=scp,
-                                         inputs=io[0] if io else None, outputs=io[1] if io else None)
+                                         inputs=io[0] if io else None, outputs=io[1] if io else None, step=stp if (util.nn(t["step"]) or not counted) else util.nn(t["step"]))
                 except ValueError as ex:
                     st.error(str(ex))
                     return
@@ -319,7 +339,7 @@ def tree_node(t, kids, by_id) -> str:
     extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
     html = (f'<li><div class="tr-node tr-go s-{t["status"]}{" waits" if waiting else ""}" data-tt="{int(t["id"])}" role="link" tabindex="0" title="Open this task" '
             f'style="border-left-color:{ui.state_colour(ui.task_state(t["status"], due_t))}">'
-            f'<span class="tr-name">{ui.e(t["name"])}</span><span class="serial">{util.task_code(t["id"])}</span>{ui.chip(t["status"])}'
+            f'<span class="tr-name">{ui.step_badge(util.nn(t["step"]), step_names.get(util.nn(t["step"])))}{ui.e(t["name"])}</span><span class="serial">{util.task_code(t["id"])}</span>{ui.chip(t["status"])}'
             f'<span class="tr-meta">{meta}</span>'
             + (f'<span class="tr-wait">Waiting for: {ui.e(", ".join(waiting))}</span>' if waiting else "")
             + (f'<span class="tr-also">Also after: {ui.e(", ".join(extra))}</span>' if extra else "")
@@ -377,7 +397,7 @@ def tree_view():
         ui.empty_state("No jobs yet", "Add the first job to get started.")
         return
     all_tasks = db.df("""
-        SELECT t.id, t.job_id, t.sequence, t.name, t.status, t.due_date, d.name AS department,
+        SELECT t.id, t.job_id, t.sequence, t.name, t.status, t.step, t.due_date, d.name AS department,
                t.scope_id,
                COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
                COALESCE((SELECT array_agg(p.prerequisite_id) FROM task_prerequisites p WHERE p.task_id = t.id), '{}') AS prereq_ids,
@@ -547,7 +567,7 @@ def task_card(t):
     else:                                                          # started: show how far each line has come (6 of 10)
         makes, uses = items.io_progress(task_io, item_counts, int(t["id"]), "output"), items.io_progress(task_io, item_counts, int(t["id"]), "input")
     with st.container(key=f"jt-{ui.task_state(t['status'], tdue)}-{t['id']}"):
-        st.html(f'<span id="task-{int(t["id"])}"></span><div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span><span class="serial">{util.task_code(t["id"])}</span>{ui.chip(t["status"])}</div>'
+        st.html(f'<span id="task-{int(t["id"])}"></span><div class="jt-head"><span class="jt-name">{ui.step_badge(util.nn(t["step"]), step_names.get(util.nn(t["step"])))}{ui.e(t["name"])}</span><span class="serial">{util.task_code(t["id"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
                 + (f'<div class="jt-meta"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</div>' if waiting else "")

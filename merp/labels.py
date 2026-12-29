@@ -54,17 +54,21 @@ def _row(name: str, value: str) -> str:
 
 
 def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
-    """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, scope (optional), task_code (the task's serial number, TK000123), task (its name), department, finished_by, date, parts."""
+    """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, step / step_name (the manufacturing step: a big letter on the label), scope (optional), task_code (the task's serial number, TK000123), task (its name), department, finished_by, date, parts."""
     bh = SIZES.get(size, SIZES[DEFAULT_SIZE])[3]
     parts = split_parts(f.get("parts"))
     void = '<div class="void">VOIDED · DO NOT USE</div>' if f.get("void") else ""            # a label of a task that was reopened and whose labels were voided
+    step = str(f.get("step") or "").strip()[:1].upper()
+    job = f'<div class="job"{chr(32) + "style=" + chr(34) + "border:0;padding:0" + chr(34) if step else ""}><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>'
+    job_line = (f'<div class="jobline">{job}<div class="stage" title="{escape(f.get("step_name") or "")}"><b>{escape(step)}</b>'
+                f'<small>{escape((f.get("step_name") or "").split(" (")[0])}</small></div></div>') if step else job            # the step the pieces came out of, big
     t = parts_summary(f.get("parts"))
     size_em = 1 if len(parts) <= 14 else .88 if len(parts) <= 24 else .76              # a long list is set smaller so the whole list fits above the total
     total = (f'<div class="total"><span>TOTAL</span><b>{t["pieces"]} pcs</b><span>{t["count"]} part number{"" if t["count"] == 1 else "s"}</span></div>'
              if t["pieces"] is not None else f'<div class="total"><span>TOTAL</span><b>{t["count"]} part number{"" if t["count"] == 1 else "s"}</b></div>') if parts else ""
     label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>{void}
 <div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
-<div class="job"><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>
+{job_line}
 {_row("PROJECT", f.get("project"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{(_row("TASK", f.get("task_code")) + _row("TASK NAME", f.get("task"))) if f.get("task_code") else _row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
 <div class="parts"><span>PART NUMBERS</span><div style="font-size:{size_em}em">{" · ".join(f'<span style="white-space:nowrap">{escape(p)}</span>' for p in parts)}</div></div>{total}</div>"""
     return _page(label, size, copies)
@@ -102,6 +106,9 @@ body{{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000;background:#ece
 .code{{text-align:center;font:700 1.3em "Courier New",monospace;letter-spacing:.18em;margin-top:-.15em}}
 .job{{display:flex;align-items:baseline;gap:.5em;border-top:2px solid #000;padding-top:.25em}}
 .job span{{font-size:.7em;font-weight:700}}.job b{{font-size:2.3em;line-height:1}}
+.jobline{{display:flex;align-items:center;justify-content:space-between;gap:.6em;border-top:2px solid #000;padding-top:.3em}}
+.stage{{flex:none;min-width:4.6em;height:4.6em;padding:0 .3em;background:#000;color:#fff;border-radius:.3em;display:flex;flex-direction:column;align-items:center;justify-content:center}}
+.stage b{{font-size:3.4em;line-height:.95}}.stage small{{font-size:.5em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}}
 .r{{display:grid;grid-template-columns:23% 1fr;gap:.4em;align-items:baseline}}
 .r span,.parts span{{font-size:.62em;font-weight:700;color:#444;letter-spacing:.04em}}
 .r b{{font-size:1.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
