@@ -286,9 +286,32 @@ def reopen_job(job_id: int) -> None:
         audit.record("job.reopen", "job", job_id, conn=conn)
 
 
-def reopen_task(task_id: int, by: int | None = None) -> bool:
+def reopen_preview(task_id: int) -> dict:
+    """What reopening a task would touch besides the task itself, for the question put to the administrator: the parts it counted (what it made,
+    scrapped and used, the stock of each now and if the counts were taken back) and the live skid labels made from it."""
+    parts = db.df_fresh("""
+        SELECT i.id AS item_id, i.part_number || '-' || sc.number || '-' || j.job_number AS code,
+               COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'made'), 0)::int AS made, COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'scrap'), 0)::int AS scrap,
+               COALESCE(SUM(m.qty) FILTER (WHERE m.kind = 'used'), 0)::int AS used,
+               (SELECT COALESCE(SUM(x.qty) FILTER (WHERE x.kind = 'made'), 0) - COALESCE(SUM(x.qty) FILTER (WHERE x.kind = 'used'), 0)
+                FROM item_movements x WHERE x.item_id = i.id)::int AS stock
+        FROM item_movements m JOIN scope_items i ON i.id = m.item_id JOIN scopes sc ON sc.id = i.scope_id JOIN jobs j ON j.id = sc.job_id
+        WHERE m.task_id = :t GROUP BY i.id, i.part_number, sc.number, j.job_number
+        HAVING SUM(m.qty) FILTER (WHERE m.kind = 'made') <> 0 OR SUM(m.qty) FILTER (WHERE m.kind = 'scrap') <> 0 OR SUM(m.qty) FILTER (WHERE m.kind = 'used') <> 0
+        ORDER BY i.part_number""", t=task_id)
+    parts["stock_after"] = parts["stock"] - parts["made"] + parts["used"]                        # without what this task made, and with what it used put back
+    skids = db.df_fresh("SELECT id, code, part_numbers FROM skids WHERE task_id = :t AND voided_at IS NULL ORDER BY id", t=task_id)
+    return {"parts": parts, "skids": skids}
+
+
+def reopen_task(task_id: int, by: int | None = None, parts: str = "keep", labels: str = "keep", reason: str = "") -> bool:
     """Undo 'Mark as done' (administrators): the task goes back to Paused with its time kept, and the material it used goes back into stock.
-    Returns False if the task was not finished."""
+    parts: 'keep' leaves the pieces it counted in stock (it continues from those counts); 'take_back' cancels every count of the task (stock goes
+    back to what it was before it). labels: 'keep' leaves its skid labels valid; 'void' marks them voided (they stay in the list). reason is kept
+    with the voided labels and in the audit log. Returns False if the task was not finished."""
+    if parts not in ("keep", "take_back") or labels not in ("keep", "void"):
+        raise ValueError("Choose to keep or take back the parts, and to keep or void the labels.")
+    reason = " ".join((reason or "").split())[:300]
     with db.get_engine().begin() as conn:
         row = conn.execute(text("""
             UPDATE tasks SET status = 'paused', completed_at = NULL, completed_by = NULL, run_started_at = NULL
@@ -296,8 +319,13 @@ def reopen_task(task_id: int, by: int | None = None) -> bool:
         if row is None:
             return False
         restored = _restore_task_stock(conn, [task_id], "Task reopened", by)
+        taken = items.take_back_task(conn, task_id, by, "Task reopened: counts taken back" + (f" ({reason})" if reason else "")) if parts == "take_back" else []
+        voided = [r[0] for r in conn.execute(text("UPDATE skids SET voided_at = now(), voided_by = :b, void_reason = :r WHERE task_id = :t AND voided_at IS NULL "
+                                                  "RETURNING code"), {"t": task_id, "b": by, "r": reason or None})] if labels == "void" else []
         refresh_job_status(conn, row[0])
-        audit.record("task.reopen", "task", task_id, {"task": row[1], "materials_returned_to_stock": restored}, conn=conn)
+        audit.record("task.reopen", "task", task_id, {"task": row[1], "materials_returned_to_stock": restored,
+                                                      "parts": "taken back" if parts == "take_back" else "kept", "counts_taken_back": len(taken),
+                                                      "labels": "voided" if labels == "void" else "kept", "labels_voided": sorted(voided), "reason": reason or None}, conn=conn)
     return True
 
 
@@ -805,7 +833,7 @@ def label_info(task_id: int) -> dict | None:
 
 
 def skids_for_task(task_id: int) -> list[dict]:
-    r = db.df("SELECT id, code, part_numbers FROM skids WHERE task_id = :t ORDER BY id", t=task_id)
+    r = db.df("SELECT id, code, part_numbers FROM skids WHERE task_id = :t AND voided_at IS NULL ORDER BY id", t=task_id)          # (a voided label is not printed again)
     return r.to_dict("records")
 
 

@@ -667,3 +667,36 @@ def test_scanning_a_lot_label_opens_the_lot_and_an_unknown_number_shows_a_messag
     at.text_input(key="lbl_scan").set_value(lot["code"]).run()
     assert not at.exception, [e.value for e in at.exception]
     assert [m.label for m in at.metric][:3] == ["Received", "Left in the lot", "Received on"]
+
+
+# ---------------------------------------------------------------- reopening a finished task that counted parts and made a label
+def test_reopening_a_task_that_counted_parts_asks_what_to_do_with_them_and_with_the_labels(shop):
+    a = shop["tasks"][0]                                                                  # the finished task
+    p1 = shop["items"]["p1"]
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty) VALUES (:i, :t, 'made', 10)", i=p1, t=a)
+    skid = services.save_skid(a, shop["job"], "P-1 x10", shop["admin"])
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"danger-reopen-{a}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.radio(key=f"ro_{a}_parts").value == "keep" and at.radio(key=f"ro_{a}_labels").value == "keep"      # nothing is lost unless chosen
+    at.radio(key=f"ro_{a}_parts").set_value("take_back").run()
+    assert at.radio(key=f"ro_{a}_labels").value == "void"                                  # the labels follow the parts
+    at.text_input(key=f"ro_{a}_reason").set_value("wrong sheet")
+    at.button(key=f"ro_{a}_go").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert db.scalar("SELECT status FROM tasks WHERE id = :t", t=a) == "paused"
+    assert int(db.scalar("SELECT COALESCE(SUM(qty), 0) FROM item_movements WHERE task_id = :t AND kind = 'made'", t=a)) == 0
+    assert db.scalar("SELECT void_reason FROM skids WHERE id = :i", i=int(skid["id"])) == "wrong sheet"
+
+
+def test_a_finished_task_with_no_counts_and_no_label_is_reopened_with_the_plain_question(shop):
+    a = shop["tasks"][0]
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"danger-reopen-{a}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not [r for r in at.radio if r.key and r.key.startswith(f"ro_{a}_")]            # no choices to make
+    assert any(b.label == "Yes, reopen the task" for b in at.button)

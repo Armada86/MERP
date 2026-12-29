@@ -414,6 +414,18 @@ def undo_last(task_id: int, item_id: int, kind: str | None = None, by: int | Non
         return {"part_number": pn, "kind": last[2], "total": _net(conn, task_id, item_id, last[2]), "available": available(conn, item_id)}
 
 
+def take_back_task(conn, task_id: int, by: int | None, note: str = "Task reopened: counts taken back") -> list[tuple[str, str, int]]:
+    """Undo everything a task has counted (made, scrap, used): one new row per item and kind that cancels its net (the old rows stay, like every
+    other correction), so the stock of those items goes back to what it was before the task. Returns [(part number, kind, pieces taken back)]."""
+    rows = conn.execute(text("""
+        SELECT m.item_id, m.kind, SUM(m.qty)::int, i.part_number FROM item_movements m JOIN scope_items i ON i.id = m.item_id
+        WHERE m.task_id = :t GROUP BY m.item_id, m.kind, i.part_number HAVING SUM(m.qty) <> 0 ORDER BY i.part_number, m.kind"""), {"t": task_id}).all()
+    for item_id, kind, net, _pn in rows:
+        conn.execute(text("INSERT INTO item_movements (item_id, task_id, kind, qty, note, created_by) VALUES (:i, :t, :k, :q, :n, :b)"),
+                     {"i": item_id, "t": task_id, "k": kind, "q": -int(net), "n": note, "b": by})
+    return [(r[3], r[1], int(r[2])) for r in rows]
+
+
 def finish_counts(conn, task_id: int, final: dict[int, int], by: int | None) -> list[tuple[str, int]]:
     """When a task is finished: make its counts equal to the confirmed quantities (made for what it makes, used for what it uses), writing only the
     difference. Returns [(part number, available)] for the items that now show more used than was made."""

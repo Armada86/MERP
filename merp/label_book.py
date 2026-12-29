@@ -20,12 +20,12 @@ def labels_df() -> pd.DataFrame:
     return db.df("""
         SELECT * FROM (
             SELECT s.id::bigint AS id, s.code, 'skid' AS kind, j.job_number AS title, COALESCE(p.name, '') AS sub, COALESCE(t.name, '') AS what,
-                   s.part_numbers AS detail, s.created_at AS at, COALESCE(e.full_name, '') AS who
+                   s.part_numbers AS detail, s.created_at AS at, COALESCE(e.full_name, '') AS who, (s.voided_at IS NOT NULL) AS voided
             FROM skids s JOIN jobs j ON j.id = s.job_id LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN tasks t ON t.id = s.task_id
                  LEFT JOIN employees e ON e.id = s.created_by
             UNION ALL
             SELECT -l.id, l.code, 'lot', m.name, COALESCE(l.supplier, ''), COALESCE(l.reference, ''),
-                   trim(trailing '.' FROM trim(trailing '0' FROM l.qty_received::text)) || ' ' || m.unit, l.received_at, COALESCE(e.full_name, '')
+                   trim(trailing '.' FROM trim(trailing '0' FROM l.qty_received::text)) || ' ' || m.unit, l.received_at, COALESCE(e.full_name, ''), FALSE
             FROM material_lots l JOIN raw_materials m ON m.id = l.material_id LEFT JOIN employees e ON e.id = l.received_by
         ) x ORDER BY at DESC, code DESC LIMIT 3000""")
 
@@ -59,10 +59,11 @@ def skid_fields(skid_id: int) -> dict | None:
     """What the label of a skid shows, from what is stored (the person who finished the task; the date it was made)."""
     r = db.df_fresh("""
         SELECT s.id, s.code, s.part_numbers, s.created_at, j.id AS job_id, j.job_number, p.name AS project, t.name AS task, d.name AS department,
-               sc.number || ' · ' || sc.title AS scope, COALESCE(ce.full_name, e.full_name) AS finished_by
+               sc.number || ' · ' || sc.title AS scope, COALESCE(ce.full_name, e.full_name) AS finished_by,
+               s.voided_at, s.void_reason, ve.full_name AS voided_by
         FROM skids s JOIN jobs j ON j.id = s.job_id LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN tasks t ON t.id = s.task_id
              LEFT JOIN departments d ON d.id = t.department_id LEFT JOIN scopes sc ON sc.id = t.scope_id
-             LEFT JOIN employees ce ON ce.id = t.completed_by LEFT JOIN employees e ON e.id = s.created_by
+             LEFT JOIN employees ce ON ce.id = t.completed_by LEFT JOIN employees e ON e.id = s.created_by LEFT JOIN employees ve ON ve.id = s.voided_by
         WHERE s.id = :i""", i=int(skid_id))
     return None if r.empty else {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
 
@@ -84,7 +85,7 @@ def _scan() -> None:
 
 def _contents(r) -> str:
     if r["kind"] == "skid":
-        return ui.e(labels.total_text(r["detail"]) or "no part numbers")
+        return ui.e(labels.total_text(r["detail"]) or "no part numbers") + (' <span class="chip chip-blocked">Voided</span>' if r["voided"] else "")
     return ui.e(r["detail"])
 
 
@@ -138,6 +139,10 @@ def _skid_detail(skid_id: int) -> None:
     a.metric("Total pieces", "-" if t["pieces"] is None else t["pieces"], help="The quantities of the part numbers on the label added up.")
     b.metric("Part numbers", t["count"])
     c.metric("Made", util.local(d["created_at"]).strftime("%Y-%m-%d"))
+    if d.get("voided_at"):
+        st.error(f'This label was voided on {util.local(d["voided_at"]).strftime("%Y-%m-%d %H:%M")}'
+                 f'{" by " + d["voided_by"] if d.get("voided_by") else ""}{": " + d["void_reason"] if d.get("void_reason") else ""}. '
+                 "Do not use it: the task was reopened and its labels were voided.")
     if st.button(f"Open job {d['job_number']}", key=f"mlabel_job_{skid_id}", icon=":material/open_in_new:"):
         ui.open_item("job", int(d["job_id"]))
         st.switch_page("views/jobs.py")
@@ -147,7 +152,7 @@ def _skid_detail(skid_id: int) -> None:
     size, copies = _size_and_copies()
     f = {"job_number": d["job_number"], "project": d.get("project") or "", "scope": d.get("scope") or "", "task": d.get("task") or "",
          "department": d.get("department") or "", "finished_by": d.get("finished_by") or "", "parts": d["part_numbers"],
-         "date": util.local(d["created_at"]).strftime("%Y-%m-%d")}
+         "date": util.local(d["created_at"]).strftime("%Y-%m-%d"), "void": bool(d.get("voided_at"))}
     html, height = labels.label_html(d["code"], f, size, copies)
     components.html(html, height=height)
 

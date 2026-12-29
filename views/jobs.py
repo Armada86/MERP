@@ -2,7 +2,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import auth, db, items, items_ui, label_ui, live, services, shop_layout_ui, ui, util
+from merp import auth, db, items, items_ui, label_ui, live, reopen_ui, services, shop_layout_ui, ui, util
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
@@ -604,9 +604,7 @@ def task_card(t):
             if t["status"] == "completed":
                 st.caption("Finished tasks can't be edited.")
                 if is_admin and st.button("Reopen task", key=f"danger-reopen-{t['id']}", icon=":material/undo:", width="stretch"):
-                    ui.confirm("Reopen this task?", f"“{t['name']}” goes back to Paused with its time kept, and the material it used is put back into stock. "
-                               "Finish it again when it is really done.", "Yes, reopen the task",
-                               lambda tid=int(t["id"]): services.reopen_task(tid, by=user["id"]), keep_label="No, keep it done")
+                    reopen_ui.open_reopen(t, user["id"])            # asks what happens to the parts it counted and the labels it made
             elif st.button("Edit task", key=f"edtask_{t['id']}", icon=":material/edit:", width="stretch"):
                 ui.show_dialog(edit_task_dialog, t)
             if st.button("Delete task", key=f"danger-deltask-{t['id']}", icon=":material/delete:", width="stretch"):
