@@ -54,7 +54,7 @@ def _row(name: str, value: str) -> str:
 
 
 def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) -> tuple[str, int]:
-    """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, scope (optional), task, department, finished_by, date, parts."""
+    """(the HTML of the page, a good height for the frame in pixels). f: job_number, project, scope (optional), task_code (the task's serial number, TK000123), task (its name), department, finished_by, date, parts."""
     bh = SIZES.get(size, SIZES[DEFAULT_SIZE])[3]
     parts = split_parts(f.get("parts"))
     void = '<div class="void">VOIDED · DO NOT USE</div>' if f.get("void") else ""            # a label of a task that was reopened and whose labels were voided
@@ -65,7 +65,7 @@ def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) ->
     label = f"""<div class="label"><div class="top"><span>MARIANI METAL FABRICATORS</span><span>{escape(f.get("date") or "")}</span></div>{void}
 <div class="bc" style="height:{bh}in">{code128_svg(code)}</div><div class="code">{escape(code)}</div>
 <div class="job"><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>
-{_row("PROJECT", f.get("project"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{_row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
+{_row("PROJECT", f.get("project"))}{_row("SCOPE", f.get("scope")) if f.get("scope") else ""}{(_row("TASK", f.get("task_code")) + _row("TASK NAME", f.get("task"))) if f.get("task_code") else _row("TASK", f.get("task"))}{_row("DEPARTMENT", f.get("department"))}{_row("FINISHED BY", f.get("finished_by"))}
 <div class="parts"><span>PART NUMBERS</span><div style="font-size:{size_em}em">{" · ".join(f'<span style="white-space:nowrap">{escape(p)}</span>' for p in parts)}</div></div>{total}</div>"""
     return _page(label, size, copies)
 

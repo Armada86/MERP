@@ -200,7 +200,7 @@ def card(t, is_queue: bool):
         st.markdown(
             f'<div class="t-head"><div class="t-job">{ui.e(t.job_number)}<span>{ui.e(t.job)}</span></div>'
             f'<div>{urgent} {"" if is_queue else ui.chip(t.status)}</div></div>'
-            f'<div class="t-name">{ui.e(t.name)}</div>'
+            f'<div class="t-name">{ui.e(t.name)} <span class="serial">{util.task_code(t.id)}</span></div>'
             f'<div class="t-meta">{ui.e(t.department)} · {due}{prio}{team}</div>'
             + (f'<div class="t-meta"><b>On the clock:</b> {ui.e(", ".join(on_clock))}</div>' if on_clock else "")
             + (f'<div class="t-meta"><b>Taken from lots:</b> {ui.e(", ".join(f"{r.code} ({float(r.qty):g} {r.unit})" for r in my_draws.itertuples()))}</div>'

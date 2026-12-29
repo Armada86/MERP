@@ -341,6 +341,9 @@ def _net(conn, task_id: int, item_id: int, kind: str) -> int:
                             {"t": task_id, "i": item_id, "k": kind}).scalar())
 
 
+net = _net                                                   # (public name: the skid module reads the same totals)
+
+
 def available(conn, item_id: int) -> int:
     """Made minus used, over every task of the scope: what can still be taken into the next step."""
     return int(conn.execute(text("SELECT COALESCE(SUM(qty) FILTER (WHERE kind = 'made'), 0) - COALESCE(SUM(qty) FILTER (WHERE kind = 'used'), 0) "

@@ -205,6 +205,7 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
   background: #fff; border: 1px solid var(--line, #C9D1D6); border-left: 4px solid var(--steel); border-radius: 4px; }
 .tr-node.s-completed { background: #F3F6FA; }
 .tr-node.waits { border-style: dashed; border-left-style: solid; }
+.serial { font-size: .72rem; font-weight: 700; letter-spacing: .04em; color: var(--muted); border: 1px solid var(--line, #c9d1da); border-radius: 6px; padding: 1px 6px; margin: 0 .5rem; white-space: nowrap; vertical-align: middle; }
 .tr-name { font-weight: 700; } .tr-meta { color: var(--muted); font-size: .85rem; }
 .tr-wait { color: var(--oxide); font-size: .85rem; font-weight: 600; } .tr-also { color: var(--muted); font-size: .8rem; font-style: italic; }
 .tr-scope > summary { cursor: pointer; list-style: none; font-weight: 700; background: #E3ECF3; border-left-color: var(--brand); }

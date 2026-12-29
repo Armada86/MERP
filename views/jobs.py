@@ -319,7 +319,7 @@ def tree_node(t, kids, by_id) -> str:
     extra = [by_id[i]["name"] for i in t["prereq_ids"] if i in by_id and i != t["parent"]]
     html = (f'<li><div class="tr-node tr-go s-{t["status"]}{" waits" if waiting else ""}" data-tt="{int(t["id"])}" role="link" tabindex="0" title="Open this task" '
             f'style="border-left-color:{ui.state_colour(ui.task_state(t["status"], due_t))}">'
-            f'<span class="tr-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}'
+            f'<span class="tr-name">{ui.e(t["name"])}</span><span class="serial">{util.task_code(t["id"])}</span>{ui.chip(t["status"])}'
             f'<span class="tr-meta">{meta}</span>'
             + (f'<span class="tr-wait">Waiting for: {ui.e(", ".join(waiting))}</span>' if waiting else "")
             + (f'<span class="tr-also">Also after: {ui.e(", ".join(extra))}</span>' if extra else "")
@@ -547,7 +547,7 @@ def task_card(t):
     else:                                                          # started: show how far each line has come (6 of 10)
         makes, uses = items.io_progress(task_io, item_counts, int(t["id"]), "output"), items.io_progress(task_io, item_counts, int(t["id"]), "input")
     with st.container(key=f"jt-{ui.task_state(t['status'], tdue)}-{t['id']}"):
-        st.html(f'<span id="task-{int(t["id"])}"></span><div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span>{ui.chip(t["status"])}</div>'
+        st.html(f'<span id="task-{int(t["id"])}"></span><div class="jt-head"><span class="jt-name">{ui.e(t["name"])}</span><span class="serial">{util.task_code(t["id"])}</span>{ui.chip(t["status"])}</div>'
                 f'<div class="jt-meta">{" · ".join(meta)}</div>'
                 + (f'<div class="jt-meta">{ui.e(desc)}</div>' if desc else "")
                 + (f'<div class="jt-meta"><b>Waiting for:</b> {ui.e(", ".join(waiting))}</div>' if waiting else "")
@@ -608,9 +608,7 @@ def task_card(t):
             elif st.button("Edit task", key=f"edtask_{t['id']}", icon=":material/edit:", width="stretch"):
                 ui.show_dialog(edit_task_dialog, t)
             if st.button("Delete task", key=f"danger-deltask-{t['id']}", icon=":material/delete:", width="stretch"):
-                ui.confirm("Delete this task?", f"“{t['name']}” and its timer are permanently removed."
-                           + (" The material it used is put back into stock." if t["status"] == "completed" else ""),
-                           "Yes, delete the task", lambda tid=int(t["id"]): services.delete_task(tid, by=user["id"]), keep_label="No, keep it")
+                reopen_ui.open_delete(t, user["id"])          # asks what happens to the parts it counted and the labels it made
 
 
 # a job with scopes lists its tasks under each scope (tasks without a scope last); a job without scopes is the flat list as before
