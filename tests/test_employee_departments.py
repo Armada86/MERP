@@ -183,3 +183,40 @@ def test_the_other_pages_that_list_people_open_and_show_their_departments():
     dep.run()
     assert not dep.exception
     assert steps.employee_departments() == {ann: sorted([laser, weld])}
+
+
+def test_a_task_offers_the_people_chosen_for_its_step_and_the_whole_department_while_nobody_is_chosen():
+    laser, weld = _setup()
+    ann = f.employee("ann", "operator", dept=laser)
+    f.employee("bob", "operator", dept=laser)
+    f.employee("cy", "operator", dept=weld)
+    job = f.job("J-1")
+    on_l, on_j, no_step = f.task(job, laser, "Cut"), f.task(job, laser, "Jet"), f.task(job, laser, "Odd")
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=on_l)
+    db.run("UPDATE tasks SET step = 'J' WHERE id = :t", t=on_j)
+    steps.set_station_step_employees("s1", "L", [ann])                                            # only Ann is chosen for laser; nobody for water jet
+    admin = f.employee("boss", "admin", dept=None, shop_floor=False)
+    at = signed_in("views/jobs.py", admin)
+    at.session_state["job_forced"] = job
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.multiselect(key=f"asg_{on_l}").options == ["Ann (Laser)"]                           # chosen for L: Bob is not offered
+    assert at.multiselect(key=f"asg_{on_j}").options == ["Ann (Laser)", "Bob (Laser)"]            # nobody chosen for J yet: the department
+    assert at.multiselect(key=f"asg_{no_step}").options == ["Ann (Laser)", "Bob (Laser)"]         # no step: the department
+    at.toggle(key=f"anyd_{on_l}").set_value(True).run()
+    assert at.multiselect(key=f"asg_{on_l}").options == ["Ann (Laser)", "Bob (Laser)", "Cy (Welding)"]   # "Show everyone" still lists everybody
+
+
+def test_a_person_already_on_a_task_stays_in_its_list_even_when_not_chosen_for_the_step():
+    laser, _ = _setup()
+    ann, bob = f.employee("ann", "operator", dept=laser), f.employee("bob", "operator", dept=laser)
+    job = f.job("J-1")
+    t = f.task(job, laser, "Cut", assignees=[bob])
+    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=t)
+    steps.set_station_step_employees("s1", "L", [ann])
+    admin = f.employee("boss", "admin", dept=None, shop_floor=False)
+    at = signed_in("views/jobs.py", admin)
+    at.session_state["job_forced"] = job
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.multiselect(key=f"asg_{t}").options == ["Ann (Laser)", "Bob (Laser)"]              # Bob was there before: he is kept, so saving does not drop him
