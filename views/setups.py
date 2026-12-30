@@ -182,34 +182,42 @@ def departments_area():
 
 # =============================================================================== Materials
 def _material_rules(mat_id: int, mat_name: str) -> None:
-    """Cutting rules inside a material: a part of this material starts at the step of the rule that fits its thickness (the tasks generator uses them for parts that
-    have no steps of their own). A rule belongs to the material with the same name as the part's material."""
+    """The cutting step of a material: a part made of it that has no steps of its own starts there (the tasks generator uses it). The thickness is already part of
+    the material, so there is only the step to choose. A part is of this material when the material written on it has this name."""
     sdf = steps_mod.steps_df(active_only=False)
     names = sdf.set_index("letter")["name"].to_dict()
     label = lambda letter: f"{letter} - {names.get(letter, '')}".rstrip(" -")                      # noqa: E731
-    st.subheader("Cutting rules")
-    st.caption(f"A part made of {mat_name} that has no steps of its own starts at the step of the rule that fits its thickness, for example 3/4\" gives J - Water jet. "
-               "Leave the thickness empty for a rule that fits every thickness of this material. A part is of this material when the material written on it has this name.")
-    rules = generate.rules_of(mat_name)
-    if rules.empty:
-        st.caption("No rule yet.")
-    for r in rules.itertuples():
-        a, b = st.columns([5, 1], vertical_alignment="center")
-        a.markdown(f"**{generate.util_nn(r.thickness) or 'Any thickness'}** → {label(r.step)}")
-        b.button("Delete", key=f"rule-del-{r.id}", on_click=lambda i=int(r.id): generate.delete_rule(i), width="stretch")
-    thick = generate.options()[1]
-    with st.form(f"add_rule_{mat_id}", clear_on_submit=True):
-        c1, c2 = st.columns([1, 1.4])
-        thickness = c1.selectbox("Thickness", thick, index=None, accept_new_options=True, placeholder='3/4"', key=f"rule_thk_{mat_id}",
-                                 help="Every thickness already on a part or in a rule is listed. Type a new one and it is offered from then on.")
-        letters = [x for x in sdf[sdf["active"]]["letter"]]
-        step = c2.selectbox("Step", letters, format_func=label, key=f"rule_step_{mat_id}")
-        if st.form_submit_button("Add rule", type="primary"):
-            try:
-                generate.add_rule(mat_name, thickness, step)
-                st.rerun()
-            except ValueError as ex:
-                st.error(str(ex))
+    st.subheader("Cutting rule")
+    st.caption(f"A part made of {mat_name} that has no steps of its own starts at this step. The thickness is already part of the material. "
+               "A part is of this material when the material written on it has this name.")
+    rule = generate.material_rule(mat_name)
+    letters = [x for x in sdf[sdf["active"]]["letter"]]
+    now = None if rule is None else rule["step"]
+    if now is not None and now not in letters:
+        letters.append(now)                                                       # a step switched off since: still shown, so the box is not empty
+    with st.form(f"set_rule_{mat_id}", border=False):
+        c1, c2 = st.columns([1.6, 1], vertical_alignment="bottom")
+        step = c1.selectbox("Cutting step", letters, index=letters.index(now) if now in letters else None, format_func=label,
+                            placeholder="No rule yet", key=f"rule_step_{mat_id}")
+        if c2.form_submit_button("Save rule", type="primary", width="stretch"):
+            if step is None:
+                st.error("Choose a step.")
+            else:
+                try:
+                    generate.set_material_rule(mat_name, step)
+                    st.rerun()
+                except ValueError as ex:
+                    st.error(str(ex))
+    if rule is not None:
+        st.button("Remove the rule", key=f"rule-del-{int(rule['id'])}", on_click=lambda i=int(rule["id"]): generate.delete_rule(i))
+    older = generate.rules_of(mat_name)
+    older = older[pd.Series([bool(generate.util_nn(t)) for t in older["thickness"]], index=older.index, dtype=bool)]
+    if not older.empty:                                                           # rules made when a thickness was asked for: still working, can be deleted
+        st.caption("Older rules of this material with a thickness (they still work and win over the rule above for that thickness):")
+        for r in older.itertuples():
+            a, b = st.columns([5, 1], vertical_alignment="center")
+            a.markdown(f"**{generate.util_nn(r.thickness)}** → {label(r.step)}")
+            b.button("Delete", key=f"rule-del-{r.id}", on_click=lambda i=int(r.id): generate.delete_rule(i), width="stretch")
 
 
 def _rules_outside(mats) -> None:
