@@ -84,7 +84,7 @@ def test_apply_puts_the_material_and_thickness_on_the_parts_and_makes_the_genera
     before = generate.plan(sc)
     assert any("no steps and no material" in n and "P004" in n for n in before["notes"])      # why the generator left it out
     res = drawings.apply(sc, rows)
-    assert res == {"set": 2, "added": 0, "same": 0, "skipped": 0, "routes": 0, "route_locked": 0, "notes": []}
+    assert res == {"set": 2, "added": 0, "same": 0, "skipped": 0, "routes": 1, "route_locked": 0, "notes": []}                  # P004 gets J (its rule); P001 had a route
     got = items.items_df([sc]).set_index("part_number")
     assert (got.loc["P001", "material"], got.loc["P001", "thickness"]) == ("316 Stainless Steel", '1/8"')
     assert (got.loc["P004", "material"], got.loc["P004", "thickness"]) == ("5052 aluminum", '3/4"')   # the spelling the rule already had
@@ -107,8 +107,11 @@ def test_parts_the_scope_does_not_have_are_added_only_when_asked_with_the_quanti
     job, sc = _scope()
     f.item(sc, "P001", 6)
     rows, _ = drawings.read_parts(_pdf([_sheet("P001"), _sheet("P002", qty="TEN [10]")]))
-    assert drawings.apply(sc, rows) == {"set": 1, "added": 0, "same": 0, "skipped": 1, "routes": 0, "route_locked": 0, "notes": []}
-    assert drawings.apply(sc, rows, add_missing=True) == {"set": 1, "added": 1, "same": 1, "skipped": 0, "routes": 0, "route_locked": 0, "notes": []}
+    first = drawings.apply(sc, rows)
+    assert (first["set"], first["added"], first["skipped"], first["routes"]) == (1, 0, 1, 0)
+    assert first["notes"] == ["P001: no cutting rule fits its material and thickness, so no route."]       # said, so nobody wonders why the Steps column is empty
+    second = drawings.apply(sc, rows, add_missing=True)
+    assert (second["set"], second["added"], second["same"], second["skipped"]) == (1, 1, 1, 0)
     got = items.items_df([sc]).set_index("part_number")
     assert (int(got.loc["P002", "qty_needed"]), got.loc["P002", "material"], got.loc["P002", "thickness"]) == (10, "316 Stainless Steel", '1/8"')
     assert items.violations() == []
@@ -141,10 +144,10 @@ def _bent_scope():
 def test_apply_gives_the_parts_a_route_from_the_rule_and_the_bends_and_flat_parts_only_the_cut():
     sc, ids, rows = _bent_scope()
     prev = {r["part_number"]: r for r in drawings.preview(sc, rows)}
-    assert [prev[p]["route"] for p in ("P001", "P003", "P004", "P007")] == [["L", "C"], None, None, ["L", "K"]]        # flat parts: the generator takes the cutting step
+    assert [prev[p]["route"] for p in ("P001", "P003", "P004", "P007")] == [["L", "C"], ["L"], ["J"], ["L", "K"]]      # flat parts get the cutting step only
     res = drawings.apply(sc, rows)
-    assert (res["routes"], res["route_locked"]) == (2, 0)
-    assert steps.routes(ids.values()) == {ids["P001"]: ["L", "C"], ids["P007"]: ["L", "K"]}
+    assert (res["routes"], res["route_locked"]) == (4, 0)
+    assert steps.routes(ids.values()) == {ids["P001"]: ["L", "C"], ids["P003"]: ["L"], ids["P004"]: ["J"], ids["P007"]: ["L", "K"]}
     again = drawings.apply(sc, rows)
     assert (again["set"], again["routes"], again["same"]) == (0, 0, 4)                         # a second reading changes nothing
     tasks = {(t["step"], tuple(t["numbers"])) for t in generate.plan(sc)["tasks"]}
@@ -198,6 +201,6 @@ def test_apply_names_every_part_with_bends_that_did_not_get_a_route_and_why():
     sc, ids, rows = _bent_scope()
     steps.set_route(ids["P007"], ["L"])                                                        # made by hand: kept
     res = drawings.apply(sc, rows)
-    assert res["routes"] == 1 and any(n.startswith("P007: keeps its route L") for n in res["notes"])           # P001 got its route, P007 kept the one made by hand
+    assert res["routes"] == 3 and any(n.startswith("P007: keeps its route L") for n in res["notes"])           # P001, P003, P004 got theirs, P007 kept the one made by hand
     flat = drawings.apply(sc, [r for r in rows if r["part_number"] == "P003"])
     assert flat["notes"] == []                                                                  # a flat part has nothing to explain

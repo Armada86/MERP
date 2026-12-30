@@ -146,17 +146,17 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
         it = have.get(r["part_number"].lower())
         row["item_id"] = int(it.id) if it is not None else None
         row["needs"] = int(it.qty_needed) if it is not None else None
-        # the route: the cutting step of the rule that fits, then rolling (C) and / or press brake (K) when the sheet shows bends; a part that has a route keeps it
+        # the route: the cutting step of the rule that fits, then rolling (C) and / or press brake (K) when the sheet shows bends (none: the cutting step only); a part that has a route keeps it
         row["route"], row["route_note"] = None, ""
         want = bend_steps(r.get("bends") or [], row["thickness"])
-        if set_routes and want:
+        if set_routes:                                                            # (a flat part gets its cutting step only, so the Steps column shows it)
             cut = generate.rule_step(row["material"], row["thickness"], rules)
             have_route = old.get(int(it.id), []) if it is not None else []
             kind = " and ".join(("rolling" if s == ROLL_STEP else "press brake") for s in want)
             if have_route:
-                row["route_note"] = f"keeps its route {' '.join(have_route)} (the drawing shows {kind})"
+                row["route_note"] = f"keeps its route {' '.join(have_route)} (the drawing shows {kind})" if want else ""
             elif cut is None:
-                row["route_note"] = f"needs {kind}, but no cutting rule fits, so no route"
+                row["route_note"] = (f"needs {kind}, but no" if want else "no") + " cutting rule fits its material and thickness, so no route"
             elif not set(want) <= active:
                 row["route_note"] = "a step is switched off in Setups > Steps, so no route"
             else:
@@ -175,7 +175,7 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
 
 def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes: bool = True) -> dict:
     """Put the material and thickness of the sheets on the parts of the scope (and add the parts that are not there, with the quantity of the drawing, when asked).
-    A part that has no route gets one from its bends (see preview). Returns {set, added, same, skipped, routes, route_locked, notes} (notes: every part that shows bends but got no route, and why). ValueError when a rule of items.py refuses."""
+    A part that has no route gets one from its bends (see preview). Returns {set, added, same, skipped, routes, route_locked, notes} (notes: every part that got no route, and why). ValueError when a rule of items.py refuses."""
     from merp import items, steps
     plan = preview(scope_id, rows, add_missing, set_routes)
     added = 0
@@ -193,7 +193,7 @@ def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes
     for (m, t), ids in groups.items():
         n += items.set_material(ids, m, t)
     routed = locked = 0
-    notes = [f"{r['part_number']}: {r['route_note']}." for r in plan if r["route_note"]]            # bends seen, but no route made (and why)
+    notes = [f"{r['part_number']}: {r['route_note']}." for r in plan if r["route_note"] and r["item_id"] is not None]            # no route made (and why)
     for r in plan:
         if r["item_id"] is not None and r["route"]:
             try:
