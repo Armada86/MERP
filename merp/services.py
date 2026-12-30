@@ -200,25 +200,32 @@ def add_task(job_id, name, description, department_id, start_date, due_date,
     inputs / outputs: {item id: qty} of the scope's parts and assemblies the task uses / makes (ValueError when a rule of items.py is broken).
     step: the manufacturing step (a letter, see steps.py) of the task; the label made at the task prints it."""
     with db.get_engine().begin() as conn:
-        step = _check_step(conn, step)
-        task_id = conn.execute(text("""
-            INSERT INTO tasks (job_id, sequence, name, description, department_id,
-                               start_date, due_date, estimated_hours, station_id, scope_id, step)
-            VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM tasks WHERE job_id = :j),
-                    :n, :d, :dep, :s, :due, :h, :st, :sc, :step) RETURNING id"""),
-            dict(st=station_id, sc=scope_id, j=job_id, n=name, d=description or None, dep=department_id,
-                 s=start_date, due=due_date, h=est_hours or None, step=step)).scalar()
-        for eid in employee_ids:
-            conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
-        for mid, qty in materials:
-            conn.execute(text("INSERT INTO task_materials (task_id, material_id, qty_required) "
-                              "VALUES (:t, :m, :q) ON CONFLICT (task_id, material_id, (COALESCE(added_by, 0))) "
-                              "DO UPDATE SET qty_required = EXCLUDED.qty_required"),
-                         {"t": task_id, "m": mid, "q": qty})
-        _set_prerequisites(conn, task_id, prereq_ids)
-        if inputs or outputs:
-            items.set_task_items(conn, task_id, inputs or {}, outputs or {})
-        refresh_job_status(conn, job_id)
+        return add_task_in(conn, job_id, name, description, department_id, start_date, due_date, est_hours, employee_ids, materials,
+                           prereq_ids, station_id, scope_id, inputs, outputs, step)
+
+
+def add_task_in(conn, job_id, name, description, department_id, start_date, due_date,
+                est_hours, employee_ids, materials, prereq_ids=(), station_id=None, scope_id=None, inputs=None, outputs=None, step=None) -> int:
+    """add_task inside the caller's transaction (several tasks that are all created or none)."""
+    step = _check_step(conn, step)
+    task_id = conn.execute(text("""
+        INSERT INTO tasks (job_id, sequence, name, description, department_id,
+                           start_date, due_date, estimated_hours, station_id, scope_id, step)
+        VALUES (:j, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM tasks WHERE job_id = :j),
+                :n, :d, :dep, :s, :due, :h, :st, :sc, :step) RETURNING id"""),
+        dict(st=station_id, sc=scope_id, j=job_id, n=name, d=description or None, dep=department_id,
+             s=start_date, due=due_date, h=est_hours or None, step=step)).scalar()
+    for eid in employee_ids:
+        conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e)"), {"t": task_id, "e": eid})
+    for mid, qty in materials:
+        conn.execute(text("INSERT INTO task_materials (task_id, material_id, qty_required) "
+                          "VALUES (:t, :m, :q) ON CONFLICT (task_id, material_id, (COALESCE(added_by, 0))) "
+                          "DO UPDATE SET qty_required = EXCLUDED.qty_required"),
+                     {"t": task_id, "m": mid, "q": qty})
+    _set_prerequisites(conn, task_id, prereq_ids)
+    if inputs or outputs:
+        items.set_task_items(conn, task_id, inputs or {}, outputs or {})
+    refresh_job_status(conn, job_id)
     return task_id
 
 

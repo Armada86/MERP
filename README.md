@@ -32,7 +32,7 @@ Unlike NestoCAM, nobody registers on their own in MERP: the sign-in page has no 
 Sign-in records the last sign-in and locks an account after wrong passwords (see *Sign-in and sessions*). New columns on `employees` (`must_change`,
 `failed_attempts`, `locked_until`, `last_login`) are added automatically at the next start.
 
-## Manufacturing steps (J, L, B, R, M, F, T, P, W, N)
+## Manufacturing steps (J, L, B, R, M, F, T, P, W, N, and C, K)
 Every part, sub-assembly and assembly goes through steps, and each step is a letter. They start as **J** water jet, **L** laser, **B** beam cut (plasma), **R** router, **M** machining, **F** finishing, **T** patina,
 **P** painting, **W** welding, **N** fitting. The list is in **Setups > Steps** (table `process_steps`, migration 010): an administrator can add a step (one letter) and rename or switch one off; a step is never deleted.
 - **The route of an item:** in a scope's list press **Edit steps** (next to *Edit tree*). It shows the tree with the step letters under every item. **Click the letters in the order of the work**: L then M means laser first, then machining. A chosen letter shows its
@@ -261,6 +261,16 @@ an account takes the person off the clock; their hours stay (as *Not named* afte
 **Work > Notifications** (the menu shows how many are not read): a task reported as blocked, a task that became late, stock that ran low or went below zero, a person left
 on a clock for over 12 hours. Written when the event happens (blocked, stock) or by a check that runs at most once a minute while an office page is open (late, long run).
 Each event is told once (`dedupe_key`); read marks are per person; the last 30 days are shown. Code: `merp/notifications.py`, `views/notifications.py`.
+
+### Generate tasks (the departments' tasks from a scope's list)
+In a scope's list press **Generate tasks** (next to *Paste a list*). It shows a preview, and **Create** makes the tasks (nothing is made before; all of them or none). Migration 011.
+- **Steps:** two more steps, **C** rolling and **K** press brake. Every assembly process (welding is W, but gluing, drilling, riveting and fitting) goes under **N**, fitting. **Setups > Steps** has a **Department** for every step: the generated tasks go to it (a step with no department blocks the creation and the preview says which).
+- **Material note:** every item has a **Material** text (Edit part or assembly, or tick items in *Edit steps* and press *Set material*, which is saved at once), for example *316 stainless steel 1/8"*. It is a note, not stock: nothing is taken from raw material.
+- **Cutting rules** (Setups > Steps, under the list): words that the material note must contain, and the step a part with no steps of its own starts at: *3/4 aluminum* gives **J**. A part with no steps and no matching rule is left out and listed in the preview. A sub-assembly or assembly with no steps goes through **N**.
+- **One task per step and material:** parts that go through the same steps up to this one and are made of the same material share a task (one nesting run for a material). Each task makes its items in the quantity the scope needs, in the department of its step, with no person (operators claim it as usual).
+- **Order and recipes:** a task waits for the task of the step before it. The first task of an item uses what the recipe asks for (pieces go in once, not at every step) and waits for the tasks that make them.
+- **Again and later:** an item and step that a task of the scope already makes is not made a second time, so generating again after adding parts makes only the new tasks. If the scope changed since the preview, nothing is made and you are asked to open it again.
+- **Planned counts the last step only:** the *Planned* column and the task editor's "still missing" count only the tasks at the last step of an item's route (or with no step), because the same pieces go from step to step. A part with three steps and three tasks of 6 shows 6 of 6, not 18.
 
 ## Database changes (migrations)
 `merp/schema.sql` is the baseline (safe to run again). Later changes are numbered files in `merp/migrations/` (`002_time_entries.sql`, ...) run **once each, in order, in one
