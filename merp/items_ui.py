@@ -687,7 +687,7 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
             bits.append(f"{done['skipped']} not in this scope, left out")
         st.success("Done: " + ", ".join(bits) + ".")
         if done.get("notes"):
-            st.warning("These parts show bends on their drawing but did not get a route:\n\n" + "\n".join(f"- {n}" for n in done["notes"]))
+            st.warning("These parts did not get a route:\n\n" + "\n".join(f"- {n}" for n in done["notes"]))
         if st.button("Close", key=f"{k}_close", width="stretch", type="primary"):
             for key in [x for x in list(ss) if str(x).startswith(k + "_")]:
                 ss.pop(key, None)
