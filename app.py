@@ -50,7 +50,7 @@ if user["role"] == "operator":
     nav = st.navigation([PAGES[k] for k in groups[""]])
 else:
     nav = st.navigation({g: [PAGES[k] for k in keys] for g, keys in groups.items()})
-ui.bottom_nav([PAGES[k] for k in groups.get("Work", groups.get("", []))])   # phones: tab bar at the bottom
+ui.bottom_nav()   # phones: one long Menu button at the bottom that opens the side menu
 
 with st.sidebar:
     st.markdown(f'<div class="user-block"><b>{ui.e(user["full_name"])}</b>'
