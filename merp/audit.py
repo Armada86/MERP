@@ -20,6 +20,8 @@ ACTION_LABEL = {
     "task.reopen": "Finished task reopened", "task.delete": "Task deleted", "skid.void": "Skid label voided",
     "job.cancel": "Job cancelled", "job.reopen": "Job reopened", "job.delete": "Job deleted",
     "shop_layout.save": "Shop plan saved", "shop_layout.reset": "Shop plan reset to the original drawing",
+    "station.add": "Station added to a department", "station.remove": "Station taken off a department", "station.steps": "Steps of a station changed",
+    "step.letter": "Letter of a step changed",
 }
 
 

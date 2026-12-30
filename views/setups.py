@@ -15,9 +15,9 @@ if user["role"] not in ui.SETUP_AREAS:
     st.stop()
 
 st.title("Setups")
-st.caption("Add and change employees, departments, materials and the shop layout. Jobs, tasks and assignments are on the Jobs & tasks page.")
+st.caption("Add and change employees, materials, departments, the stations of the shop plan, steps and assignments. Jobs and tasks are on the Jobs & tasks page.")
 
-AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Steps": "pin", "Assignment": "account_tree", "Shop layout": "map"}
+AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Stations": "map", "Steps": "pin", "Assignment": "account_tree"}
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
@@ -325,11 +325,36 @@ def steps_area():
         _rules_block(sdf)
 
 
+def _asg_add(dept_id: int, key: str) -> None:
+    """Callback of Add stations: the chosen shapes of the plan become stations of the department."""
+    errs = []
+    for sid in ss.get(key) or []:
+        try:
+            steps_mod.add_station(dept_id, sid)
+        except ValueError as ex:
+            errs.append(str(ex))
+    ss[key] = []
+    ss["_asg_error"] = "\n\n".join(errs) or None
+
+
+def _asg_remove(dept_id: int, key: str, names: dict) -> None:
+    """Callback of Remove station: asks first, because the steps of the station go with it."""
+    sid = ss.get(key)
+    if not sid:
+        return
+    ui.confirm("Remove this station?", f"{names.get(sid, 'This station')} is taken off this department and its steps are taken off it. The shape stays in the plan "
+               "(Setups > Stations) and tasks that name it keep their department. The steps keep their department.", "Yes, remove it", lambda: steps_mod.remove_station(sid),
+               keep_label="Keep it")
+
+
 def assignment_area():
-    """Department -> its stations (the shapes of the shop plan linked to it) -> the steps done at each station."""
-    st.caption("A department has stations, and a station is where some steps are done. The stations come from the Shop layout (select a shape there and choose its "
-               "department). Choose the steps of each station and save. A step you put at a station becomes a step of that department, so the tasks of that step go there. "
+    """Department -> its stations (shapes of the shop plan, chosen here) -> the steps done at each station."""
+    st.caption("Open a department, add its stations (the shapes drawn in Setups > Stations), then choose the steps done at each station and save. "
+               "A step you put at a station becomes a step of that department, so the tasks of that step go there. "
                "A step can be at several stations, but only of one department.")
+    if ss.get("_asg_error"):
+        st.error(ss.pop("_asg_error"))
+    ss.pop("_asg_error", None)
     sdf = steps_mod.steps_df(active_only=False)
     names = sdf.set_index("letter")["name"].to_dict()
     label = lambda letter: f"{letter} - {names.get(letter, '')}".rstrip(" -")                      # noqa: E731
@@ -339,53 +364,67 @@ def assignment_area():
         ui.empty_state("No departments yet", "Add departments first (Departments area).")
         return
     placed = steps_mod.station_steps()
-    plan = {str(s["id"]): s.get("dept") for s in shop_layout_ui.plan_shapes()}
+    links = shop_layout_ui.station_departments(fresh=True)
+    free = shop_layout_ui.free_shapes()
     home = {r.letter: (int(r.department_id) if pd.notna(r.department_id) else None) for r in sdf.itertuples()}
-    in_dept: dict[int, set] = {}                                    # the department of each step that sits at a station
+    where: dict[str, int] = {}                                      # the department of each step that sits at a station
     for sid, letters in placed.items():
         for x in letters:
-            in_dept.setdefault(int(plan[sid]), set()).add(x)
-    where = {x: d for d, xs in in_dept.items() for x in xs}
-    free = [x for x in sdf["letter"] if x in active and home.get(x) is None]
-    if free:
-        st.info("Steps with no department yet: " + ", ".join(label(x) for x in free) + ". Put them at a station below.")
+            where[x] = int(links[sid])
+    loose_steps = [x for x in sdf["letter"] if x in active and home.get(x) is None]
+    if loose_steps:
+        st.info("Steps with no department yet: " + ", ".join(label(x) for x in loose_steps) + ". Put them at a station below.")
     for dept in depts.itertuples():
         stns = shop_layout_ui.stations(int(dept.id))
         mine = {x for x, h in home.items() if h == int(dept.id)}
         with st.expander(f"{dept.name} · {len(stns)} station{'s' if len(stns) != 1 else ''}", icon=":material/apartment:", key=f"asg-exp-{dept.id}"):
-            if not stns:
-                st.caption("No shape of the shop layout is linked to this department yet. Select a shape in Setups > Shop layout and choose this department.")
+            if stns:
+                with st.form(f"asg_{dept.id}"):
+                    picks = {}
+                    for sid, nm in stns.items():
+                        cur = placed.get(sid, [])
+                        options = [x for x in sdf["letter"] if (x in active and where.get(x, int(dept.id)) == int(dept.id)) or x in cur]      # (a step at another department's station is not offered)
+                        if any(v not in options for v in ss.get(f"asg-{dept.id}-{sid}", [])):
+                            ss.pop(f"asg-{dept.id}-{sid}", None)               # (a step that moved to another department meanwhile: start from what is saved)
+                        picks[sid] = st.multiselect(nm, options, default=cur, format_func=label, key=f"asg-{dept.id}-{sid}",
+                                                    placeholder="No step yet", help="The steps that are done at this station.")
+                    loose = sorted(mine - {x for xs in placed.values() for x in xs})
+                    if loose:
+                        st.caption("Steps of this department that are at no station yet: " + ", ".join(label(x) for x in loose) + ".")
+                    if st.form_submit_button(f"Save {dept.name}", type="primary"):
+                        errors, saved = [], 0
+                        for sid, letters in picks.items():
+                            if sorted(letters) == sorted(placed.get(sid, [])):
+                                continue
+                            try:
+                                steps_mod.set_station_steps(sid, letters)
+                                saved += 1
+                            except ValueError as ex:
+                                errors.append(f"{stns[sid]}: {ex}")
+                        if errors:
+                            st.error("\n\n".join(errors))
+                        elif saved:
+                            st.rerun()
+                        else:
+                            st.info("Nothing changed.")
+            else:
+                st.caption("No station yet. Add the shapes of the plan where this department works.")
                 if mine:
                     st.caption("Steps of this department: " + ", ".join(label(x) for x in sorted(mine)) + ".")
-                continue
-            with st.form(f"asg_{dept.id}"):
-                picks = {}
-                for sid, nm in stns.items():
-                    cur = placed.get(sid, [])
-                    options = [x for x in sdf["letter"] if (x in active and where.get(x, int(dept.id)) == int(dept.id)) or x in cur]      # (a step at another department's station is not offered)
-                    if any(v not in options for v in ss.get(f"asg-{dept.id}-{sid}", [])):
-                        ss.pop(f"asg-{dept.id}-{sid}", None)                   # (a step that moved to another department meanwhile: start from what is saved)
-                    picks[sid] = st.multiselect(nm, options, default=cur, format_func=label, key=f"asg-{dept.id}-{sid}",
-                                                placeholder="No step yet", help="The steps that are done at this station.")
-                loose = sorted(mine - {x for xs in placed.values() for x in xs})
-                if loose:
-                    st.caption("Steps of this department that are at no station yet: " + ", ".join(label(x) for x in loose) + ".")
-                if st.form_submit_button(f"Save {dept.name}", type="primary"):
-                    errors, saved = [], 0
-                    for sid, letters in picks.items():
-                        if sorted(letters) == sorted(placed.get(sid, [])):
-                            continue
-                        try:
-                            steps_mod.set_station_steps(sid, letters)
-                            saved += 1
-                        except ValueError as ex:
-                            errors.append(f"{stns[sid]}: {ex}")
-                    if errors:
-                        st.error("\n\n".join(errors))
-                    elif saved:
-                        st.rerun()
-                    else:
-                        st.info("Nothing changed.")
+            add_key = f"asg-add-{dept.id}"
+            if free:
+                a, b = st.columns([4, 1], vertical_alignment="bottom")
+                a.multiselect("Add stations", list(free), format_func=free.get, key=add_key, placeholder="Choose shapes of the plan",
+                              help="The shapes of the plan (Setups > Stations) that are not a station of a department yet.")
+                b.button("Add", key=f"asg-addbtn-{dept.id}", on_click=_asg_add, args=(int(dept.id), add_key), width="stretch", icon=":material/add:")
+            else:
+                st.caption("Every shape of the plan is already a station of a department. Add a shape in Setups > Stations to have more.")
+            if stns:
+                rm_key = f"asg-rm-{dept.id}"
+                a, b = st.columns([4, 1], vertical_alignment="bottom")
+                a.selectbox("Remove a station", list(stns), index=None, format_func=stns.get, key=rm_key, placeholder="Choose a station")
+                b.button("Remove", key=f"asg-rmbtn-{dept.id}", on_click=_asg_remove, args=(int(dept.id), rm_key, stns), width="stretch", icon=":material/delete:",
+                         disabled=not ss.get(rm_key))
 
 
 def _rules_block(sdf):
@@ -416,4 +455,4 @@ def _rules_block(sdf):
                 st.error(str(ex))
 
 
-{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area, "Steps": steps_area, "Assignment": assignment_area, "Shop layout": shop_layout_area}[area]()
+{"Employees": employees_area, "Materials": materials_area, "Departments": departments_area, "Stations": shop_layout_area, "Steps": steps_area, "Assignment": assignment_area}[area]()

@@ -98,15 +98,17 @@ legend order. The code lives in one place, `ui.PLAN_STATES` (also sent to the pl
 the bars do not blink. **Every bar uses the full width** (it used to be shorter for a department with fewer tasks): a department with one colour fills the whole bar, with several colours the width is shared in proportion to the number of tasks of each colour. The departments are sorted like the legend: the one with the most serious state first (then the one with more tasks in that state, then more tasks, then the name).
 
 ## Assignment (department, stations, steps)
-**Setups > Assignment** connects three things in one place: a **department** has **stations**, and a station is where some **steps** are done. The stations are the shapes of the shop plan that are linked to a department (**Setups > Shop layout** stays as it is: select a shape and choose its department). Each department is a card that lists its stations; choose the steps of each station (shown as *J - Water jet*) and press **Save** (one save per department, all or none per station). Rules:
+**Setups > Assignment** connects three things in one place: a **department** has **stations**, and a station is where some **steps** are done. The stations are the shapes drawn in **Setups > Stations** (the plan, formerly *Shop layout*), which no longer has a department box: the department of a station is chosen here.
+- **Add a station:** open a department's card, choose one or several shapes under **Add stations** (it offers the shapes that belong to no department yet) and press **Add**. A shape belongs to one department; to move it, remove it from the first one. **Remove a station** (under the steps; it asks first) takes the station and its steps off the department; the shape stays in the plan and the steps keep their department.
+- **Steps of a station:** the card lists its stations; choose the steps of each station (shown as *J - Water jet*) and press **Save** (one save per department, all or none per station).
 - A step can be at several stations, but only of **one department**: a step already at a station of another department is not offered there, and the server refuses it.
 - A step put at a station becomes a step of that station's department (the department the task generator puts its tasks in). **Setups > Steps** still has the Department box; it is refused while the step sits at stations of another department (change it in Assignment).
-- Taking a step off all its stations keeps its department. A station that is deleted from the plan, or unlinked from its department, is ignored (its rows stay in `station_steps` but do not count).
+- Taking a step off all its stations keeps its department. A station whose shape is deleted from the plan is ignored (its rows stay but do not count).
 - A line at the top lists steps that have no department yet; each card lists the steps of its department that are at no station yet.
-- Table `station_steps` (migration 013, which also makes every reference to a step letter follow a changed letter: `ON UPDATE CASCADE`). The audit log records `station.steps` and `step.letter`.
+- Tables `station_departments` (migration 014: it also copies the departments that shapes already had in the old editor, then removes `dept` from the saved shapes) and `station_steps` (migration 013, which also makes every reference to a step letter follow a changed letter: `ON UPDATE CASCADE`). The audit log records `station.add`, `station.remove`, `station.steps` and `step.letter`.
 
-## Shop layout
-**Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
+## Stations (the shop plan)
+**Setups > Stations** (formerly *Shop layout*; administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
 - **Starting point:** the old drawing MMF-SSL rev. A (2025-07-31, scale 1/16" = 1'-0"), without its sheet frame, ruler, title block, revisions table and compass.
   The 44 machines and storage areas of the drawing are shapes (rectangles, the two TEMPORARY STORAGE areas are L-shaped) with their names; the walls, doors,
   bay letters, the BAY DOOR and RECESSED PIT labels stay as the fixed background drawing (not editable yet).
@@ -118,9 +120,8 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
   type its width / height / position in feet, turn its text 90 degrees, add a rectangle, duplicate, delete, undo and revert. **Save** keeps the plan for
   everybody (nothing is saved while you drag, so nothing reloads the page); the status next to it says *Unsaved changes* / *Saved*.
   *Back to the original drawing* (under the plan) throws the saved plan away.
-- **Department of a shape:** select a shape and pick a **Department** in the panel (a department can have several shapes; a shape has one department; a
-  department with several places, such as Welding 1 and Welding 2, is simply several departments). Shapes with a department are light blue in the editor and
-  the hint under the plan names it. It is stored as `dept` (the department id) in the shape, so it stays when the shape is moved, resized or renamed.
+- **Department of a shape:** not chosen in the plan. A department gets its stations in **Setups > Assignment** (table `station_departments`, keyed by the shape id, so it
+  stays when the shape is moved, resized or renamed). A department can have several shapes; a shape has one department.
 - **Station of a task:** when a department has several shapes in the plan (for example four welding stations), the **Add task** and **Edit task** forms show a
   **Station** drop-down under *Department* (it only appears when the department has shapes; it follows the department without reloading the page). The choices are
   the names of the shapes linked to the department, so give each station its own name in the editor (*WELDING FITTING 1* to *4*). *Any station* (the default) keeps
@@ -128,9 +129,9 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
   its panel line ends with the station name. If the shape is deleted or the department changed, the task counts for the whole department again.
   **Names are in capitals:** the editor draws every name in capitals and now also stores it that way (it turns what you type into capitals), and the Station list shows the name the plan draws, so a shape typed
   as *fITTING* is *FITTING* in both places (an older name stored in lower case is shown in capitals too, and becomes capitals in the database the next time the plan is saved). Two shapes of a department with the same name
-  are listed with where they are (*FITTING (8.9 ft from left, 8.9 ft from top)*: the numbers the editor shows when you select the shape). **Setups > Shop layout** has a list under the plan, *Stations linked to a department*,
+  are listed with where they are (*FITTING (8.9 ft from left, 8.9 ft from top)*: the numbers the editor shows when you select the shape). **Setups > Stations** has a list under the plan, *Stations linked to a department*,
   with every shape that has a department: its name, department, place and size, to find one in the plan or to spot a shape with a wrong name or department.
-- **Phone:** the Setups tabs (Employees, Departments, Materials, Steps, Assignment, Shop layout) are wide, taller buttons with an icon, in two columns that fill the screen width (CSS only, `.st-key-setups_area`); on a computer they stay in one row.
+- **Phone:** the Setups tabs (Employees, Materials, Departments, Stations, Steps, Assignment) are wide, taller buttons with an icon, in two columns that fill the screen width (CSS only, `.st-key-setups_area`); on a computer they stay in one row.
 - **On the Overview** (under the four blocks, *Shop floor*) the same plan is shown read only (`shop_layout_ui.overview_plan`, the editor component in
   `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
   **Not started and late** (red, **blinking**: nobody has started the task and its due date has passed) over **Started but late** (orange, **blinking**: in

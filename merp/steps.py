@@ -146,9 +146,42 @@ def rename(old: str, new: str) -> str:
 
 # ---------------------------------------------------------------- stations: the steps done at each station of a department (Setups > Assignment)
 def _plan_depts() -> dict[str, int | None]:
-    """{station id: the department it is linked to} for every shape of the shop plan that is linked to one."""
+    """{station id: the department it belongs to} for every shape of the shop plan that is a station of a department (Setups > Assignment)."""
     from merp import shop_layout_ui
-    return {str(s["id"]): int(s["dept"]) for s in shop_layout_ui.plan_shapes() if s.get("dept") not in (None, "")}
+    return dict(shop_layout_ui.station_departments(fresh=True))
+
+
+def add_station(department_id: int, station_id: str) -> None:
+    """Make a shape of the shop plan (Setups > Stations) a station of a department. ValueError when the shape is not in the plan, or already belongs to another department."""
+    from merp import shop_layout_ui
+    station_id = str(station_id)
+    shapes = {str(x["id"]): x for x in shop_layout_ui.plan_shapes()}
+    if station_id not in shapes:
+        raise ValueError("This shape is no longer in the shop plan.")
+    with db.get_engine().begin() as conn:
+        dept = conn.execute(text("SELECT name FROM departments WHERE id = :d FOR SHARE"), {"d": int(department_id)}).scalar()
+        if dept is None:
+            raise ValueError("This department no longer exists.")
+        conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"station:{station_id}"})
+        cur = conn.execute(text("SELECT d.id, d.name FROM station_departments s JOIN departments d ON d.id = s.department_id WHERE s.station_id = :s"), {"s": station_id}).first()
+        if cur is not None:
+            if cur[0] == int(department_id):
+                return
+            raise ValueError(f"{shop_layout_ui._name(shapes[station_id].get('label')) or 'This station'} already belongs to the {cur[1]} department. Remove it there first.")
+        conn.execute(text("INSERT INTO station_departments (station_id, department_id) VALUES (:s, :d)"), {"s": station_id, "d": int(department_id)})
+        audit.record("station.add", "station", None, {"station": station_id, "department": int(department_id), "name": shop_layout_ui._name(shapes[station_id].get("label"))}, conn=conn)
+
+
+def remove_station(station_id: str) -> None:
+    """Take a station off its department. Its steps are taken off it too (a step keeps its department). Tasks that name it keep their department."""
+    station_id = str(station_id)
+    with db.get_engine().begin() as conn:
+        conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"station:{station_id}"})
+        row = conn.execute(text("DELETE FROM station_departments WHERE station_id = :s RETURNING department_id"), {"s": station_id}).first()
+        if row is None:
+            return
+        gone = [r[0] for r in conn.execute(text("DELETE FROM station_steps WHERE station_id = :s RETURNING step"), {"s": station_id})]
+        audit.record("station.remove", "station", None, {"station": station_id, "department": int(row[0]), "steps": sorted(gone)}, conn=conn)
 
 
 def station_ids(letter: str) -> list[str]:
@@ -177,7 +210,7 @@ def set_station_steps(station_id: str, letters: list[str]) -> list[str]:
     plan = _plan_depts()
     dept = plan.get(station_id)
     if dept is None:
-        raise ValueError("This station is no longer linked to a department in the shop layout.")
+        raise ValueError("This shape is not a station of a department (Setups > Assignment).")
     with db.get_engine().begin() as conn:
         if not conn.execute(text("SELECT 1 FROM departments WHERE id = :d"), {"d": dept}).scalar():
             raise ValueError("The department of this station no longer exists.")
