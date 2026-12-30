@@ -203,6 +203,7 @@ The shop works with four levels: **raw material, parts, sub-assemblies, assembli
   its **code**, job (with project), scope, **In stock** (made minus what later tasks used), **Made** (against what the scope needs), **Used** and a status (*In stock*, *None left*, *Used more than made*). Scrap is counted but is not stock.
   The search box finds a code, a job or a scope. *Also list the ones that are not made yet* adds the items nothing has counted.
   Tap a row for the numbers, **Open job**, the **History** of every count (who, when, which task, taken-back counts) and **Made and used by** (the tasks that make or use it, and what it is made of).
+- **Job and Scope boxes (Made tabs):** above the list, **Job** and **Scope** narrow the Made lists to one job, and to one scope of it (the Scope box lists only the scopes of the chosen job; with *All jobs* it lists every scope with its job number). The choice stays when you move between Made parts, sub-assemblies and assemblies and when you open an item and go back; changing the job resets the scope to *All scopes*. A choice that matches nothing says so and says how to see the rest.
 - **Stock items** (the first tab) is the list of materials as before (raw material, and anything kept as a stocked material, with the Level buttons of the catalog). The Made tabs read the counts that already exist: no new table, no migration.
 
 ## Jobs and scopes (a level between job and task)
