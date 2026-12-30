@@ -810,14 +810,6 @@ def import_employees(rows: list[tuple[str, str]]) -> tuple[int, list[str]]:
     return added, skipped
 
 
-def set_departments(assignments: dict[int, int | None]) -> None:
-    """employee_id -> department_id (None clears it)."""
-    with db.get_engine().begin() as conn:
-        for emp_id, dept_id in assignments.items():
-            conn.execute(text("UPDATE employees SET department_id = :d WHERE id = :e"), {"d": dept_id, "e": emp_id})
-        audit.record("employee.departments", "account", None, {"changes": {str(k): v for k, v in assignments.items()}}, conn=conn)
-
-
 def update_task(task_id: int, name: str, description: str, department_id: int, start_date, due_date,
                 est_hours, materials: list[tuple[int, float]], prereq_ids=None, station_id=None, scope_id=None, inputs=None, outputs=None, step=_KEEP) -> bool:
     """Edit a task that is not finished yet. Replaces the *planned* materials; anything an operator

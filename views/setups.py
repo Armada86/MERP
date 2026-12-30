@@ -34,16 +34,21 @@ def yes_no(v):
 
 # =============================================================================== Employees
 def employees_area():
-    emps = db.df("""
-        SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id,
-               d.name AS department, e.active
-        FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+    emps = db.df(f"""
+        SELECT e.id, e.employee_no, e.full_name, e.username, e.role, {steps_mod.EMP_DEPT_NAMES} AS department, e.active
+        FROM employees e
         WHERE e.shop_floor          -- office accounts are on the Accounts page
         ORDER BY e.active DESC, e.full_name""")
     depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
-    dept_ids = [None] + depts["id"].tolist()
-    dept_name = dict(zip(depts["id"], depts["name"])) | {None: "No department"}
-    dept_ids_by_name = dict(zip(depts["name"], depts["id"]))
+    dept_name = dict(zip(depts["id"], depts["name"]))
+    mine = steps_mod.employee_departments()
+
+    def pick_departments(key: str, current: list[int]):
+        """The departments a person works in: every active department, and the ones they are in already even if switched off."""
+        options = depts["id"].tolist() + [d for d in current if d not in dept_name]
+        names = dict(dept_name) | {d: db.scalar("SELECT name FROM departments WHERE id = :d", d=d) for d in current if d not in dept_name}
+        return st.multiselect("Departments", options, default=current, format_func=names.get, key=key, placeholder="No department yet",
+                              help="A person can work in several departments. In Setups > Assignment the people of a department are offered for its stations and steps.")
 
     @st.dialog("Add employee")
     def add_dialog():
@@ -53,7 +58,7 @@ def employees_area():
             username = b.text_input("Username")
             pw = a.text_input("Initial password (at least 8 characters)", type="password")
             role = b.selectbox("Role", auth.ROLES, index=2, format_func=str.capitalize)
-            dept = a.selectbox("Department", dept_ids, format_func=dept_name.get)
+            chosen = pick_departments("add_emp_depts", [])
             if st.form_submit_button("Add employee", type="primary"):
                 u = username.strip().lower()
                 if not (name.strip() and u):
@@ -64,10 +69,11 @@ def employees_area():
                     st.error("That username is already taken.")
                 else:
                     new_id = db.scalar(
-                        "INSERT INTO employees (full_name, username, password_hash, role, department_id) "
-                        "VALUES (:n, :u, :p, :r, :d) RETURNING id",
-                        n=name.strip(), u=u, p=auth.hash_password(pw), r=role, d=dept)
-                    audit.record("employee.add", "account", new_id, {"username": u, "role": role, "department_id": dept})
+                        "INSERT INTO employees (full_name, username, password_hash, role) VALUES (:n, :u, :p, :r) RETURNING id",
+                        n=name.strip(), u=u, p=auth.hash_password(pw), r=role)
+                    audit.record("employee.add", "account", new_id, {"username": u, "role": role, "departments": sorted(chosen)})
+                    if chosen:
+                        steps_mod.set_employee_departments(new_id, chosen)
                     ui.open_item("su_emp", new_id)
                     live.release()
                     st.rerun()
@@ -76,64 +82,39 @@ def employees_area():
     emp_id, mode = ui.master_detail(
         "su_emp", table, emps["id"],
         [ui.Col("Name", "full_name", width="1.4fr"), ui.Col("Username", "username", width="1fr"),
-         ui.Col("Role", "role_label", width=".8fr"), ui.Col("Department", "department", width="1fr"),
+         ui.Col("Role", "role_label", width=".8fr"),
+         ui.Col("Departments", kind="html", fmt=lambda r: ui.e(util.nn(r["department"]) or "None yet"), width="1.2fr"),
          ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add employee", lambda: ui.show_dialog(add_dialog)), "bulk": ("Bulk tools", None)},
         empty=("No employees yet", "Use Add employee, or Bulk tools to import from Excel."), back="All employees")
 
     if mode == "bulk":
-        ui.detail_header("su_emp", "Bulk tools")
-        tab_depts, tab_import = st.tabs(["Set departments", "Import from Excel"])
-        with tab_depts:
-            st.caption("Choose a department for each person, then save. Operators need a department to see "
-                       "their department queue.")
-            if depts.empty:
-                ui.empty_state("No departments yet", "Add departments first (Departments area).")
-            else:
-                current = pd.DataFrame({
-                    "id": emps["id"], "Name": emps["full_name"], "Role": emps["role"].str.capitalize(),
-                    "Department": emps["department"].astype(object).where(emps["department"].notna(), None)})
-                edited = st.data_editor(current, hide_index=True, width="stretch", key="dept_editor",
-                                        disabled=["id", "Name", "Role"],
-                                        column_config={"id": None, "Department": st.column_config.SelectboxColumn(
-                                            "Department", options=depts["name"].tolist())})
-                changed = {int(r.id): (None if util.nn(r.Department) is None else r.Department)
-                           for r, o in zip(edited.itertuples(), current.itertuples())
-                           if util.nn(r.Department) != util.nn(o.Department)}
-                if st.button(f"Save {len(changed)} change{'s' if len(changed) != 1 else ''}", type="primary",
-                             disabled=not changed):
-                    services.set_departments({i: (None if n is None else int(dept_ids_by_name[n]))
-                                              for i, n in changed.items()})
-                    st.success("Departments updated.")
-                    st.rerun()
-        with tab_import:
-            st.caption("Reads only column A (employee number) and column B (name). A header row is skipped. "
-                       "Employees are added as operators, username = employee number; existing numbers are skipped. "
-                       "Set each person's password afterwards on the Accounts page.")
-            up = st.file_uploader("Excel file (.xlsx)", type="xlsx")
-            if up:
-                raw = pd.read_excel(up, header=None, usecols=[0, 1], dtype=str).dropna(how="all")
-                raw.columns = ["employee_no", "full_name"]
-                raw = raw.dropna().apply(lambda c: c.str.strip())
-                raw = raw[(raw["employee_no"] != "") & (raw["full_name"] != "")
-                          & (raw["full_name"].str.lower() != "name")].drop_duplicates("employee_no")
-                st.dataframe(raw, hide_index=True, width="stretch")
-                if st.button(f"Import {len(raw)} employees", type="primary"):
-                    added, skipped = services.import_employees(list(raw.itertuples(index=False, name=None)))
-                    st.success(f"Added {added}." + (f" Skipped {len(skipped)} already present: {', '.join(skipped)}"
-                                                    if skipped else ""))
+        ui.detail_header("su_emp", "Import from Excel")
+        st.caption("Reads only column A (employee number) and column B (name). A header row is skipped. "
+                   "Employees are added as operators, username = employee number; existing numbers are skipped. "
+                   "Set each person's password afterwards on the Accounts page, and their departments on their page here.")
+        up = st.file_uploader("Excel file (.xlsx)", type="xlsx")
+        if up:
+            raw = pd.read_excel(up, header=None, usecols=[0, 1], dtype=str).dropna(how="all")
+            raw.columns = ["employee_no", "full_name"]
+            raw = raw.dropna().apply(lambda c: c.str.strip())
+            raw = raw[(raw["employee_no"] != "") & (raw["full_name"] != "")
+                      & (raw["full_name"].str.lower() != "name")].drop_duplicates("employee_no")
+            st.dataframe(raw, hide_index=True, width="stretch")
+            if st.button(f"Import {len(raw)} employees", type="primary"):
+                added, skipped = services.import_employees(list(raw.itertuples(index=False, name=None)))
+                st.success(f"Added {added}." + (f" Skipped {len(skipped)} already present: {', '.join(skipped)}"
+                                                if skipped else ""))
 
     elif emp_id is not None:
         row = emps.set_index("id").loc[emp_id]
-        cur_dept = util.nn(row["department_id"])
-        cur_dept = None if cur_dept is None else int(cur_dept)
+        current = mine.get(int(emp_id), [])
         ui.detail_header("su_emp", row["full_name"], f"Username {row['username']}")
         with st.form(f"edit_emp_{emp_id}"):
             a, b = st.columns(2)
             name = a.text_input("Full name", row["full_name"])
             role = b.selectbox("Role", auth.ROLES, index=auth.ROLES.index(row["role"]), format_func=str.capitalize)
-            dept = a.selectbox("Department", dept_ids, index=dept_ids.index(cur_dept) if cur_dept in dept_ids else 0,
-                               format_func=dept_name.get)
+            chosen = pick_departments(f"edit_emp_depts_{emp_id}", current)
             st.caption("Passwords, switching an account off, unlocking and deleting are on the Accounts page.")
             if st.form_submit_button("Save changes", type="primary"):
                 if emp_id == user["id"] and role != "admin":
@@ -141,11 +122,15 @@ def employees_area():
                 elif not name.strip():
                     st.error("Enter a full name.")
                 else:
-                    db.run("UPDATE employees SET full_name=:n, role=:r, department_id=:d WHERE id=:i",
-                           n=name.strip(), r=role, d=dept, i=int(emp_id))
+                    try:
+                        if sorted(chosen) != sorted(current):
+                            steps_mod.set_employee_departments(int(emp_id), chosen)
+                    except ValueError as ex:
+                        st.error(str(ex))
+                        return
+                    db.run("UPDATE employees SET full_name=:n, role=:r WHERE id=:i", n=name.strip(), r=role, i=int(emp_id))
                     audit.record("employee.edit", "account", int(emp_id), {"username": row["username"], "before": {
-                        "name": row["full_name"], "role": row["role"], "department_id": cur_dept},
-                        "after": {"name": name.strip(), "role": role, "department_id": dept}})
+                        "name": row["full_name"], "role": row["role"]}, "after": {"name": name.strip(), "role": role}})
                     st.rerun()
 
 
@@ -196,6 +181,52 @@ def departments_area():
 
 
 # =============================================================================== Materials
+def _material_rules(mat_id: int, mat_name: str) -> None:
+    """Cutting rules inside a material: a part of this material starts at the step of the rule that fits its thickness (the tasks generator uses them for parts that
+    have no steps of their own). A rule belongs to the material with the same name as the part's material."""
+    sdf = steps_mod.steps_df(active_only=False)
+    names = sdf.set_index("letter")["name"].to_dict()
+    label = lambda letter: f"{letter} - {names.get(letter, '')}".rstrip(" -")                      # noqa: E731
+    st.subheader("Cutting rules")
+    st.caption(f"A part made of {mat_name} that has no steps of its own starts at the step of the rule that fits its thickness, for example 3/4\" gives J - Water jet. "
+               "Leave the thickness empty for a rule that fits every thickness of this material. A part is of this material when the material written on it has this name.")
+    rules = generate.rules_of(mat_name)
+    if rules.empty:
+        st.caption("No rule yet.")
+    for r in rules.itertuples():
+        a, b = st.columns([5, 1], vertical_alignment="center")
+        a.markdown(f"**{generate.util_nn(r.thickness) or 'Any thickness'}** → {label(r.step)}")
+        b.button("Delete", key=f"rule-del-{r.id}", on_click=lambda i=int(r.id): generate.delete_rule(i), width="stretch")
+    thick = generate.options()[1]
+    with st.form(f"add_rule_{mat_id}", clear_on_submit=True):
+        c1, c2 = st.columns([1, 1.4])
+        thickness = c1.selectbox("Thickness", thick, index=None, accept_new_options=True, placeholder='3/4"', key=f"rule_thk_{mat_id}",
+                                 help="Every thickness already on a part or in a rule is listed. Type a new one and it is offered from then on.")
+        letters = [x for x in sdf[sdf["active"]]["letter"]]
+        step = c2.selectbox("Step", letters, format_func=label, key=f"rule_step_{mat_id}")
+        if st.form_submit_button("Add rule", type="primary"):
+            try:
+                generate.add_rule(mat_name, thickness, step)
+                st.rerun()
+            except ValueError as ex:
+                st.error(str(ex))
+
+
+def _rules_outside(mats) -> None:
+    """The rules that are in no material yet (made before the rules moved into materials): they still work; add a material with the same name and they move inside it."""
+    sdf = steps_mod.steps_df(active_only=False)
+    names = sdf.set_index("letter")["name"].to_dict()
+    outside = generate.rules_outside(mats["name"].tolist())
+    if outside.empty:
+        return
+    with st.expander(f"Cutting rules that are in no material yet ({len(outside)})", icon=":material/rule:", key="rules-outside"):
+        st.caption("These rules still work. To move one inside a material, add a material with the same name as the one in the rule (Add material), or delete the rule here.")
+        for r in outside.itertuples():
+            a, b = st.columns([5, 1], vertical_alignment="center")
+            a.markdown(f"**{generate.rule_text(r)}** → {r.step} - {names.get(r.step, '')}".rstrip(" -"))
+            b.button("Delete", key=f"rule-out-del-{r.id}", on_click=lambda i=int(r.id): generate.delete_rule(i), width="stretch")
+
+
 def materials_area():
     mats = db.df(f"""SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.stock_qty, m.reorder_level, m.active,
                             m.type_id, m.category_id, m.substrate_id, {catalog.NAMES}
@@ -241,6 +272,8 @@ def materials_area():
          ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add material", lambda: ui.show_dialog(add_dialog))},
         empty=("No materials yet", "Use Add material to create the first one."), back="All materials")
+    if mat_id is None:
+        _rules_outside(mats)
     if mat_id is not None:
         row = mats.set_index("id").loc[mat_id]
         ui.detail_header("su_mat", row["name"], "Receive or issue stock on the Materials page.")
@@ -264,13 +297,16 @@ def materials_area():
                 audit.record("material.edit", "material", int(mat_id), {"before": {"name": row["name"], "unit": row["unit"], "reorder_level": float(row["reorder_level"]),
                                                                                    "active": bool(row["active"])},
                                                                          "after": {"name": name.strip(), "unit": unit.strip() or "pcs", "reorder_level": reorder, "active": active}})
+                generate.rename_material(row["name"], name.strip())                      # the cutting rules inside it follow the new name
                 st.rerun()
+        _material_rules(int(mat_id), row["name"])
 
 
 # =============================================================================== Steps
 def steps_area():
     st.caption("The manufacturing steps, one letter each. In a scope's tree each part, sub-assembly and assembly gets the steps it goes through, in order, and a "
-               "task has one step. The label made at a task prints its letter big. A step is never deleted, only switched off.")
+               "task has one step. The label made at a task prints its letter big. A step is never deleted, only switched off. "
+               "Cutting rules are inside the materials (Setups > Materials).")
     sdf = steps_mod.steps_df(active_only=False)
 
     @st.dialog("Add a step")
@@ -321,8 +357,6 @@ def steps_area():
                     st.rerun()
                 except ValueError as ex:
                     st.error(str(ex))
-    if step_id is None and mode is None:
-        _rules_block(sdf)
 
 
 def _asg_add(dept_id: int, key: str) -> None:
@@ -350,6 +384,7 @@ def _asg_remove(dept_id: int, key: str, names: dict) -> None:
 def assignment_area():
     """Department -> its stations (shapes of the shop plan, chosen here) -> the steps done at each station."""
     st.caption("Open a department, add its stations (the shapes drawn in Setups > Stations), then choose the steps done at each station and save. "
+               "Under each saved step, choose the people who do it, from the people of the department (Setups > Employees). "
                "A step you put at a station becomes a step of that department, so the tasks of that step go there. "
                "A step can be at several stations, but only of one department.")
     if ss.get("_asg_error"):
@@ -364,6 +399,9 @@ def assignment_area():
         ui.empty_state("No departments yet", "Add departments first (Departments area).")
         return
     placed = steps_mod.station_steps()
+    who = steps_mod.station_step_employees()                      # {(station, step): [people]}
+    staff = db.df(f"SELECT e.id, e.full_name, e.active, {steps_mod.EMP_DEPT_IDS} AS dids FROM employees e WHERE e.shop_floor ORDER BY e.full_name")
+    person = dict(zip(staff["id"].astype(int), staff["full_name"]))
     links = shop_layout_ui.station_departments(fresh=True)
     free = shop_layout_ui.free_shapes()
     home = {r.letter: (int(r.department_id) if pd.notna(r.department_id) else None) for r in sdf.itertuples()}
@@ -379,8 +417,9 @@ def assignment_area():
         mine = {x for x, h in home.items() if h == int(dept.id)}
         with st.expander(f"{dept.name} · {len(stns)} station{'s' if len(stns) != 1 else ''}", icon=":material/apartment:", key=f"asg-exp-{dept.id}"):
             if stns:
+                team = [int(r.id) for r in staff.itertuples() if r.active and int(dept.id) in list(r.dids)]          # the people of this department
                 with st.form(f"asg_{dept.id}"):
-                    picks = {}
+                    picks, crew = {}, {}
                     for sid, nm in stns.items():
                         cur = placed.get(sid, [])
                         options = [x for x in sdf["letter"] if (x in active and where.get(x, int(dept.id)) == int(dept.id)) or x in cur]      # (a step at another department's station is not offered)
@@ -388,17 +427,29 @@ def assignment_area():
                             ss.pop(f"asg-{dept.id}-{sid}", None)               # (a step that moved to another department meanwhile: start from what is saved)
                         picks[sid] = st.multiselect(nm, options, default=cur, format_func=label, key=f"asg-{dept.id}-{sid}",
                                                     placeholder="No step yet", help="The steps that are done at this station.")
+                        for x in cur:                                   # the people of each saved step, chosen from the people of the department
+                            now = who.get((sid, x), [])
+                            ppl = team + [e for e in now if e not in team]
+                            k = f"asg-emp-{dept.id}-{sid}-{x}"
+                            if any(v not in ppl for v in ss.get(k, [])):
+                                ss.pop(k, None)                         # (somebody who left the department meanwhile: start from what is saved)
+                            crew[(sid, x)] = st.multiselect(f"People for {label(x)}", ppl, default=now, format_func=lambda i: person.get(i, f"#{i}"), key=k,
+                                                            placeholder="Nobody chosen yet",
+                                                            help="Chosen from the people of this department (Setups > Employees: a person can be in several departments).")
                     loose = sorted(mine - {x for xs in placed.values() for x in xs})
                     if loose:
                         st.caption("Steps of this department that are at no station yet: " + ", ".join(label(x) for x in loose) + ".")
                     if st.form_submit_button(f"Save {dept.name}", type="primary"):
                         errors, saved = [], 0
                         for sid, letters in picks.items():
-                            if sorted(letters) == sorted(placed.get(sid, [])):
-                                continue
                             try:
-                                steps_mod.set_station_steps(sid, letters)
-                                saved += 1
+                                if sorted(letters) != sorted(placed.get(sid, [])):
+                                    steps_mod.set_station_steps(sid, letters)
+                                    saved += 1
+                                for x in letters:
+                                    if (sid, x) in crew and sorted(crew[(sid, x)]) != sorted(who.get((sid, x), [])):
+                                        steps_mod.set_station_step_employees(sid, x, crew[(sid, x)])
+                                        saved += 1
                             except ValueError as ex:
                                 errors.append(f"{stns[sid]}: {ex}")
                         if errors:
@@ -425,34 +476,6 @@ def assignment_area():
                 a.selectbox("Remove a station", list(stns), index=None, format_func=stns.get, key=rm_key, placeholder="Choose a station")
                 b.button("Remove", key=f"asg-rmbtn-{dept.id}", on_click=_asg_remove, args=(int(dept.id), rm_key, stns), width="stretch", icon=":material/delete:",
                          disabled=not ss.get(rm_key))
-
-
-def _rules_block(sdf):
-    """Cutting rules: a part with no steps of its own starts at the step of the rule that fits its material and thickness."""
-    st.subheader("Cutting rules")
-    st.caption("A part that has no steps of its own starts at the step of the rule that fits its material and thickness, for example aluminum · 3/4\" gives "
-               "J - Water jet. Leave a box empty to mean any. The tasks generator uses these rules for parts you have not given steps.")
-    names = sdf.set_index("letter")["name"].to_dict()
-    label = lambda letter: f"{letter} - {names.get(letter, '')}".rstrip(" -")                      # noqa: E731
-    rules = generate.rules_df()
-    for r in rules.itertuples():
-        a, b = st.columns([5, 1], vertical_alignment="center")
-        a.markdown(f"**{generate.rule_text(r)}** → {label(r.step)}")
-        b.button("Delete", key=f"rule-del-{r.id}", on_click=lambda i=int(r.id): generate.delete_rule(i), width="stretch")
-    mats, thick = generate.options()
-    with st.form("add_rule", clear_on_submit=True):
-        c1, c2, c3 = st.columns([1.2, 1, 1.4])
-        material = c1.selectbox("Material", mats, index=None, accept_new_options=True, placeholder="Choose or type a new one",
-                                help="Every material already on a part or in a rule is listed. Type a new one and it is offered here and on the parts from then on.")
-        thickness = c2.selectbox("Thickness", thick, index=None, accept_new_options=True, placeholder='3/4"')
-        letters = [x for x in sdf[sdf["active"]]["letter"]]
-        step = c3.selectbox("Step", letters, format_func=label)
-        if st.form_submit_button("Add rule", type="primary"):
-            try:
-                generate.add_rule(material, thickness, step)
-                st.rerun()
-            except ValueError as ex:
-                st.error(str(ex))
 
 
 {"Employees": employees_area, "Materials": materials_area, "Departments": departments_area, "Stations": shop_layout_area, "Steps": steps_area, "Assignment": assignment_area}[area]()

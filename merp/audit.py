@@ -13,7 +13,6 @@ ACTION_LABEL = {
     "account.activate": "Account activated", "account.unlock": "Account unlocked", "account.password_reset": "Password set by an administrator",
     "account.delete": "Account deleted",
     "employee.add": "Employee added", "employee.edit": "Employee changed", "employee.import": "Employees imported",
-    "employee.departments": "Departments set in bulk",
     "department.add": "Department added", "department.edit": "Department changed",
     "material.add": "Material added", "lot.receive": "Material received (lot)", "lot.label": "Existing stock given a lot label", "material.edit": "Material changed", "stock.adjust": "Stock adjusted",
     "item.add": "Parts or assemblies added", "item.tree": "Assembly tree changed", "item.edit": "Part or assembly changed", "item.delete": "Part or assembly deleted",
@@ -21,7 +20,7 @@ ACTION_LABEL = {
     "job.cancel": "Job cancelled", "job.reopen": "Job reopened", "job.delete": "Job deleted",
     "shop_layout.save": "Shop plan saved", "shop_layout.reset": "Shop plan reset to the original drawing",
     "station.add": "Station added to a department", "station.remove": "Station taken off a department", "station.steps": "Steps of a station changed",
-    "step.letter": "Letter of a step changed",
+    "step.letter": "Letter of a step changed", "employee.departments": "Departments of an employee changed", "station.employees": "People of a step at a station changed",
 }
 
 

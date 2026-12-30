@@ -25,9 +25,11 @@ dept_name = dict(zip(depts["id"], depts["name"]))
 step_names = steps.names()
 mat_label = {r.id: f"{r.name} ({r.unit})" for r in mats.itertuples()}
 label_to_mat = {v: k for k, v in mat_label.items()}
-emps = db.df("SELECT id, full_name, role, department_id FROM employees WHERE active AND shop_floor ORDER BY full_name")
+emps = db.df(f"SELECT e.id, e.full_name, e.role, {steps.EMP_DEPT_IDS} AS department_ids, {steps.EMP_DEPT_NAMES} AS departments "
+             "FROM employees e WHERE e.active AND e.shop_floor ORDER BY e.full_name")
 emp_name = dict(zip(emps["id"], emps["full_name"]))
-emp_dept = dict(zip(emps["id"], emps["department_id"].map(dept_name)))
+emp_dept = dict(zip(emps["id"], emps["departments"]))                              # the departments of a person's steps, as words
+in_dept = lambda dep: emps[emps["department_ids"].map(lambda ids: dep in ids)]     # noqa: E731  the people who work in a department
 
 jobs = db.df("""
     SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status, j.priority, j.due_date,
@@ -247,7 +249,7 @@ def add_task_dialog(job_id: int):
     io = items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
     items_ui.route_check(stp, io)
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
-    pool = emps if any_dept else emps[emps["department_id"] == dep]
+    pool = emps if any_dept else in_dept(dep)
     with st.form(f"new_task_{job_id}"):
         name = st.text_input("Task name", placeholder="Laser cutting")
         desc = st.text_area("Instructions", height=80)
@@ -615,7 +617,7 @@ def task_card(t):
         b1, b2 = st.columns(2)
         with b1.popover("Assign operators", icon=":material/person_add:", width="stretch", key=f"asg-pop-{t['id']}"):
             everyone = st.toggle("Show everyone", key=f"anyd_{t['id']}", help="By default only people in the task's department are listed.")
-            eligible = (emps["id"] if everyone else emps[emps["department_id"] == t["department_id"]]["id"]).tolist()
+            eligible = (emps["id"] if everyone else in_dept(t["department_id"])["id"]).tolist()
             current = [int(e) for e in t["assignee_ids"]]
             st.multiselect("Assigned to", list(dict.fromkeys(eligible + current)), default=current,
                                     key=f"asg_{t['id']}", format_func=person,

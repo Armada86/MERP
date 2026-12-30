@@ -26,12 +26,12 @@ tasks = db.df("""
     JOIN departments d ON d.id = t.department_id
     WHERE t.status <> 'completed' AND j.status <> 'cancelled'
       AND (EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid)
-           OR (t.department_id = :dept
+           OR (t.department_id = ANY(:depts)
                AND NOT EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id)))
     ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
              CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
              t.due_date NULLS LAST, j.id, t.sequence""",
-    uid=user["id"], dept=user["department_id"])
+    uid=user["id"], depts=list(user["department_ids"]))
 catalog = db.df("SELECT id, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
 # the materials of all the tasks on the page and who is on each clock: one query each (it used to be one per task)
 task_ids = [int(i) for i in tasks["id"]]
@@ -282,12 +282,12 @@ if not up_next.empty:
     for t in up_next.itertuples():
         card(t, is_queue=False)
 
-if user["department_id"] is not None:
+if user["department_ids"]:
     st.html(f'<p class="sec">Department queue ({len(queue)})</p>'
-            '<p class="section-note">Unassigned tasks in your department. Claim one to add it to your list.</p>')
+            '<p class="section-note">Unassigned tasks in your departments. Claim one to add it to your list.</p>')
     if queue.empty:
         ui.empty_state("The queue is empty", "New unassigned tasks for your department appear here.")
     for t in queue.itertuples():
         card(t, is_queue=True)
 elif user["role"] == "operator":
-    st.warning("You are not in a department yet. Ask an administrator to set it so your queue shows tasks.")
+    st.warning("You have no department yet. Ask an administrator to add your departments (Setups > Employees) so your queue shows tasks.")

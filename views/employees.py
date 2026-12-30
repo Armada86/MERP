@@ -1,18 +1,16 @@
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, ui, util
+from merp import db, services, steps, ui, util
 
 st.title("Employees")
 st.caption("Who is working on what. Tap a person to see their tasks.")
 
-emps = db.df("""
-    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id,
-           d.name AS department, e.active
-    FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+emps = db.df(f"""
+    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, {steps.EMP_DEPT_NAMES} AS department, e.active
+    FROM employees e
     WHERE e.shop_floor
     ORDER BY e.active DESC, e.full_name""")
-dept_name = dict(zip(*[db.df("SELECT id, name FROM departments")[c] for c in ("id", "name")])) | {None: "No department"}
 
 busy = db.df("""
     SELECT a.employee_id AS id, COUNT(*) FILTER (WHERE t.status = 'in_progress') AS running,
@@ -42,7 +40,7 @@ def counts(r):
 emp_id, mode = ui.master_detail(
     "emp", table, emps["id"],
     [ui.Col("Name", "full_name", width="1.3fr"), ui.Col("Role", "role_label", width=".8fr"),
-     ui.Col("Department", "department", width="1fr"),
+     ui.Col("Departments", kind="html", fmt=lambda r: ui.e(util.nn(r["department"]) or "None yet"), width="1.2fr"),
      ui.Col("Working on", kind="html", fmt=working, width="1.6fr", wide=True),
      ui.Col("Tasks", kind="html", fmt=counts, width="1.5fr", mobile=False),
      ui.Col("Status", "state", width=".7fr", mobile=False)],
@@ -50,10 +48,8 @@ emp_id, mode = ui.master_detail(
 
 if emp_id is not None:
     row = emps.set_index("id").loc[emp_id]
-    cur_dept = util.nn(row["department_id"])
-    cur_dept = None if cur_dept is None else int(cur_dept)
     ui.detail_header("emp", row["full_name"],
-                     f"{row['role'].capitalize()} · {dept_name.get(cur_dept, 'No department')}"
+                     f"{row['role'].capitalize()} · {util.nn(row['department']) or 'No department yet'}"
                      + ("" if row["active"] else " · Inactive"),
                      edit_area="Employees", item_id=emp_id)
     rows = services.task_rows("t.id IN (SELECT task_id FROM task_assignments WHERE employee_id = :e)", e=emp_id)

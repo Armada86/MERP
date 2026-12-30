@@ -2,7 +2,7 @@
 office account (a manager or another administrator who monitors the app, not a person of the shop floor) is added.
 
 Who can sign in, when they last did, switch an account off or on, unlock it after wrong passwords, set a temporary password
-(the person must choose their own at the next sign-in), change name / role / department, delete an account.
+(the person must choose their own at the next sign-in), change name / role, delete an account.
 Shop-floor people are still added in Setups > Employees. Nobody can register on their own: there is no create-account button on the sign-in page,
 so there is no approval step either."""
 import re
@@ -10,7 +10,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, db, live, services, ui, util
+from merp import audit, auth, db, live, services, steps, ui, util
 
 user = auth.current_user()
 if user["role"] != "admin":
@@ -22,11 +22,11 @@ st.caption("Who can sign in. Switch accounts off, unlock them, set a new passwor
            "Passwords are stored only as hashes: nobody can read them, you can only set a new one.")
 
 ss = st.session_state
-rows = db.df("""
-    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, e.department_id, d.name AS department, e.active, e.email, e.designation, e.shop_floor,
+rows = db.df(f"""
+    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, {steps.EMP_DEPT_NAMES} AS department, e.active, e.email, e.designation, e.shop_floor,
            e.must_change, (e.locked_until > now()) AS locked, e.last_login, e.created_at,
            (SELECT count(*) FROM task_assignments a WHERE a.employee_id = e.id) AS tasks
-    FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+    FROM employees e
     ORDER BY lower(e.username)""")
 
 
@@ -165,13 +165,13 @@ with left:
 with right:
     st.markdown("**Details of this account**")
     depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
-    dept_ids = [None] + depts["id"].tolist()
-    dept_name = dict(zip(depts["id"], depts["name"])) | {None: "No department"}
-    cur_dept = util.nn(u["department_id"])
-    cur_dept = None if cur_dept is None else int(cur_dept)
-    if cur_dept not in dept_ids:                     # the department was switched off: still show it, so saving does not drop it
-        dept_ids.append(cur_dept)
-        dept_name[cur_dept] = u["department"]
+    dept_ids = depts["id"].tolist()
+    dept_name = dict(zip(depts["id"], depts["name"]))
+    cur_depts = steps.employee_departments().get(int(pick), [])
+    for d in cur_depts:                                  # a department that was switched off: still shown, so saving does not drop it
+        if d not in dept_ids:
+            dept_ids.append(d)
+            dept_name[d] = db.scalar("SELECT name FROM departments WHERE id = :d", d=d)
     with st.form(f"acc_edit_{pick}", border=False):
         name = st.text_input("Full name", value=u["full_name"], key=f"acc_name_{pick}", max_chars=80)
         email = st.text_input("E-mail", value=u["email"], key=f"acc_email_{pick}", max_chars=120)
@@ -180,9 +180,10 @@ with right:
         role = st.selectbox("Role", roles, index=roles.index(u["role"]) if u["role"] in roles else 0, format_func=ROLE_LABEL.get,
                             key=f"acc_role_{pick}", disabled=mine, help="You cannot change your own role." if mine else None)
         if u["shop_floor"]:
-            dept = st.selectbox("Department", dept_ids, index=dept_ids.index(cur_dept), format_func=dept_name.get, key=f"acc_dept_{pick}")
+            dept = st.multiselect("Departments", dept_ids, default=cur_depts, format_func=dept_name.get, key=f"acc_dept_{pick}",
+                                  help="A person can work in several departments.")
         else:
-            dept = None
+            dept = []
             st.caption("An office account: no department, not assigned to tasks.")
         save = st.form_submit_button("Save the changes", icon=":material/save:", width="stretch")
     if save:
@@ -190,11 +191,16 @@ with right:
         for p in problems:
             st.error(p)
         if not problems:
-            db.run("UPDATE employees SET full_name = :n, role = :r, department_id = :d, email = :e, designation = :g WHERE id = :i",
-                   n=name.strip(), r=u["role"] if mine else role, d=dept, e=email.strip(), g=desig.strip(), i=int(pick))
+            db.run("UPDATE employees SET full_name = :n, role = :r, email = :e, designation = :g WHERE id = :i",
+                   n=name.strip(), r=u["role"] if mine else role, e=email.strip(), g=desig.strip(), i=int(pick))
             audit.record("account.edit", "account", int(pick), {"username": u["username"], "before": {
-                "name": u["full_name"], "role": u["role"], "department_id": cur_dept, "email": u["email"]},
-                "after": {"name": name.strip(), "role": u["role"] if mine else role, "department_id": dept, "email": email.strip()}})
+                "name": u["full_name"], "role": u["role"], "email": u["email"]},
+                "after": {"name": name.strip(), "role": u["role"] if mine else role, "email": email.strip()}})
+            if u["shop_floor"]:
+                try:
+                    steps.set_employee_departments(int(pick), dept)
+                except ValueError as ex:
+                    st.error(str(ex))
             ss["acc_pick_pending"] = int(pick)
             ss["acc_msg"] = f"The details of {u['username']} were saved."
             st.rerun()

@@ -7,7 +7,7 @@ st.caption("What is running in each department. Tap one to see its tasks and peo
 
 depts = db.df("""
     SELECT d.id, d.name, d.description, d.active,
-           (SELECT COUNT(*) FROM employees e WHERE e.department_id = d.id AND e.active) AS employees,
+           (SELECT COUNT(*) FROM employees e JOIN employee_departments ed ON ed.employee_id = e.id WHERE ed.department_id = d.id AND e.active) AS employees,
            (SELECT COUNT(*) FROM tasks t JOIN jobs j ON j.id = t.job_id
              WHERE t.department_id = d.id AND t.status = 'in_progress' AND j.status <> 'cancelled') AS running,
            (SELECT COUNT(*) FROM tasks t JOIN jobs j ON j.id = t.job_id
@@ -48,12 +48,12 @@ if dept_id is not None:
     with tab_people:
         people = db.df("""
             SELECT e.id, e.full_name, e.role FROM employees e
-            WHERE e.department_id = :d AND e.active ORDER BY e.full_name""", d=dept_id)
+            WHERE e.id IN (SELECT ed.employee_id FROM employee_departments ed WHERE ed.department_id = :d) AND e.active ORDER BY e.full_name""", d=dept_id)
         if people.empty:
-            ui.empty_state("Nobody is in this department", "An administrator can assign people in Setups.")
+            ui.empty_state("Nobody is in this department", "An administrator chooses the departments of each person in Setups > Employees.")
         mine_all = services.task_rows(
             "t.status <> 'completed' AND EXISTS (SELECT 1 FROM task_assignments a JOIN employees e ON e.id = a.employee_id "
-            "WHERE a.task_id = t.id AND e.department_id = :d)", d=dept_id)
+            "WHERE a.task_id = t.id AND e.id IN (SELECT ed.employee_id FROM employee_departments ed WHERE ed.department_id = :d))", d=dept_id)
         for p in people.itertuples():
             mine = mine_all[mine_all["assignee_ids"].map(lambda ids: p.id in ids).astype(bool)]
             now = mine[mine["status"].isin(["in_progress", "paused"])]

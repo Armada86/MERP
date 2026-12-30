@@ -10,7 +10,7 @@ import bcrypt
 import streamlit as st
 from sqlalchemy import text
 
-from . import audit, db, util
+from . import audit, db
 
 ROLES = ["admin", "supervisor", "operator"]
 MAX_ATTEMPTS = 5       # every 5th wrong password in a row locks the account; the lock doubles each time: 1, 2, 4, 8, then 15 minutes
@@ -66,10 +66,14 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+_DEPT_IDS = "ARRAY(SELECT ed.department_id FROM employee_departments ed WHERE ed.employee_id = e.id ORDER BY ed.department_id) AS department_ids"
+
+
 def _user_dict(r) -> dict:
-    dept = util.nn(r["department_id"])
+    """The signed-in person. department_ids are the departments of their steps (a person can work in several); department_id is the first of them, or None."""
+    ids = [int(x) for x in (r["department_ids"] if "department_ids" in r.index else None) or []]
     return {"id": int(r["id"]), "full_name": r["full_name"], "username": r["username"], "role": r["role"],
-            "department_id": None if dept is None else int(dept), "must_change": bool(r["must_change"])}
+            "department_id": ids[0] if ids else None, "department_ids": ids, "must_change": bool(r["must_change"])}
 
 
 def _start_session(employee_id: int) -> None:
@@ -82,7 +86,7 @@ def _start_session(employee_id: int) -> None:
     st.session_state["_token"] = token
 
 
-_SESSION_SQL = """SELECT e.id, e.full_name, e.username, e.role, e.department_id, e.must_change,
+_SESSION_SQL = f"""SELECT e.id, e.full_name, e.username, e.role, {_DEPT_IDS}, e.must_change,
                          (s.last_seen < now() - make_interval(mins => :touch)) AS stale
                   FROM login_sessions s JOIN employees e ON e.id = s.employee_id
                   WHERE s.token_hash = :h AND s.expires_at > now() AND e.active
@@ -273,8 +277,8 @@ def _login_screen() -> None:
             pw = st.text_input("Password", type="password")
             if st.form_submit_button("Sign in", type="primary", width="stretch"):
                 row = db.df_fresh(
-                    "SELECT id, full_name, username, password_hash, role, department_id, active, must_change, "
-                    "(locked_until > now()) AS locked FROM employees WHERE username = :u",
+                    f"SELECT e.id, e.full_name, e.username, e.password_hash, e.role, {_DEPT_IDS}, e.active, e.must_change, "
+                    "(e.locked_until > now()) AS locked FROM employees e WHERE e.username = :u",
                     u=username.strip().lower())
                 if row.empty:
                     _spend_the_time(pw)

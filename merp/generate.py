@@ -37,12 +37,43 @@ def options() -> tuple[list[str], list[str]]:
             if v and _norm(v, thick) not in seen:
                 seen[_norm(v, thick)] = v
         return sorted(seen.values(), key=lambda x: x.lower())
-    return (pick("SELECT material AS v FROM scope_items UNION SELECT material FROM step_rules", False),
+    return (pick("SELECT material AS v FROM scope_items UNION SELECT material FROM step_rules UNION SELECT name FROM raw_materials WHERE active", False),
             pick("SELECT thickness AS v FROM scope_items UNION SELECT thickness FROM step_rules", True))
 
 
 def rules_df() -> pd.DataFrame:
     return db.df("SELECT id, material, thickness, pattern, step FROM step_rules ORDER BY position, id")
+
+
+def rules_of(material: str | None, rules: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The cutting rules inside a material (Setups > Materials): the rules whose material is this one (same name, not case-sensitive, spaces ignored)."""
+    rules = rules_df() if rules is None else rules
+    want = _norm(material)
+    return rules[[bool(want) and _norm(util_nn(m)) == want for m in rules["material"]]]
+
+
+def rules_outside(material_names, rules: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The rules that are in no material: their material is not one of these names (or has none: a rule on a thickness alone, or one made before the two boxes).
+    They still work, so the tasks generator keeps using them."""
+    rules = rules_df() if rules is None else rules
+    known = {_norm(n) for n in material_names}
+    return rules[[(not _norm(util_nn(m))) or _norm(util_nn(m)) not in known for m in rules["material"]]]
+
+
+def rename_material(old: str, new: str) -> int:
+    """A material was renamed in Setups > Materials: the rules inside it follow the new name. Returns how many rules moved."""
+    if _norm(old) == _norm(new) and util_nn(old) == util_nn(new):
+        return 0
+    new = items.clean_material(new)
+    n = 0
+    with db.get_engine().begin() as conn:
+        for r in conn.execute(text("SELECT id, material FROM step_rules")).fetchall():
+            if _norm(util_nn(r[1])) and _norm(util_nn(r[1])) == _norm(old):
+                conn.execute(text("UPDATE step_rules SET material = :m WHERE id = :i"), {"m": new, "i": r[0]})
+                n += 1
+        if n:
+            audit.record("step_rule.rename", "step", None, {"before": old, "after": new, "rules": n}, conn=conn)
+    return n
 
 
 def rule_text(r) -> str:
@@ -160,7 +191,7 @@ def plan(scope_id: int) -> dict:
                             + ". Read the materials from the drawings (Read drawings), or choose them in Edit steps (Set material), then generate again.")
     if skipped:
         out["notes"].append("Left out, because they have no steps and no cutting rule fits their material and thickness: " + ", ".join(skipped)
-                            + ". Give them steps in Edit steps, or add a cutting rule in Setups > Steps, then generate again.")
+                            + ". Give them steps in Edit steps, or add a cutting rule inside their material in Setups > Materials, then generate again.")
     # what a task uses: what the recipes ask for, but only at the FIRST step of an item's route (the pieces go in once); it waits for the tasks that make those
     for g in groups.values():
         need = items.recipe_inputs(g["outputs"]) if len(g["key"][2]) == 1 else {}
@@ -184,7 +215,7 @@ def plan(scope_id: int) -> dict:
                              "level": g["level"], "material": g["material"], "outputs": g["outputs"], "inputs": g["inputs"],
                              "waits": sorted(index[k] for k in g["waits"] if k in index), "after": sorted(g["after"]), "numbers": g["numbers"]})
     for letter in sorted(missing):
-        out["blocked"].append(f"Step {letter} ({names.get(letter, letter)}) has no department. Choose it in Setups > Steps.")
+        out["blocked"].append(f"Step {letter} ({names.get(letter, letter)}) has no department. Put it at a station of a department in Setups > Assignment.")
     if not out["tasks"] and not out["blocked"]:
         out["notes"].append("Nothing to make: every item with steps already has its tasks." if not (skipped or unspecified) else "Nothing to make yet.")
     return out

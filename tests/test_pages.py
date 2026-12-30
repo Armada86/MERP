@@ -44,13 +44,13 @@ def shop():
 
 def signed_in(page: str, user_id: int, token=None) -> AppTest:
     token = token or f"tok-ui-{user_id}"
-    row = db.df_fresh("SELECT id, full_name, username, role, department_id FROM employees WHERE id = :i", i=user_id).iloc[0]
+    row = db.df_fresh("SELECT id, full_name, username, role FROM employees WHERE id = :i", i=user_id).iloc[0]
     db.run("INSERT INTO login_sessions (token_hash, employee_id, expires_at) VALUES (:h, :e, now() + interval '1 day') ON CONFLICT DO NOTHING",
            h=hashlib.sha256(token.encode()).hexdigest(), e=user_id)
     at = AppTest.from_file(str(ROOT / page), default_timeout=TIMEOUT)
-    dept = row["department_id"]
+    ids = [int(x) for x in db.df_fresh("SELECT department_id FROM employee_departments WHERE employee_id = :i ORDER BY department_id", i=user_id)["department_id"]]
     at.session_state["user"] = {"id": int(row["id"]), "full_name": row["full_name"], "username": row["username"], "role": row["role"],
-                                "department_id": None if dept != dept or dept is None else int(dept), "must_change": False}
+                                "department_id": ids[0] if ids else None, "department_ids": ids, "must_change": False}
     at.session_state["_token"] = token
     return at
 
@@ -296,7 +296,7 @@ def test_an_operator_on_the_clock_can_stop_their_own_time_and_pause_when_alone(s
 
 
 def test_two_people_on_a_task_each_see_join_and_stop_my_time(shop):
-    dept = db.scalar("SELECT department_id FROM employees WHERE id = :i", i=shop["operator"])
+    dept = db.scalar("SELECT department_id FROM employee_departments WHERE employee_id = :i", i=shop["operator"])
     other = f.employee("olga", "operator", dept=dept)
     b = shop["tasks"][1]
     db.run("INSERT INTO task_assignments (task_id, employee_id) VALUES (:t, :e) ON CONFLICT DO NOTHING", t=b, e=other)
@@ -1102,7 +1102,7 @@ def test_generate_tasks_shows_what_is_missing_then_makes_the_tasks_of_the_scope(
     assert generate.plan(sid)["tasks"] == [] or all(t["step"] != "L" for t in generate.plan(sid)["tasks"])
 
 
-def test_a_step_gets_its_department_and_cutting_rules_are_listed_in_setups(shop):
+def test_a_step_gets_its_department_in_setups_and_the_cutting_rules_are_not_on_that_page(shop):
     from merp import generate
     generate.add_rule("5052 aluminum", '3/4"', "J")
     at = signed_in("views/setups.py", shop["admin"]).run()
@@ -1110,8 +1110,7 @@ def test_a_step_gets_its_department_and_cutting_rules_are_listed_in_setups(shop)
     assert not at.exception, [e.value for e in at.exception]
     page = _html(at)
     assert "Department" in page and "Rolling" in page and "Press brake" in page                  # the two new steps, and the new column
-    assert any('5052 aluminum · 3/4"' in m.value and "J - Water jet" in m.value for m in at.markdown)
-    assert any(b.label == "Add rule" for b in at.button) if hasattr(at, "button") else True
+    assert not any("Cutting rules" in h.value for h in at.subheader)                                # (they are inside the materials now)
 
 
 def test_a_part_gets_its_material_and_thickness_in_the_edit_dialog_and_in_the_steps_bar(shop):

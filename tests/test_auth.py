@@ -20,7 +20,7 @@ def test_a_valid_session_gives_the_person_as_they_are_now():
     emp = f.employee("ann", "supervisor", name="Ann Lee")
     tok = _session(emp)
     assert auth._check_session(tok) == {"id": emp, "full_name": "Ann Lee", "username": "ann", "role": "supervisor",
-                                        "department_id": None, "must_change": False}
+                                        "department_id": None, "department_ids": [], "must_change": False}
 
 
 def test_a_role_change_shows_on_the_next_check():
