@@ -5,7 +5,7 @@ import re
 
 MAX_BYTES = 25 * 1024 * 1024
 MAX_PAGES = 400
-_ID = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3}\d{3,4})(?![A-Za-z0-9])")
+_ID = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3}\d{3,4})(?![0-9])")                 # (some PDF readers glue the next word to it: P014ALL UNITS ARE IMPERIAL)
 _JOB = re.compile(r"(?<![0-9])(\d{2}-\d{3})(?![0-9])")
 _THICK = re.compile(r"^(?P<mat>.+?)\s+(?P<t>(?:\d+(?:\.\d+)?|\.\d+)(?:[ -]\d+/\d+|/\d+)?\s*(?:\"|\u201d|\u2033|MM|IN|INCH)?)\s*THICK(?:NESS)?\s*$", re.I)
 _FORM = re.compile(r"\s+(PLATE|SHEET|BAR|COIL|STOCK)$", re.I)
@@ -175,7 +175,7 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
 
 def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes: bool = True) -> dict:
     """Put the material and thickness of the sheets on the parts of the scope (and add the parts that are not there, with the quantity of the drawing, when asked).
-    A part that has no route gets one from its bends (see preview). Returns {set, added, same, skipped, routes, route_locked}. ValueError when a rule of items.py refuses."""
+    A part that has no route gets one from its bends (see preview). Returns {set, added, same, skipped, routes, route_locked, notes} (notes: every part that shows bends but got no route, and why). ValueError when a rule of items.py refuses."""
     from merp import items, steps
     plan = preview(scope_id, rows, add_missing, set_routes)
     added = 0
@@ -193,12 +193,14 @@ def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes
     for (m, t), ids in groups.items():
         n += items.set_material(ids, m, t)
     routed = locked = 0
+    notes = [f"{r['part_number']}: {r['route_note']}." for r in plan if r["route_note"]]            # bends seen, but no route made (and why)
     for r in plan:
         if r["item_id"] is not None and r["route"]:
             try:
                 steps.set_route(r["item_id"], r["route"])
                 routed += 1
-            except ValueError:                                   # pieces are counted through its steps: the route stays as it is
+            except ValueError as ex:                             # for example pieces are counted through its steps: the route stays as it is
                 locked += 1
+                notes.append(f"{r['part_number']}: its route stays as it is. {ex}")
     return {"set": n, "added": added, "same": sum(r["status"] == "already set" for r in plan),
-            "skipped": sum(r["item_id"] is None for r in plan), "routes": routed, "route_locked": locked}
+            "skipped": sum(r["item_id"] is None for r in plan), "routes": routed, "route_locked": locked, "notes": notes}
