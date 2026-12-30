@@ -1,5 +1,6 @@
 """Every page opens without an error for the roles that can see it, and the sign-in screen behaves. Uses Streamlit's AppTest (no browser)."""
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
@@ -629,6 +630,71 @@ def test_the_materials_page_lists_what_was_made_with_its_full_code_and_opens_its
     assert any(code in (e.value or "") for e in at.markdown) or code in _html(at)
     assert [m.value for m in at.metric][:4] == ["3", "0", "3 of 5", "0"]                  # in stock, in process, made of needed, used
     assert any(df_.value.shape[0] == 1 for df_ in at.dataframe)                          # the history: one count
+
+
+def _second_scope_with_parts(shop):
+    """The shop's scope gets 2 made P-1; a second scope of the same job and a second job each get a counted P-1 of the same number."""
+    dept = db.scalar("SELECT id FROM departments WHERE name = 'Welding'")
+    t0 = f.task(shop["job"], dept, "Cut more", scope=shop["scope"], outputs={shop["items"]["p1"]: 2})
+    f.start(t0)
+    items.record(t0, shop["items"]["p1"], "made", 2)
+    sc2 = services.add_scope(shop["job"], "2", "Rails", "")
+    p_a = f.item(sc2, "P-1", 4)
+    job2 = f.job("J-200", "Tower", "Beta")
+    sc3 = services.add_scope(job2, "1", "Stairs", "")
+    p_b = f.item(sc3, "P-1", 6)
+    for sc, it, n in ((sc2, p_a, 3), (sc3, p_b, 5)):
+        t = f.task(db.scalar("SELECT job_id FROM scopes WHERE id = :s", s=sc), dept, "Cut", scope=sc, outputs={it: 4})
+        f.start(t)
+        items.record(t, it, "made", n)
+    return sc2, sc3
+
+
+def _scope_box(at):
+    return at.selectbox(key=f"mf_scope_w_{at.session_state['mf_job']}")
+
+
+def _codes(at):
+    return sorted(set(re.findall(r"P-1-\d+-[A-Za-z0-9-]+", _html(at))))
+
+
+def test_the_made_lists_can_be_narrowed_to_one_job_and_one_scope_and_the_choice_stays_on_every_made_tab(shop):
+    sc2, sc3 = _second_scope_with_parts(shop)
+    at = signed_in("views/materials.py", shop["admin"]).run()
+    at.segmented_control(key="mat_kind_w").set_value("part").run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert _codes(at) == ["P-1-1-J-100", "P-1-1-J-200", "P-1-2-J-100"]                  # nothing chosen: all three
+    assert at.selectbox(key="mf_job_w").value is None and _scope_box(at).value is None
+    at.selectbox(key="mf_job_w").set_value(shop["job"]).run()                          # one job: its two scopes
+    assert _codes(at) == ["P-1-1-J-100", "P-1-2-J-100"]
+    assert sorted(o for o in _scope_box(at).options if o != "All scopes") == ["1 · Deck plates", "2 · Rails"]   # only the scopes of that job
+    _scope_box(at).set_value(sc2).run()                                # one scope
+    assert _codes(at) == ["P-1-2-J-100"]
+    at.segmented_control(key="mat_kind_w").set_value("subassembly").run()                # another Made tab keeps the choice
+    assert not at.exception and _scope_box(at).value == sc2
+    at.segmented_control(key="mat_kind_w").set_value("part").run()
+    at.selectbox(key="mf_job_w").select_index(0).run()                                   # back to All jobs: the scope box is cleared too
+    assert _scope_box(at).value is None and len(_codes(at)) == 3
+    at.selectbox(key="mf_job_w").set_value(db.scalar("SELECT job_id FROM scopes WHERE id = :s", s=sc3)).run()
+    _scope_box(at).set_value(sc3).run()
+    assert _codes(at) == ["P-1-1-J-200"]
+
+
+def test_a_filter_that_matches_no_part_says_so_and_a_row_still_opens_with_the_filter_on(shop):
+    sc2, sc3 = _second_scope_with_parts(shop)
+    at = signed_in("views/materials.py", shop["admin"]).run()
+    at.segmented_control(key="mat_kind_w").set_value("assembly").run()
+    assert not at.exception and "No assemblies made yet" in _html(at)                    # nothing of the level exists at all
+    at.segmented_control(key="mat_kind_w").set_value("part").run()
+    _scope_box(at).set_value(sc3).run()
+    at.button(key="mitem_open_0").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "P-1-1-J-200" in _html(at)                                                    # the opened part is the one of the chosen scope
+    at.button(key="back-mitem").click().run()
+    assert _scope_box(at).value == sc3                                   # the filter is still on after Back
+    db.run("UPDATE scope_items SET level = 'assembly' WHERE scope_id = :s", s=sc3)
+    at.run()
+    assert not at.exception and "No parts made in this job or scope" in _html(at)
 
 
 def test_the_kind_switch_shows_how_many_of_each_were_made_and_a_material_opened_elsewhere_goes_back_to_raw(shop):

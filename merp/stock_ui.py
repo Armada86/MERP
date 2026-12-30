@@ -35,9 +35,45 @@ def _scope_text(r) -> str:
     return f'{ui.e(r["scope_number"])} · {ui.e(util.nn(r["scope_title"]) or "")}'
 
 
-def view(kind: str, df: pd.DataFrame) -> None:
-    """The list of one level (parts, sub-assemblies or assemblies); a tapped row opens the item with its history."""
+def _pick(df: pd.DataFrame) -> pd.DataFrame:
+    """The Job and Scope boxes above the Made lists: what they pick is kept while the person moves between the three Made tabs and in and out of an item.
+    Returns the rows of the chosen job and scope (all of them while a box says All). A choice that no longer has rows (a deleted scope) falls back to All."""
     ss = st.session_state
+    jobs = df.drop_duplicates("job_id").sort_values("job_number")
+    jmap = {int(r.job_id): f"{r.job_number} · {util.nn(r.project) or ''}".strip(" ·") for r in jobs.itertuples()}
+    if ss.get("mf_job") not in jmap:
+        ss["mf_job"] = None
+    scopes = df if ss["mf_job"] is None else df[df["job_id"] == ss["mf_job"]]
+    scopes = scopes.drop_duplicates("scope_id").sort_values(["job_number", "scope_number"])
+    smap = {int(r.scope_id): (f"{r.scope_number} · {util.nn(r.scope_title) or ''}".strip(" ·") + (f"  ({r.job_number})" if ss["mf_job"] is None else ""))
+            for r in scopes.itertuples()}
+    if ss.get("mf_scope") not in smap:
+        ss["mf_scope"] = None
+
+    def _job_changed():
+        ss["mf_job"] = ss.get("mf_job_w")
+        ss["mf_scope"] = None                                                         # the scopes of the other job are not the same
+
+    c1, c2 = st.columns(2)
+    c1.selectbox("Job", [None, *jmap], index=([None, *jmap]).index(ss["mf_job"]), key="mf_job_w", on_change=_job_changed,
+                 format_func=lambda j: "All jobs" if j is None else jmap[j])
+    c2.selectbox("Scope", [None, *smap], index=([None, *smap]).index(ss["mf_scope"]), key=f"mf_scope_w_{ss['mf_job']}",      # (a new key per job: a new box, not the old choice)
+                 on_change=lambda: ss.update(mf_scope=ss.get(f"mf_scope_w_{ss['mf_job']}")), format_func=lambda sc: "All scopes" if sc is None else smap[sc])
+    out = df
+    if ss["mf_job"] is not None:
+        out = out[out["job_id"] == ss["mf_job"]]
+    if ss["mf_scope"] is not None:
+        out = out[out["scope_id"] == ss["mf_scope"]]
+    return out
+
+
+def view(kind: str, df: pd.DataFrame) -> None:
+    """The list of one level (parts, sub-assemblies or assemblies); a tapped row opens the item with its history.
+    The Job and Scope boxes narrow every Made list to one job or one scope of it."""
+    ss = st.session_state
+    everything = df
+    if ss.get("mitem_forced") is None and ss.get("mitem_mode") is None and not df.empty:
+        df = _pick(df)
     shown = df[df["level"] == kind]
     if ss.get("mitem_forced") is None and ss.get("mitem_mode") is None:
         st.checkbox("Also list the ones that are not made yet", value=bool(ss.get("mitem_all_v")), key="mitem_all_w",      # (a widget's own state is dropped while it is not shown)
@@ -53,11 +89,13 @@ def view(kind: str, df: pd.DataFrame) -> None:
          ui.Col("Made", kind="html", fmt=lambda r: f'{int(r["made"])} of {int(r["qty_needed"])}', width=".8fr", mobile=False),
          ui.Col("Used", kind="html", fmt=lambda r: str(int(r["used"])), width=".6fr", mobile=False),
          ui.Col("Status", kind="html", fmt=_status, width="1.1fr")],
-        empty=(f"No {PLURAL[kind]} made yet",
-               "They show here as soon as a task counts or finishes pieces of them. Set what a task makes when you add or edit the task on the job page."),
+        empty=((f"No {PLURAL[kind]} made yet",
+                "They show here as soon as a task counts or finishes pieces of them. Set what a task makes when you add or edit the task on the job page.")
+               if everything[everything["level"] == kind].empty else
+               (f"No {PLURAL[kind]} made in this job or scope", "Choose All jobs or All scopes above to see the rest.")),
         back=f"All made {PLURAL[kind]}")
     if iid is not None:
-        _detail(int(iid), df)
+        _detail(int(iid), everything)
 
 
 def _detail(item_id: int, df: pd.DataFrame) -> None:
