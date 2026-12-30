@@ -9,9 +9,9 @@ from merp import labels, live, services, skid, ui, util
 PARTS = {"keep": "Keep them. The pieces stay in stock.",
          "take_back": "Take them back. Stock goes down by what the task made, and its counts start again from zero."}
 LABELS = {"keep": "Keep them. The labels stay valid.",
-          "void": "Void them. They stay in Labels made, marked Voided, and are not printed again."}
+          "void": "Void them. They stay in Materials > Labels, marked Voided, and are not printed again."}
 PARTS_KEEP_REOPEN = "Keep them. The pieces stay in stock and the task goes on from these counts."
-LABELS_VOID_REOPEN = "Void them. They stay in Labels made, marked Voided, and are not printed again. A new label is made when the task is finished again."
+LABELS_VOID_REOPEN = "Void them. They stay in Materials > Labels, marked Voided, and are not printed again. A new label is made when the task is finished again."
 PARTS_KEEP_DELETE = "Keep them. The pieces stay in stock, no longer tied to a task."
 
 
@@ -120,7 +120,7 @@ def _task_body(tid: int, name: str, by: int, mode: str) -> None:
 
 # ---------------------------------------------------------------- one label
 def open_void_label(skid_id: int, by: int) -> None:
-    """Called by the Void label button of a label in Materials > Labels made."""
+    """Called by the Void label button of a label in Materials > Labels."""
     _clear("vl", skid_id)
     ui.show_dialog(_label_dialog, skid_id, by)
 

@@ -1,4 +1,4 @@
-"""The labels that were made, all in one list (Materials > Labels made): the skid labels of finished tasks (SK000123) and the labels of received
+"""The labels that were made, all in one list (Materials > Labels): the skid labels of finished tasks (SK000123) and the labels of received
 material lots (LT000123). A label opens by its number, typed or scanned, or from the list; the label itself is shown again, ready to print."""
 import re
 
@@ -93,7 +93,7 @@ def _contents(r) -> str:
 
 
 def view() -> None:
-    """The Labels made tab: the scan box, the list of every label, and the label that was opened."""
+    """The Labels tab: the scan box, the list of every label, and the label that was opened."""
     ss = st.session_state
     if ss.get("mlabel_forced") is None and ss.get("mlabel_mode") is None:
         if msg := ss.pop("_lbl_msg", None):
