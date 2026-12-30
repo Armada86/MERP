@@ -19,7 +19,8 @@ from merp import db  # noqa: E402  (after DATABASE_URL is set)
 
 import re  # noqa: E402
 
-_STEP_SEED = re.search(r"INSERT INTO process_steps.*?;", (Path(__file__).resolve().parent.parent / "merp" / "migrations" / "010_process_steps.sql").read_text(), re.S).group(0)
+_MIG = Path(__file__).resolve().parent.parent / "merp" / "migrations"
+_STEP_SEED = " ".join(re.search(r"INSERT INTO process_steps.*?;", (_MIG / n).read_text(), re.S).group(0) for n in ("010_process_steps.sql", "011_task_generator.sql"))
 
 _WIPE = """
 DO $$ DECLARE r record;

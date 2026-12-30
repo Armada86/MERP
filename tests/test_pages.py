@@ -1077,3 +1077,38 @@ def test_a_task_that_was_not_set_to_make_any_part_lets_the_person_say_what_it_ma
     assert db.scalar("SELECT qty FROM task_items WHERE task_id = :t AND item_id = :i AND role = 'output'", t=d, i=p2) == 4        # now one of its makes lines
     assert int(items.stock_df().set_index("id").loc[p2, "available"]) == 4               # and it is in Materials
     assert items.violations() == []
+
+
+def test_generate_tasks_shows_what_is_missing_then_makes_the_tasks_of_the_scope(shop):
+    from merp import generate
+    sid, p1 = shop["scope"], int(db.scalar("SELECT id FROM scope_items WHERE part_number = 'P-1' AND scope_id = :s", s=shop["scope"]))
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"items-gen-top-{sid}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("has no department" in e.value for e in at.error)                                   # the step of the sub-assembly (N) has no department yet
+    assert at.button(key=f"gen{sid}_go").disabled                                                  # nothing can be created while a step has no department
+    for letter in "NL":
+        steps.set_department(letter, f.department("Dept " + letter))
+    steps.set_route(p1, ["L"])
+    at.run()
+    at.button(key=f"items-gen-top-{sid}").click().run()
+    assert not at.error and [t.value for t in at.dataframe] != []
+    before = int(db.scalar("SELECT COUNT(*) FROM tasks"))
+    at.button(key=f"gen{sid}_go").click().run()
+    assert not at.exception and any("created" in s.value for s in at.success)
+    assert int(db.scalar("SELECT COUNT(*) FROM tasks")) > before
+    assert generate.plan(sid)["tasks"] == [] or all(t["step"] != "L" for t in generate.plan(sid)["tasks"])
+
+
+def test_a_step_gets_its_department_and_cutting_rules_are_listed_in_setups(shop):
+    from merp import generate
+    generate.add_rule("3/4 aluminum", "J")
+    at = signed_in("views/setups.py", shop["admin"]).run()
+    at.segmented_control(key="setups_area").set_value("Steps").run()
+    assert not at.exception, [e.value for e in at.exception]
+    page = _html(at)
+    assert "Department" in page and "Rolling" in page and "Press brake" in page                  # the two new steps, and the new column
+    assert any("3/4 aluminum" in m.value for m in at.markdown)
+    assert any(b.label == "Add rule" for b in at.button) if hasattr(at, "button") else True

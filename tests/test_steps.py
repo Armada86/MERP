@@ -23,11 +23,11 @@ def _made(item):
 
 
 # ---------------------------------------------------------------- the list of steps and the route of an item
-def test_the_ten_steps_are_there_from_the_start_with_their_letters():
+def test_the_twelve_steps_are_there_from_the_start_with_their_letters():
     got = {r.letter: r.name for r in steps.steps_df().itertuples()}
     assert got == {"J": "Water jet", "L": "Laser", "B": "Beam cut (plasma)", "R": "Router", "M": "Machining", "F": "Finishing", "T": "Patina",
-                   "P": "Painting", "W": "Welding", "N": "Fitting"}
-    assert list(steps.steps_df()["letter"]) == list("JLBRMFTPWN")                          # in the order they were given
+                   "P": "Painting", "W": "Welding", "N": "Fitting", "C": "Rolling", "K": "Press brake"}
+    assert list(steps.steps_df()["letter"]) == list("JLBRMFTPWNCK")                        # in the order they were given
 
 
 def test_clicking_letters_builds_the_route_in_the_order_clicked_and_a_second_click_takes_one_out():

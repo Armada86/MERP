@@ -7,7 +7,28 @@ from merp import audit, db
 
 
 def steps_df(active_only: bool = True) -> pd.DataFrame:
-    return db.df("SELECT letter, name, sequence, active FROM process_steps" + (" WHERE active" if active_only else "") + " ORDER BY sequence, letter")
+    """The steps with the department that does each (department_id / department, None when none is chosen)."""
+    return db.df("SELECT s.letter, s.name, s.sequence, s.active, s.department_id, d.name AS department FROM process_steps s "
+                 "LEFT JOIN departments d ON d.id = s.department_id" + (" WHERE s.active" if active_only else "") + " ORDER BY s.sequence, s.letter")
+
+
+def set_department(letter: str, department_id: int | None, conn=None) -> None:
+    """Choose the department that does a step (None: none). The task generator puts the tasks of the step there."""
+    letter = str(letter).strip().upper()
+
+    def go(c) -> None:
+        if c.execute(text("SELECT 1 FROM process_steps WHERE letter = :l"), {"l": letter}).scalar() is None:
+            raise ValueError(f"There is no step {letter}.")
+        if department_id is not None and c.execute(text("SELECT 1 FROM departments WHERE id = :d"), {"d": int(department_id)}).scalar() is None:
+            raise ValueError("This department no longer exists.")
+        c.execute(text("UPDATE process_steps SET department_id = :d WHERE letter = :l"), {"d": None if department_id is None else int(department_id), "l": letter})
+        audit.record("step.department", "step", None, {"letter": letter, "department_id": department_id}, conn=c)
+
+    if conn is not None:
+        go(conn)
+    else:
+        with db.get_engine().begin() as c:
+            go(c)
 
 
 def names() -> dict[str, str]:

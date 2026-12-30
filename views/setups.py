@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from merp import audit, auth, catalog, db, live, services, ui, util
+from merp import generate
 from merp import steps as steps_mod
 from merp.shop_layout_ui import shop_layout_area
 
@@ -289,8 +290,8 @@ def steps_area():
                     st.rerun()
 
     step_id, mode = ui.master_detail(
-        "su_step", sdf.assign(state=sdf["active"].map(yes_no)), sdf["letter"].map(ord),                # (lists open a row by a number: the number of the letter)
-        [ui.Col("Letter", "letter", width=".5fr"), ui.Col("Name", "name", width="2fr"), ui.Col("Status", "state", width=".7fr")],
+        "su_step", sdf.assign(state=sdf["active"].map(yes_no), dept_label=sdf["department"].fillna("none")), sdf["letter"].map(ord),                # (lists open a row by a number: the number of the letter)
+        [ui.Col("Letter", "letter", width=".5fr"), ui.Col("Name", "name", width="2fr"), ui.Col("Department", "dept_label", width="1.5fr"), ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add step", lambda: ui.show_dialog(add_dialog))},
         empty=("No steps yet", "Use Add step to create the first one."), back="All steps")
     if step_id is not None:
@@ -300,12 +301,44 @@ def steps_area():
         with st.form(f"edit_step_{step_id}"):
             name = st.text_input("Name", row["name"])
             active = st.checkbox("Active", bool(row["active"]), help="A switched-off step cannot be added to a part's route or a task any more; what already has it keeps it.")
+            deps = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
+            dep_ids = [None] + [int(i) for i in deps["id"]]
+            dep_names = {None: "none"} | {int(r.id): r.name for r in deps.itertuples()}
+            cur = int(row["department_id"]) if pd.notna(row["department_id"]) else None
+            dep = st.selectbox("Department", dep_ids, index=dep_ids.index(cur) if cur in dep_ids else 0, format_func=dep_names.get,
+                               help="The tasks the generator makes for this step go to this department.")
             if st.form_submit_button("Save changes", type="primary"):
                 try:
                     steps_mod.save_step(step_id, name, active)
+                    steps_mod.set_department(step_id, dep)
                     st.rerun()
                 except ValueError as ex:
                     st.error(str(ex))
+    if step_id is None and mode is None:
+        _rules_block(sdf)
+
+
+def _rules_block(sdf):
+    """Cutting rules: a part with no steps of its own starts at the step of the first rule whose words its material note contains."""
+    st.subheader("Cutting rules")
+    st.caption("A part that has no steps of its own starts at the step of the first rule whose words are all in its material note, for example "
+               "'3/4 aluminum' gives J. The tasks generator uses them for parts you have not given steps.")
+    rules = generate.rules_df()
+    for r in rules.itertuples():
+        a, b = st.columns([5, 1], vertical_alignment="center")
+        a.markdown(f"**{r.pattern}** → {r.step} · {sdf.set_index('letter')['name'].get(r.step, r.step)}")
+        b.button("Delete", key=f"rule-del-{r.id}", on_click=lambda i=int(r.id): generate.delete_rule(i), width="stretch")
+    with st.form("add_rule", clear_on_submit=True):
+        c1, c2 = st.columns([3, 1])
+        words = c1.text_input("Words in the material note", placeholder="3/4 aluminum")
+        letters = [x for x in sdf[sdf["active"]]["letter"]]
+        step = c2.selectbox("Step", letters)
+        if st.form_submit_button("Add rule", type="primary"):
+            try:
+                generate.add_rule(words, step)
+                st.rerun()
+            except ValueError as ex:
+                st.error(str(ex))
 
 
 {"Employees": employees_area, "Departments": departments_area, "Materials": materials_area, "Steps": steps_area, "Shop layout": shop_layout_area}[area]()

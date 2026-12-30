@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import db, items, live, steps, ui, util
+from merp import db, generate, items, live, steps, ui, util
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
 PLURAL = {"part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies"}
@@ -53,7 +53,8 @@ def _tree_rows(df: pd.DataFrame, links: pd.DataFrame, routes: dict | None = None
         per = (f'<td class="per n" data-l="In one {ui.e(number.get(x["parent"], ""))}">× {int(x["qty_per"])}</td>' if x["qty_per"] else '<td class="n"></td>')
         item = (f'<td class="item" data-l="Item"><span class="ind" style="padding-left:{d * 1.4:.1f}rem">{"<span class=arr>↳</span>" if d else ""}'
                 f'<b>{ui.e(r.part_number)}</b><span class="lvl">{ui.e(LABEL[r.level])}</span></span>'
-                + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(desc)}</div>' if desc else "") + "</td>")
+                + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(desc)}</div>' if desc else "")
+                + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(util.nn(r.material) or "")}</div>' if util.nn(r.material) else "") + "</td>")
         chips = f'<td class="steps" data-l="Steps">{_chips(int(r.id), int(r.qty_needed), routes, prog if first else {}, names)}</td>'
         if first:
             cells = (chips + f'<td data-l="Needed" class="n">{int(r.qty_needed)}</td>'
@@ -224,6 +225,35 @@ def _apply_bulk(sid: int, info: dict[int, tuple[list[str], bool]]) -> None:
         ss[f"_items_err_{sid}"] = "Those items have pieces counted through their steps, so their routes cannot change."
 
 
+def _set_material(sid: int, ids: list[int]) -> None:
+    """Callback: the material note typed in the bar goes on every ticked item at once (not part of the step draft)."""
+    ss = st.session_state
+    ticked = [i for i in ids if ss.get(f"sel{sid}_{i}")]
+    if not ticked:
+        ss[f"_items_err_{sid}"] = "Tick the items first: the box beside Steps on each line."
+        return
+    try:
+        n = items.set_material(ticked, ss.get(f"bmat{sid}", ""))
+    except ValueError as e:
+        ss[f"_items_err_{sid}"] = str(e)
+        return
+    ss[f"_items_ok_{sid}"] = "Material " + ("cleared on" if not (ss.get(f"bmat{sid}") or "").strip() else "put on") + f" {n} item{'s' if n != 1 else ''}. This one is saved at once."
+    for i in ticked:
+        ss[f"sel{sid}_{i}"] = False
+
+
+def _do_generate(sid: int) -> None:
+    """Callback of the Create button in Generate tasks: makes the tasks the person has just looked at, all or none."""
+    ss = st.session_state
+    try:
+        ids = generate.create(sid, ss.get(f"gen{sid}_plan"))
+    except ValueError as ex:
+        ss[f"gen{sid}_err"] = str(ex)
+        return
+    ss[f"gen{sid}_done"] = len(ids)
+    live.hold(600)                                            # the result is shown in the dialog
+
+
 def _save_changes(sid: int) -> None:
     """Callback of Save changes: the step clicks of this visit go into the database together (all or none), then the editor closes."""
     ss = st.session_state
@@ -252,7 +282,7 @@ def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[st
         c = st.columns([6, 2, 2, 2.4], vertical_alignment="center")
         c[0].html(f'<div class="tri" style="padding-left:{d * 1.1:.1f}rem">{"<span class=arr>↳</span>" if d else ""}<b>{ui.e(r.part_number)}</b>'
                   f'<span class="lvl">{ui.e(LABEL[r.level])}</span>' + (f'<span class="rt" title="Steps: Edit steps changes them">{ui.e(steps.route_text(route))}</span>' if route else "")
-                  + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + "</div>")
+                  + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + (f'<div class="d">{ui.e(util.nn(r.material) or "")}</div>' if util.nn(r.material) else "") + "</div>")
         if par:
             per = int(x["qty_per"])
             k = f"q{sid}_{par}_{rid}_{per}{sfx}"                 # the value is part of the key: a change from elsewhere shows up as a fresh box
@@ -365,6 +395,11 @@ def _steps_editor(sid: int, rows: list[dict], routes: dict, lock: set, letters: 
                            on_click=_toggle_bulk, args=(sid, s_.letter), help=f"{s_.name}: " + ("click to take it out." if on else "click to add it as the next step."))
         st.button("Apply to the ticked items", key=f"bapply{sid}", icon=":material/done_all:", type="primary", on_click=_apply_bulk, args=(sid, info),
                   help="Puts these steps in the draft of every ticked item. Nothing is saved until you press Save changes.")
+        m1, m2 = st.columns([2, 1], vertical_alignment="bottom")
+        m1.text_input("Material of the ticked items", key=f"bmat{sid}", max_chars=80, placeholder='316 stainless steel 1/8"',
+                      help="What the ticked items are cut from. Parts with the same material share a cutting task when the tasks are generated. Empty clears it.")
+        m2.button("Set material", key=f"bmatset{sid}", icon=":material/layers:", width="stretch", on_click=_set_material, args=(sid, ids),
+                  help="Saved at once, it is not part of the steps you have not saved yet.")
     for x in rows:
         r, depth, par = x["row"], x["depth"], x["parent"]
         rid = int(r.id)
@@ -450,7 +485,7 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
     def buttons(where: str) -> None:                        # the same buttons at the top of the list and under it
         if stepping:
             return
-        cols = st.columns([1.3, 1.3, 1.3, 1.1] if editing else [1.3, 1.3, 1.3, 1.1])
+        cols = st.columns([1.3, 1.3, 1.3, 1.3])
         slot = iter(cols)
         if editing:
             next(slot).button("Done editing", key=f"items-done-{where}{sid}", icon=":material/check:", type="primary", on_click=_open, args=(sid, False), width="stretch")
@@ -461,6 +496,9 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
                               help="Choose the steps (J, L, M ...) every part, sub-assembly and assembly goes through. Nothing is saved until Save changes.")
         if next(slot).button("Paste a list", key=f"items-add-{where}{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
             ui.show_dialog(tree_dialog, sid, name)
+        if next(slot).button("Generate tasks", key=f"items-gen-{where}{sid}", icon=":material/auto_awesome:", width="stretch",
+                             help="Make the tasks of the departments from this list: what each step has to make, in order."):
+            ui.show_dialog(generate_dialog, sid, name)
 
     with st.expander(f"Parts and assemblies ({len(df)})", expanded=opened, icon=":material/category:", key=f"items-exp-{sid}-{mode}-{int(opened)}"):
         if stepping:
@@ -609,6 +647,46 @@ def _paster(sid: int) -> None:
     st.button("Add the tree", key=f"tp{sid}_add", type="primary", width="stretch", on_click=_do_paste, args=(sid,))
 
 
+@st.dialog("Generate tasks", width="large")
+def generate_dialog(scope_id: int, scope_name: str) -> None:
+    """The tasks the scope's list asks for, as a preview; Create makes them (nothing is made before)."""
+    ss = st.session_state
+    k = f"gen{scope_id}"
+    st.caption(f"Scope {scope_name}. One task per step and material: the parts that go through the same steps and are cut from the same material share a task. "
+               "Tasks are made without a person, each makes its parts, uses what the recipes ask for and waits for the task before it.")
+    if ss.get(f"{k}_done") is not None:
+        st.success(f"{ss[f'{k}_done']} task{'s' if ss[f'{k}_done'] != 1 else ''} created. They are in the list of tasks of this job, with nobody assigned yet.")
+        if st.button("Close", key=f"{k}_close", width="stretch", type="primary"):
+            for key in (f"{k}_done", f"{k}_plan", f"{k}_err"):
+                ss.pop(key, None)
+            live.release()
+            st.rerun()
+        return
+    if ss.get(f"{k}_err"):
+        st.error(ss.pop(f"{k}_err"))
+    p = generate.plan(scope_id)
+    ss[f"{k}_plan"] = p
+    for b in p["blocked"]:
+        st.error(b)
+    for n in p["notes"]:
+        st.info(n)
+    if p["tasks"]:
+        df = items.items_df([scope_id])
+        num = {int(r.id): r.part_number for r in df.itertuples()}
+
+        def line(d: dict) -> str:
+            return ", ".join(f"{num.get(i, '?')} × {q}" for i, q in d.items())
+        rows = [{"#": t["key"] + 1, "Task": t["name"], "Step": t["step"], "Department": t["department"] or "none",
+                 "Makes": line(t["outputs"]), "Uses": line(t["inputs"]), "Waits for": ", ".join(f"#{w + 1}" for w in t["waits"])} for t in p["tasks"]]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=min(38 + 35 * len(rows), 460))
+    st.button(f"Create {len(p['tasks'])} task{'s' if len(p['tasks']) != 1 else ''}" if p["tasks"] else "Nothing to create", key=f"{k}_go", type="primary", width="stretch",
+              icon=":material/auto_awesome:", disabled=bool(p["blocked"]) or not p["tasks"], on_click=_do_generate, args=(scope_id,))
+    if st.button("Close", key=f"{k}_close2", width="stretch"):
+        ss.pop(f"{k}_plan", None)
+        live.release()
+        st.rerun()
+
+
 @st.dialog("Add to the assembly tree", width="large")
 def tree_dialog(scope_id: int, scope_name: str) -> None:
     ss = st.session_state
@@ -649,6 +727,8 @@ def edit_item_dialog(item_id: int, scope_id: int) -> None:
         st.caption("Goes into " + ", ".join(f"{names_up.get(p, '?')} (× {q})" for p, q in parents.items())
                    + ". Its quantity is calculated from those: change how many are needed on the item above it.")
     desc = st.text_input("Description", util.nn(row["description"]) or "", max_chars=120, key=f"{k}_desc")
+    material = st.text_input("Material", util.nn(row["material"]) or "", max_chars=80, key=f"{k}_mat", placeholder='316 stainless steel 1/8"',
+                             help="A note of what it is cut from. Parts with the same material share a cutting task when the tasks are generated, and a cutting rule can choose their first step from it.")
     comps: dict[int, int] = {}
     if level != "part":
         cands = df[(df["level"].map(RANK) < RANK[level]) & (df["id"] != item_id)]
@@ -684,7 +764,7 @@ def edit_item_dialog(item_id: int, scope_id: int) -> None:
             st.error(f"This scope already has an item numbered {number.strip()}.")
         else:
             try:
-                items.save_item(item_id, level, number, desc, int(qty), comps)
+                items.save_item(item_id, level, number, desc, int(qty), comps, material)
             except ValueError as ex:
                 st.error(str(ex))
                 return

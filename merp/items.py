@@ -14,6 +14,11 @@ LEVELS = ["part", "subassembly", "assembly"]
 LEVEL_LABEL = {"part": "Part", "subassembly": "Sub-assembly", "assembly": "Assembly"}
 RANK = {level: i for i, level in enumerate(LEVELS)}
 MAX_QTY = 1_000_000
+# A task that makes an item at a step before the last of its route does not make it "made": the same pieces go on to the next step. So only the tasks
+# at the last step (or with no step, or at a step that is not in the item's route) count as planning to make it. (Aliases: ti = task_items, t = tasks.)
+_AT_LAST_STEP = """(t.step IS NULL
+    OR NOT EXISTS (SELECT 1 FROM item_steps s WHERE s.item_id = ti.item_id AND s.step = t.step)
+    OR t.step = (SELECT s.step FROM item_steps s WHERE s.item_id = ti.item_id ORDER BY s.position DESC LIMIT 1))"""
 _LEVEL_ORDER = "CASE i.level WHEN 'part' THEN 0 WHEN 'subassembly' THEN 1 ELSE 2 END"
 
 
@@ -45,8 +50,8 @@ def items_df(scope_ids: list[int]) -> pd.DataFrame:
     """Every item of the scopes (one query for a whole job): parts first, then sub-assemblies, then assemblies.
     planned = what the tasks are set to make; made / scrap / used = what has really been counted; made_of = the recipe as text."""
     return db.df(f"""
-        SELECT i.id, i.scope_id, i.level, i.part_number, i.description, i.qty_needed,
-               COALESCE((SELECT SUM(ti.qty) FROM task_items ti WHERE ti.item_id = i.id AND ti.role = 'output'), 0)::int AS planned,
+        SELECT i.id, i.scope_id, i.level, i.part_number, i.description, i.qty_needed, i.material,
+               COALESCE((SELECT SUM(ti.qty) FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE ti.item_id = i.id AND ti.role = 'output' AND {_AT_LAST_STEP}), 0)::int AS planned,
                COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'made'), 0)::int AS made,
                COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'scrap'), 0)::int AS scrap,
                COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'used'), 0)::int AS used,
@@ -131,8 +136,8 @@ def task_io(task_id: int) -> tuple[dict[int, int], dict[int, int]]:
 
 def planned_elsewhere(scope_id: int, task_id: int | None) -> dict[int, int]:
     """What the scope's other tasks are already set to make, per item: the editor starts from what is still missing."""
-    d = db.df_fresh("SELECT item_id, SUM(qty)::int AS q FROM task_items WHERE role = 'output' AND item_id IN "
-                    "(SELECT id FROM scope_items WHERE scope_id = :s) AND task_id IS DISTINCT FROM :t GROUP BY item_id", s=int(scope_id), t=task_id)
+    d = db.df_fresh("SELECT ti.item_id, SUM(ti.qty)::int AS q FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE ti.role = 'output' AND ti.item_id IN "
+                    f"(SELECT id FROM scope_items WHERE scope_id = :s) AND ti.task_id IS DISTINCT FROM :t AND {_AT_LAST_STEP} GROUP BY ti.item_id", s=int(scope_id), t=task_id)
     return {int(r.item_id): int(r.q) for r in d.itertuples()}
 
 
@@ -183,9 +188,10 @@ def _used(conn, item_id: int) -> bool:
         "OR EXISTS (SELECT 1 FROM task_items WHERE item_id = :i) OR EXISTS (SELECT 1 FROM item_movements WHERE item_id = :i)"), {"i": item_id}).scalar())
 
 
-def save_item(item_id: int, level: str, number: str, description: str, qty_needed: int, components: dict[int, int]) -> None:
+def save_item(item_id: int, level: str, number: str, description: str, qty_needed: int, components: dict[int, int], material: str | None = None) -> None:
     """Change an item and its recipe in one go. components: {component item id: quantity per one unit of this item}.
-    Raises ValueError for anything the rules refuse; IntegrityError for a part number the scope already has."""
+    material: the note of what it is made from (None leaves it as it is). Raises ValueError for anything the rules refuse; IntegrityError for a part number
+    the scope already has."""
     if level not in RANK:
         raise ValueError("Choose a level.")
     number = number.strip()
@@ -218,6 +224,8 @@ def save_item(item_id: int, level: str, number: str, description: str, qty_neede
             _check_qty(qty, c[3])
         conn.execute(text("UPDATE scope_items SET level = :l, part_number = :n, description = :d, qty_needed = :q WHERE id = :i"),
                      {"l": level, "n": number, "d": description.strip() or None, "q": qty_needed, "i": item_id})
+        if material is not None:
+            conn.execute(text("UPDATE scope_items SET material = :m WHERE id = :i"), {"m": clean_material(material), "i": item_id})
         conn.execute(text("DELETE FROM item_components WHERE item_id = :i"), {"i": item_id})
         for cid, qty in components.items():
             conn.execute(text("INSERT INTO item_components (scope_id, item_id, component_id, qty_per) VALUES (:s, :i, :c, :q)"),
@@ -225,6 +233,27 @@ def save_item(item_id: int, level: str, number: str, description: str, qty_neede
         _recalc(conn, scope_id)                          # an item inside another gets its quantity from it; what it is made of gets its quantity from this one
         audit.record("item.edit", "scope_item", item_id, {"part_number": number, "level": level, "qty_needed": qty_needed,
                                                           "made_of": {str(k): v for k, v in components.items()}}, conn=conn)
+
+
+def clean_material(text_: str | None) -> str | None:
+    """A material note: one line, 80 characters at most, None when empty."""
+    t = " ".join(str(text_ or "").split())
+    if len(t) > 80:
+        raise ValueError("The material note is too long (80 characters at most).")
+    return t or None
+
+
+def set_material(item_ids, material: str | None) -> int:
+    """Put the same material note on several items (None or empty clears it). Returns how many items there are."""
+    ids = sorted({int(i) for i in item_ids})
+    note = clean_material(material)
+    if not ids:
+        return 0
+    with db.get_engine().begin() as conn:
+        rows = conn.execute(text("UPDATE scope_items SET material = :m WHERE id = ANY(:ids) RETURNING scope_id"), {"m": note, "ids": ids}).all()
+        for sid in sorted({r[0] for r in rows}):
+            audit.record("item.material", "scope", int(sid), {"items": len(ids), "material": note}, conn=conn)
+        return len(rows)
 
 
 def usage(item_id: int) -> list[str]:

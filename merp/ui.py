@@ -265,6 +265,7 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .tri .rt { font-size: .7rem; font-weight: 700; letter-spacing: .04em; color: var(--navy, #1f4a73); background: rgba(31, 74, 115, .1); border-radius: .25rem; padding: .05rem .35rem; margin-left: .45rem; }
 .tri-meta { font-size: .78rem; color: var(--muted, #5b6770); margin-left: .5rem; }
 .tri-steps { font-size: .72rem; font-weight: 700; letter-spacing: .05em; color: var(--muted); text-transform: uppercase; }
+@media (max-width: 640px) { .tri-steps { display: none; } }
 .itbl td.steps { white-space: nowrap; }
 .stp { display: inline-block; min-width: 1.6rem; text-align: center; margin-right: .25rem; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; font-weight: 700; font-size: .82rem; color: var(--muted); background: var(--sheet); }
 .stp i { font-style: normal; font-weight: 600; margin-left: .3rem; font-size: .72rem; }
