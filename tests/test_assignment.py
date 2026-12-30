@@ -1,7 +1,7 @@
 """Setups > Assignment: department -> its stations (shapes of the shop plan) -> the steps done at each station; and a step's letter can be changed."""
 import pytest
 
-from merp import db, items, steps
+from merp import db, items, shop_layout_ui as sl, steps
 from tests import factories as f
 from tests.test_pages import signed_in
 from tests.test_shop_layout import _save, _shape
@@ -32,9 +32,9 @@ def test_a_step_cannot_be_at_stations_of_two_departments_nor_at_a_station_with_n
     steps.set_station_steps("s1", ["L"])
     with pytest.raises(ValueError, match="already done at a station of the Laser department"):
         steps.set_station_steps("s3", ["L"])
-    with pytest.raises(ValueError, match="no longer linked to a department"):
+    with pytest.raises(ValueError, match="not a station of a department"):
         steps.set_station_steps("s4", ["M"])
-    with pytest.raises(ValueError, match="no longer linked"):
+    with pytest.raises(ValueError, match="not a station of a department"):
         steps.set_station_steps("nope", ["M"])
     assert steps.station_steps() == {"s1": ["L"]}                                              # nothing of the refused saves stayed
 
@@ -143,3 +143,91 @@ def test_a_step_page_lets_the_letter_be_changed():
     next(b for b in at.button if b.label == "Save changes").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert "Y" in steps.steps_df(active_only=False)["letter"].tolist() and "L" not in steps.steps_df(active_only=False)["letter"].tolist()
+
+
+# ---------------------------------------------------------------- the department of a station is chosen here, not in the shop plan
+def _plan():
+    _save([_shape(1, "LASER 1", None), _shape(2, "LASER 2", None, x=200.0), _shape(3, "PLASMA", None, x=300.0)])
+    return f.department("Laser"), f.department("Plasma")
+
+
+def test_a_shape_of_the_plan_becomes_a_station_of_a_department_and_only_of_one():
+    laser, plasma = _plan()
+    assert list(sl.free_shapes()) == ["s1", "s2", "s3"] and sl.stations(laser) == {}
+    steps.add_station(laser, "s1")
+    steps.add_station(laser, "s1")                                                              # again: nothing changes
+    assert sl.stations(laser) == {"s1": "LASER 1"} and sl.stations(plasma) == {} and list(sl.free_shapes()) == ["s2", "s3"]
+    with pytest.raises(ValueError, match="already belongs to the Laser department"):
+        steps.add_station(plasma, "s1")
+    with pytest.raises(ValueError, match="no longer in the shop plan"):
+        steps.add_station(laser, "nope")
+    with pytest.raises(ValueError, match="department no longer exists"):
+        steps.add_station(999999, "s2")
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'station.add'") == 1
+
+
+def test_taking_a_station_off_a_department_takes_its_steps_off_it_but_the_steps_keep_their_department():
+    laser, plasma = _plan()
+    steps.add_station(laser, "s1")
+    steps.add_station(laser, "s2")
+    steps.set_station_steps("s1", ["L", "J"])
+    steps.set_station_steps("s2", ["L"])
+    steps.remove_station("s1")
+    steps.remove_station("s1")                                                                  # again: nothing to do
+    assert steps.station_steps() == {"s2": ["L"]}
+    assert int(steps.steps_df().set_index("letter")["department_id"]["J"]) == laser
+    assert list(sl.free_shapes()) == ["s1", "s3"]
+    steps.add_station(plasma, "s1")                                                             # free again, so it can go to another department
+    assert sl.stations(plasma) == {"s1": "LASER 1"}
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'station.remove'") == 1
+
+
+def test_a_step_cannot_be_put_at_a_station_while_it_is_at_another_departments_station_even_after_moving_stations():
+    laser, plasma = _plan()
+    steps.add_station(laser, "s1")
+    steps.add_station(plasma, "s3")
+    steps.set_station_steps("s1", ["L"])
+    with pytest.raises(ValueError, match="already done at a station of the Laser department"):
+        steps.set_station_steps("s3", ["L"])
+    steps.remove_station("s1")                                                                  # L is at no station of Laser any more
+    assert steps.set_station_steps("s3", ["L"]) == ["L"]
+
+
+def test_the_migration_keeps_the_departments_that_shapes_already_had():
+    laser, plasma = f.department("Laser"), f.department("Plasma")
+    shapes = [{"id": "s1", "x": 1.0, "y": 1.0, "w": 5.0, "h": 5.0, "label": "A", "rot": False, "dept": laser},
+              {"id": "s2", "x": 1.0, "y": 1.0, "w": 5.0, "h": 5.0, "label": "B", "rot": False},
+              {"id": "s3", "x": 1.0, "y": 1.0, "w": 5.0, "h": 5.0, "label": "C", "rot": False, "dept": plasma},
+              {"id": "s4", "x": 1.0, "y": 1.0, "w": 5.0, "h": 5.0, "label": "D", "rot": False, "dept": 99999}]            # a department that is gone
+    import json
+    db.run("INSERT INTO shop_layout (id, shapes, rev) VALUES (1, CAST(:s AS jsonb), 1) ON CONFLICT (id) DO UPDATE SET shapes = EXCLUDED.shapes", s=json.dumps(shapes))
+    db.run("DELETE FROM station_departments")
+    with db.get_engine().begin() as conn:
+        conn.exec_driver_sql((db.MIGRATIONS_DIR / "014_station_departments.sql").read_text())
+    assert db.df_fresh("SELECT station_id, department_id FROM station_departments ORDER BY station_id").to_dict("records") == [
+        {"station_id": "s1", "department_id": laser}, {"station_id": "s3", "department_id": plasma}]
+    saved = db.df_fresh("SELECT shapes FROM shop_layout WHERE id = 1").iloc[0]["shapes"]
+    assert [x["id"] for x in saved] == ["s1", "s2", "s3", "s4"] and not any("dept" in x for x in saved)        # same shapes, same order, no department on them
+    assert sl.stations(laser) == {"s1": "A"}
+
+
+def test_stations_are_added_and_removed_on_the_assignment_page():
+    laser, plasma = _plan()
+    admin = f.employee("boss", "admin", dept=None, shop_floor=False)
+    at = signed_in("views/setups.py", admin).run()
+    at.segmented_control(key="setups_area").set_value("Assignment").run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("Laser · 0 stations" in e.label for e in at.expander)
+    box = next(m for m in at.multiselect if m.key == f"asg-add-{laser}")
+    assert box.options == ["LASER 1", "LASER 2", "PLASMA"]
+    box.set_value(["s1", "s2"])                                                                  # (AppTest takes the values, shows the names)
+    next(b for b in at.button if b.key == f"asg-addbtn-{laser}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert sorted(sl.stations(laser)) == ["s1", "s2"] and sl.stations(plasma) == {}
+    assert any("Laser · 2 stations" in e.label for e in at.expander)
+    assert next(m for m in at.multiselect if m.key == f"asg-add-{plasma}").options == ["PLASMA"]      # taken shapes are no longer offered
+    at.selectbox(key=f"asg-rm-{laser}").set_value("s2").run()
+    next(b for b in at.button if b.key == f"asg-rmbtn-{laser}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    next(b for b in at.button if b.label == "Yes, remove it").click().run()
+    assert sorted(sl.stations(laser)) == ["s1"]
