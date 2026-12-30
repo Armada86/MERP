@@ -659,7 +659,7 @@ def _do_drawings(sid: int) -> None:
     ss = st.session_state
     k = f"dw{sid}"
     try:
-        res = drawings.apply(sid, ss.get(f"{k}_rows", []), bool(ss.get(f"{k}_add")))
+        res = drawings.apply(sid, ss.get(f"{k}_rows", []), bool(ss.get(f"{k}_add")), bool(ss.get(f"{k}_route", True)))
     except ValueError as ex:
         ss[f"{k}_err"] = str(ex)
         return
@@ -677,6 +677,10 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
         bits = [f"material and thickness put on {done['set']} part{'s' if done['set'] != 1 else ''}"]
         if done["added"]:
             bits.append(f"{done['added']} part{'s' if done['added'] != 1 else ''} added")
+        if done["routes"]:
+            bits.append(f"a route (cutting, then rolling or press brake) set on {done['routes']}")
+        if done["route_locked"]:
+            bits.append(f"{done['route_locked']} kept their route because pieces are already counted on it")
         if done["same"]:
             bits.append(f"{done['same']} already had them")
         if done["skipped"] and not done["added"]:
@@ -713,13 +717,16 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
         return
     add = st.checkbox("Also add the parts the drawings have and this scope does not", key=f"{k}_add",
                       help="They are added as parts with the quantity on the drawing. Without this, those sheets are left out.")
-    prev = drawings.preview(scope_id, rows, bool(add))
+    route = st.checkbox("Also set the route from the bends: cutting, then rolling or press brake", value=True, key=f"{k}_route",
+                        help="The cutting step comes from the cutting rule of the material. A bend with a large inside radius (R 1\" or more, and at least 10 times the thickness) is rolling (C); "
+                             "a tight radius (R 1/8\", R 5/64\") is a press brake bend (K). A part that already has a route keeps it. Flat parts only get the cutting step.")
+    prev = drawings.preview(scope_id, rows, bool(add), bool(route))
     job = db.scalar("SELECT j.job_number FROM jobs j JOIN scopes s ON s.job_id = j.id WHERE s.id = :s", s=scope_id)
     other = sorted({r["job"] for r in prev if r["job"] and r["job"] != job})
     if other:
         st.warning(f"These drawings say job {', '.join(other)}, and this scope is in job {job}. Check that they are the right drawings.")
     table = pd.DataFrame([{"Part": r["part_number"], "Material": r["material"], "Thickness": r["thickness"], "Finish": r["finish"], "On the drawing": r["qty"],
-                           "This scope needs": r["needs"], "": ("Quantity differs. " if r["needs"] is not None and r["qty"] not in (None, r["needs"]) else "") + r["status"].capitalize()}
+                           "This scope needs": r["needs"], "Bends": r["bends_text"] or "none", "Route": " → ".join(r["route"]) if r["route"] else (r["route_note"] or "–"), "": ("Quantity differs. " if r["needs"] is not None and r["qty"] not in (None, r["needs"]) else "") + r["status"].capitalize()}
                           for r in prev])
     st.dataframe(table, hide_index=True, width="stretch", height=min(38 + 35 * len(table), 460))
     todo = sum(r["status"] in ("will be set", "will be added") for r in prev)
@@ -762,7 +769,7 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
         def line(d: dict) -> str:
             return ", ".join(f"{num.get(i, '?')} × {q}" for i, q in d.items())
         rows = [{"#": t["key"] + 1, "Task": t["name"], "Step": t["step"], "Department": t["department"] or "none",
-                 "Makes": line(t["outputs"]), "Uses": line(t["inputs"]), "Waits for": ", ".join(f"#{w + 1}" for w in t["waits"])} for t in p["tasks"]]
+                 "Makes": line(t["outputs"]), "Uses": line(t["inputs"]), "Waits for": ", ".join([f"#{w + 1}" for w in t["waits"]] + [util.task_code(a) for a in t["after"]])} for t in p["tasks"]]
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=min(38 + 35 * len(rows), 460))
     st.button(f"Create {len(p['tasks'])} task{'s' if len(p['tasks']) != 1 else ''}" if p["tasks"] else "Nothing to create", key=f"{k}_go", type="primary", width="stretch",
               icon=":material/auto_awesome:", disabled=bool(p["blocked"]) or not p["tasks"], on_click=_do_generate, args=(scope_id,))
