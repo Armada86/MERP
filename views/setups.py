@@ -6,6 +6,7 @@ import streamlit as st
 from merp import audit, auth, catalog, db, live, services, ui, util
 from merp import generate
 from merp import steps as steps_mod
+from merp import shop_layout_ui
 from merp.shop_layout_ui import shop_layout_area
 
 user = auth.current_user()
@@ -16,7 +17,7 @@ if user["role"] not in ui.SETUP_AREAS:
 st.title("Setups")
 st.caption("Add and change employees, departments, materials and the shop layout. Jobs, tasks and assignments are on the Jobs & tasks page.")
 
-AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Steps": "pin", "Shop layout": "map"}
+AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Steps": "pin", "Assignment": "account_tree", "Shop layout": "map"}
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
@@ -275,7 +276,7 @@ def steps_area():
     @st.dialog("Add a step")
     def add_dialog():
         with st.form("add_step"):
-            letter = st.text_input("Letter", max_chars=1, help="One letter, A to Z. It cannot be changed later.")
+            letter = st.text_input("Letter", max_chars=1, help="One letter, A to Z. You can change it later in the step's own page.")
             name = st.text_input("Name", placeholder="Quality check")
             if st.form_submit_button("Add step", type="primary"):
                 try:
@@ -299,6 +300,9 @@ def steps_area():
         row = sdf.set_index("letter").loc[step_id]
         ui.detail_header("su_step", f"{step_id} · {row['name']}")
         with st.form(f"edit_step_{step_id}"):
+            new_letter = st.text_input("Letter", step_id, max_chars=1,
+                                       help="One letter, A to Z, not used by another step. Everything that uses this step follows the new letter: the routes of parts, "
+                                            "tasks, counts, cutting rules, labels in the list and the stations it is assigned to. A label already printed keeps the old letter on paper.")
             name = st.text_input("Name", row["name"])
             active = st.checkbox("Active", bool(row["active"]), help="A switched-off step cannot be added to a part's route or a task any more; what already has it keeps it.")
             deps = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
@@ -309,13 +313,79 @@ def steps_area():
                                help="The tasks the generator makes for this step go to this department.")
             if st.form_submit_button("Save changes", type="primary"):
                 try:
-                    steps_mod.save_step(step_id, name, active)
-                    steps_mod.set_department(step_id, dep)
+                    letter = steps_mod.rename(step_id, new_letter)
+                    steps_mod.save_step(letter, name, active)
+                    steps_mod.set_department(letter, dep)
+                    if letter != step_id:
+                        ui.open_item("su_step", ord(letter))
                     st.rerun()
                 except ValueError as ex:
                     st.error(str(ex))
     if step_id is None and mode is None:
         _rules_block(sdf)
+
+
+def assignment_area():
+    """Department -> its stations (the shapes of the shop plan linked to it) -> the steps done at each station."""
+    st.caption("A department has stations, and a station is where some steps are done. The stations come from the Shop layout (select a shape there and choose its "
+               "department). Choose the steps of each station and save. A step you put at a station becomes a step of that department, so the tasks of that step go there. "
+               "A step can be at several stations, but only of one department.")
+    sdf = steps_mod.steps_df(active_only=False)
+    names = sdf.set_index("letter")["name"].to_dict()
+    label = lambda letter: f"{letter} - {names.get(letter, '')}".rstrip(" -")                      # noqa: E731
+    active = set(sdf[sdf["active"]]["letter"])
+    depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
+    if depts.empty:
+        ui.empty_state("No departments yet", "Add departments first (Departments area).")
+        return
+    placed = steps_mod.station_steps()
+    plan = {str(s["id"]): s.get("dept") for s in shop_layout_ui.plan_shapes()}
+    home = {r.letter: (int(r.department_id) if pd.notna(r.department_id) else None) for r in sdf.itertuples()}
+    in_dept: dict[int, set] = {}                                    # the department of each step that sits at a station
+    for sid, letters in placed.items():
+        for x in letters:
+            in_dept.setdefault(int(plan[sid]), set()).add(x)
+    where = {x: d for d, xs in in_dept.items() for x in xs}
+    free = [x for x in sdf["letter"] if x in active and home.get(x) is None]
+    if free:
+        st.info("Steps with no department yet: " + ", ".join(label(x) for x in free) + ". Put them at a station below.")
+    for dept in depts.itertuples():
+        stns = shop_layout_ui.stations(int(dept.id))
+        mine = {x for x, h in home.items() if h == int(dept.id)}
+        with st.expander(f"{dept.name} · {len(stns)} station{'s' if len(stns) != 1 else ''}", icon=":material/apartment:", key=f"asg-exp-{dept.id}"):
+            if not stns:
+                st.caption("No shape of the shop layout is linked to this department yet. Select a shape in Setups > Shop layout and choose this department.")
+                if mine:
+                    st.caption("Steps of this department: " + ", ".join(label(x) for x in sorted(mine)) + ".")
+                continue
+            with st.form(f"asg_{dept.id}"):
+                picks = {}
+                for sid, nm in stns.items():
+                    cur = placed.get(sid, [])
+                    options = [x for x in sdf["letter"] if (x in active and where.get(x, int(dept.id)) == int(dept.id)) or x in cur]      # (a step at another department's station is not offered)
+                    if any(v not in options for v in ss.get(f"asg-{dept.id}-{sid}", [])):
+                        ss.pop(f"asg-{dept.id}-{sid}", None)                   # (a step that moved to another department meanwhile: start from what is saved)
+                    picks[sid] = st.multiselect(nm, options, default=cur, format_func=label, key=f"asg-{dept.id}-{sid}",
+                                                placeholder="No step yet", help="The steps that are done at this station.")
+                loose = sorted(mine - {x for xs in placed.values() for x in xs})
+                if loose:
+                    st.caption("Steps of this department that are at no station yet: " + ", ".join(label(x) for x in loose) + ".")
+                if st.form_submit_button(f"Save {dept.name}", type="primary"):
+                    errors, saved = [], 0
+                    for sid, letters in picks.items():
+                        if sorted(letters) == sorted(placed.get(sid, [])):
+                            continue
+                        try:
+                            steps_mod.set_station_steps(sid, letters)
+                            saved += 1
+                        except ValueError as ex:
+                            errors.append(f"{stns[sid]}: {ex}")
+                    if errors:
+                        st.error("\n\n".join(errors))
+                    elif saved:
+                        st.rerun()
+                    else:
+                        st.info("Nothing changed.")
 
 
 def _rules_block(sdf):
@@ -346,4 +416,4 @@ def _rules_block(sdf):
                 st.error(str(ex))
 
 
-{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area, "Steps": steps_area, "Shop layout": shop_layout_area}[area]()
+{"Employees": employees_area, "Departments": departments_area, "Materials": materials_area, "Steps": steps_area, "Assignment": assignment_area, "Shop layout": shop_layout_area}[area]()

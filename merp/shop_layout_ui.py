@@ -120,6 +120,12 @@ def _where(s: dict, base: dict) -> str:
     return f"{round((s['x'] - o[0]) * f, 1):g} ft from left, {round((s['y'] - o[1]) * f, 1):g} ft from top"
 
 
+def plan_shapes() -> list[dict]:
+    """The shapes of the plan as saved (or the starting drawing's when nothing was saved): each may have 'dept', the department it is a station of."""
+    row = db.df_fresh("SELECT shapes FROM shop_layout WHERE id = 1")
+    return list(row.iloc[0]["shapes"]) if not row.empty else list(_base()[1]["shapes"])
+
+
 def stations(dept_id) -> dict:
     """{shape id: name} of the shapes of the plan that are linked to this department (its stations). Several
     stations make the choice on a task useful; the names are the labels drawn in the plan, in capitals. Two shapes with the same name are told apart by

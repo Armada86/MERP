@@ -34,7 +34,7 @@ Sign-in records the last sign-in and locks an account after wrong passwords (see
 
 ## Manufacturing steps (J, L, B, R, M, F, T, P, W, N, and C, K)
 Every part, sub-assembly and assembly goes through steps, and each step is a letter. They start as **J** water jet, **L** laser, **B** beam cut (plasma), **R** router, **M** machining, **F** finishing, **T** patina,
-**P** painting, **W** welding, **N** fitting. The list is in **Setups > Steps** (table `process_steps`, migration 010): an administrator can add a step (one letter) and rename or switch one off; a step is never deleted.
+**P** painting, **W** welding, **N** fitting. The list is in **Setups > Steps** (table `process_steps`, migration 010): an administrator can add a step (one letter), rename it, **change its letter** (on the step's own page: the routes of parts, tasks, counts, cutting rules, labels and station assignments all follow the new letter; a label already printed keeps the old letter on paper; the new letter must be one free letter A to Z) or switch it off; a step is never deleted.
 - **The route of an item:** in a scope's list press **Edit steps** (next to *Edit tree*). It shows the tree with the step letters under every item. **Click the letters in the order of the work**: L then M means laser first, then machining. A chosen letter shows its
   place (L¹ M²); clicking it again takes it out and the others keep their order. The table view shows the route as chips (*L M F*) and, once work is counted, the pieces counted at each step (green when a step reached what is needed); the tree editor shows the route as a small tag.
   A route cannot change while pieces are counted *through* its steps (take those counts back first; its letters are greyed out). Table `item_steps`.
@@ -97,6 +97,14 @@ not started and late (red), started but late (orange), not started on schedule (
 legend order. The code lives in one place, `ui.PLAN_STATES` (also sent to the plan), so the two cannot differ. Late = the task's due date has passed;
 the bars do not blink. **Every bar uses the full width** (it used to be shorter for a department with fewer tasks): a department with one colour fills the whole bar, with several colours the width is shared in proportion to the number of tasks of each colour. The departments are sorted like the legend: the one with the most serious state first (then the one with more tasks in that state, then more tasks, then the name).
 
+## Assignment (department, stations, steps)
+**Setups > Assignment** connects three things in one place: a **department** has **stations**, and a station is where some **steps** are done. The stations are the shapes of the shop plan that are linked to a department (**Setups > Shop layout** stays as it is: select a shape and choose its department). Each department is a card that lists its stations; choose the steps of each station (shown as *J - Water jet*) and press **Save** (one save per department, all or none per station). Rules:
+- A step can be at several stations, but only of **one department**: a step already at a station of another department is not offered there, and the server refuses it.
+- A step put at a station becomes a step of that station's department (the department the task generator puts its tasks in). **Setups > Steps** still has the Department box; it is refused while the step sits at stations of another department (change it in Assignment).
+- Taking a step off all its stations keeps its department. A station that is deleted from the plan, or unlinked from its department, is ignored (its rows stay in `station_steps` but do not count).
+- A line at the top lists steps that have no department yet; each card lists the steps of its department that are at no station yet.
+- Table `station_steps` (migration 013, which also makes every reference to a step letter follow a changed letter: `ON UPDATE CASCADE`). The audit log records `station.steps` and `step.letter`.
+
 ## Shop layout
 **Setups > Shop layout** (administrators only; it is a setup of the shop, not a page for daily use, so it is not in the Work menu) is a diagram editor for the plan of the fabrication shop.
 - **Starting point:** the old drawing MMF-SSL rev. A (2025-07-31, scale 1/16" = 1'-0"), without its sheet frame, ruler, title block, revisions table and compass.
@@ -122,7 +130,7 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
   as *fITTING* is *FITTING* in both places (an older name stored in lower case is shown in capitals too, and becomes capitals in the database the next time the plan is saved). Two shapes of a department with the same name
   are listed with where they are (*FITTING (8.9 ft from left, 8.9 ft from top)*: the numbers the editor shows when you select the shape). **Setups > Shop layout** has a list under the plan, *Stations linked to a department*,
   with every shape that has a department: its name, department, place and size, to find one in the plan or to spot a shape with a wrong name or department.
-- **Phone:** the Setups tabs (Employees, Departments, Materials, Shop layout) are wide, taller buttons with an icon, in two columns that fill the screen width (CSS only, `.st-key-setups_area`); on a computer they stay in one row.
+- **Phone:** the Setups tabs (Employees, Departments, Materials, Steps, Assignment, Shop layout) are wide, taller buttons with an icon, in two columns that fill the screen width (CSS only, `.st-key-setups_area`); on a computer they stay in one row.
 - **On the Overview** (under the four blocks, *Shop floor*) the same plan is shown read only (`shop_layout_ui.overview_plan`, the editor component in
   `mode="view"`). Every shape with a department is coloured by that department's open tasks (jobs that are cancelled or tasks that are done do not count):
   **Not started and late** (red, **blinking**: nobody has started the task and its due date has passed) over **Started but late** (orange, **blinking**: in
