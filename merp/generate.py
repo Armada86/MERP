@@ -49,7 +49,7 @@ def rules_of(material: str | None, rules: pd.DataFrame | None = None) -> pd.Data
     """The cutting rules inside a material (Setups > Materials): the rules whose material is this one (same name, not case-sensitive, spaces ignored)."""
     rules = rules_df() if rules is None else rules
     want = _norm(material)
-    return rules[[bool(want) and _norm(util_nn(m)) == want for m in rules["material"]]]
+    return rules[pd.Series([bool(want) and _norm(util_nn(m)) == want for m in rules["material"]], index=rules.index, dtype=bool)]
 
 
 def rules_outside(material_names, rules: pd.DataFrame | None = None) -> pd.DataFrame:
@@ -57,7 +57,7 @@ def rules_outside(material_names, rules: pd.DataFrame | None = None) -> pd.DataF
     They still work, so the tasks generator keeps using them."""
     rules = rules_df() if rules is None else rules
     known = {_norm(n) for n in material_names}
-    return rules[[(not _norm(util_nn(m))) or _norm(util_nn(m)) not in known for m in rules["material"]]]
+    return rules[pd.Series([(not _norm(util_nn(m))) or _norm(util_nn(m)) not in known for m in rules["material"]], index=rules.index, dtype=bool)]
 
 
 def rename_material(old: str, new: str) -> int:
@@ -99,6 +99,38 @@ def add_rule(material: str | None, thickness: str | None, step: str) -> None:
         conn.execute(text("INSERT INTO step_rules (material, thickness, step, position) VALUES (:m, :t, :s, (SELECT COALESCE(MAX(position), 0) + 1 FROM step_rules))"),
                      {"m": material, "t": thickness, "s": step})
         audit.record("step_rule.add", "step", None, {"material": material, "thickness": thickness, "step": step}, conn=conn)
+
+
+def material_rule(material: str | None, rules: pd.DataFrame | None = None):
+    """The cutting rule of a material (Setups > Materials): the one with this material and no thickness (the material already is the thickness). None when it has none."""
+    rules = rules_df() if rules is None else rules
+    mine = rules_of(material, rules)
+    mine = mine[pd.Series([not util_nn(t) for t in mine["thickness"]], index=mine.index, dtype=bool)]
+    return None if mine.empty else mine.iloc[0]
+
+
+def set_material_rule(material: str, step: str) -> None:
+    """Say at which step the parts of a material start (the material page has only the step: its thickness is part of the material). Replaces the step of the
+    material's rule when it has one. ValueError for a material with no name or a step that is not active."""
+    material, step = items.clean_material(material), str(step or "").strip().upper()
+    if not material:
+        raise ValueError("This material has no name.")
+    with db.get_engine().begin() as conn:
+        if conn.execute(text("SELECT 1 FROM process_steps WHERE letter = :l AND active"), {"l": step}).scalar() is None:
+            raise ValueError(f"There is no active step {step}.")
+        old = None
+        for r in conn.execute(text("SELECT id, material, step FROM step_rules WHERE thickness IS NULL OR btrim(thickness) = '' ORDER BY id FOR UPDATE")):
+            if _norm(r[1]) == _norm(material):
+                old = r
+                break
+        if old is None:
+            conn.execute(text("INSERT INTO step_rules (material, thickness, step, position) VALUES (:m, NULL, :s, (SELECT COALESCE(MAX(position), 0) + 1 FROM step_rules))"),
+                         {"m": material, "s": step})
+        elif old[2] != step:
+            conn.execute(text("UPDATE step_rules SET step = :s WHERE id = :i"), {"s": step, "i": old[0]})
+        else:
+            return
+        audit.record("step_rule.set", "step", None, {"material": material, "before": None if old is None else old[2], "after": step}, conn=conn)
 
 
 def delete_rule(rule_id: int) -> None:
