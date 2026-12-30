@@ -20,7 +20,7 @@ def _label(lot_id: int, size: str, copies: int, key: str) -> None:
 
 
 def show_label(lot_id: int, size: str, copies: int) -> None:
-    """The label of a lot, with its Print button (used by the Labels made tab)."""
+    """The label of a lot, with its Print button (used by the Labels tab)."""
     _label(lot_id, size, copies, "book")
 
 

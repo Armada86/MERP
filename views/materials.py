@@ -7,8 +7,8 @@ user = auth.current_user()
 st.title("Materials")
 st.caption("Stock levels. Finishing a task takes the materials it used out of stock. Tap a material to see where it is used "
            "or adjust its stock." + (" Add or edit materials in Setups." if user["role"] == "admin" else "")
-           + " The pieces that tasks make (parts, sub-assemblies, assemblies) are under the Made tabs, each with the scope and job it belongs to. "
-           "Every label that was made (skid labels and material labels) is under Labels made: open one by its number or by scanning it.")
+           + " The pieces that tasks make (parts, sub-assemblies, assemblies) are under the Parts, Sub-assemblies and Assemblies tabs, each with the scope and job it belongs to. "
+           "Every label that was made (skid labels and material labels) is under Labels: open one by its number or by scanning it.")
 
 # ---- what has been made: parts, sub-assemblies and assemblies, each with its full code (part - scope - job) ----
 ss = st.session_state
@@ -55,15 +55,7 @@ if user["role"] == "admin":
                    + " does not match its stock history: someone changed the number outside MERP. Open the material and adjust it with a reason to bring them together.")
 
 
-shown = mats
-if st.session_state.get("mat_forced") is None:
-    types = db.df("SELECT id, name FROM material_types ORDER BY position, name")
-    names = dict(zip(types["id"].astype(int), types["name"]))
-    counts = mats["type_id"].value_counts()
-    pick = st.pills("Level", ["all", *names], default="all", key="mat_level", label_visibility="collapsed",
-                    format_func=lambda k: "All" if k == "all" else f"{names[k]} ({int(counts.get(k, 0))})")
-    if pick and pick != "all":
-        shown = mats[mats["type_id"] == pick]
+shown = mats                                     # every stocked material; its own Level column says what kind it is (no second row of buttons: the tabs above are the kinds)
 
 mat_id, mode = ui.master_detail(
     "mat", shown, shown["id"],

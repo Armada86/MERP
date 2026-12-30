@@ -5,7 +5,7 @@ import streamlit as st
 
 from merp import items, ui, util
 
-KINDS = {"raw": "Stock items", "part": "Made parts", "subassembly": "Made sub-assemblies", "assembly": "Made assemblies", "labels": "Labels made"}     # (the Level pills below "Stock items" are the catalog)
+KINDS = {"raw": "Raw material", "part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies", "labels": "Labels"}     # the tabs of Materials, in this order
 PLURAL = {"part": "parts", "subassembly": "sub-assemblies", "assembly": "assemblies"}
 SINGULAR = {"part": "Part", "subassembly": "Sub-assembly", "assembly": "Assembly"}
 
@@ -36,7 +36,7 @@ def _scope_text(r) -> str:
 
 
 def _pick(df: pd.DataFrame) -> pd.DataFrame:
-    """The Job and Scope boxes above the Made lists: what they pick is kept while the person moves between the three Made tabs and in and out of an item.
+    """The Job and Scope boxes above the Parts, Sub-assemblies and Assemblies lists: what they pick is kept while the person moves between those tabs and in and out of an item.
     Returns the rows of the chosen job and scope (all of them while a box says All). A choice that no longer has rows (a deleted scope) falls back to All."""
     ss = st.session_state
     jobs = df.drop_duplicates("job_id").sort_values("job_number")
@@ -69,7 +69,7 @@ def _pick(df: pd.DataFrame) -> pd.DataFrame:
 
 def view(kind: str, df: pd.DataFrame) -> None:
     """The list of one level (parts, sub-assemblies or assemblies); a tapped row opens the item with its history.
-    The Job and Scope boxes narrow every Made list to one job or one scope of it."""
+    The Job and Scope boxes narrow each of these lists to one job or one scope of it."""
     ss = st.session_state
     everything = df
     if ss.get("mitem_forced") is None and ss.get("mitem_mode") is None and not df.empty:
@@ -93,7 +93,7 @@ def view(kind: str, df: pd.DataFrame) -> None:
                 "They show here as soon as a task counts or finishes pieces of them. Set what a task makes when you add or edit the task on the job page.")
                if everything[everything["level"] == kind].empty else
                (f"No {PLURAL[kind]} made in this job or scope", "Choose All jobs or All scopes above to see the rest.")),
-        back=f"All made {PLURAL[kind]}")
+        back=f"All {PLURAL[kind]}")
     if iid is not None:
         _detail(int(iid), everything)
 

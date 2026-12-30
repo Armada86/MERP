@@ -670,7 +670,7 @@ def test_the_made_lists_can_be_narrowed_to_one_job_and_one_scope_and_the_choice_
     assert sorted(o for o in _scope_box(at).options if o != "All scopes") == ["1 · Deck plates", "2 · Rails"]   # only the scopes of that job
     _scope_box(at).set_value(sc2).run()                                # one scope
     assert _codes(at) == ["P-1-2-J-100"]
-    at.segmented_control(key="mat_kind_w").set_value("subassembly").run()                # another Made tab keeps the choice
+    at.segmented_control(key="mat_kind_w").set_value("subassembly").run()                # another of these tabs keeps the choice
     assert not at.exception and _scope_box(at).value == sc2
     at.segmented_control(key="mat_kind_w").set_value("part").run()
     at.selectbox(key="mf_job_w").select_index(0).run()                                   # back to All jobs: the scope box is cleared too
@@ -702,7 +702,10 @@ def test_the_kind_switch_shows_how_many_of_each_were_made_and_a_material_opened_
     items.record(b, shop["items"]["sa"], "made", 1)
     at = signed_in("views/materials.py", shop["admin"]).run()
     assert not at.exception, [e.value for e in at.exception]
-    assert at.segmented_control(key="mat_kind_w").options[:4] == ["Stock items", "Made parts (0)", "Made sub-assemblies (1)", "Made assemblies (0)"]
+    assert at.segmented_control(key="mat_kind_w").options[:4] == ["Raw material", "Parts (0)", "Sub-assemblies (1)", "Assemblies (0)"]
+    assert at.segmented_control(key="mat_kind_w").options[4].startswith("Labels (")             # the five kinds, and nothing called Made or Stock items
+    assert "mat_level" not in at.session_state and "Made" not in " ".join(at.segmented_control(key="mat_kind_w").options)    # no second row of Level buttons under Raw material
+    assert "Steel" in _html(at) and "Paint" in _html(at)                                   # every stocked material is still listed
     at.segmented_control(key="mat_kind_w").set_value("subassembly").run()
     at.session_state["mat_forced"] = int(shop["steel"])                                   # a material link from the overview or a notification
     at.run()
@@ -711,7 +714,7 @@ def test_the_kind_switch_shows_how_many_of_each_were_made_and_a_material_opened_
     assert "Used by tasks" in " ".join(t.label for t in at.tabs)                           # the raw material's own screen is showing
 
 
-# ---------------------------------------------------------------- Materials > Labels made
+# ---------------------------------------------------------------- Materials > Labels
 def _labels_tab(shop):
     a, b, _c = shop["tasks"]
     skid = services.save_skid(b, shop["job"], "P-1 x10\nSA-1 x5", shop["operator"])
@@ -727,7 +730,7 @@ def test_the_labels_made_tab_lists_every_label_and_a_scanned_number_opens_the_la
     at, skid, lot = _labels_tab(shop)
     page = _html(at)
     assert skid["code"] in page and lot["code"] in page and "15 pcs · 2 part numbers" in page and "5 sheet" in page.replace("5.0", "5")
-    assert "Labels made (2)" in at.segmented_control(key="mat_kind_w").options
+    assert "Labels (2)" in at.segmented_control(key="mat_kind_w").options
     at.text_input(key="lbl_scan").set_value(skid["code"].lower()).run()                      # a scanner types the number and presses Enter
     assert not at.exception, [e.value for e in at.exception]
     assert [m.value for m in at.metric][:2] == ["15", "2"]                                   # total pieces, part numbers
