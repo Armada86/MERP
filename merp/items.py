@@ -296,6 +296,19 @@ def set_task_items(conn, task_id: int, inputs: dict[int, int], outputs: dict[int
                          {"t": task_id, "i": iid, "r": role, "q": int(qty)})
 
 
+def add_task_outputs(conn, task_id: int, extra: dict[int, int]) -> dict[int, int]:
+    """At the finish of a task that did not say what it makes: add these items (with the quantities) to what it makes, in the caller's transaction.
+    Returns the items that were added. Raises ValueError (through set_task_items) when a rule is broken: the task has no scope, an item is of another
+    scope, or it is also used by the task."""
+    ins, outs = {}, {}
+    for iid, role, qty in conn.execute(text("SELECT item_id, role, qty FROM task_items WHERE task_id = :t"), {"t": task_id}):
+        (ins if role == "input" else outs)[int(iid)] = int(qty)
+    add = {int(i): int(q) for i, q in extra.items() if int(q) > 0 and int(i) not in outs}
+    if add:
+        set_task_items(conn, task_id, ins, outs | add)
+    return add                                                          # what was really added (an item the task already makes keeps its own count)
+
+
 def violations() -> list[str]:
     """Rows that break the rules, written as queries so the checks can be run any time (empty = all good)."""
     q = {

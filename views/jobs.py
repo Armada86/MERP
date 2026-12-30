@@ -354,7 +354,7 @@ def tree_node(t, kids, by_id) -> str:
 def _finish_task(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: ss[f"jused_{task_id}_{i}"] for i in tm_ids}
     try:
-        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys))
+        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys), extra_outputs=items_ui.item_extra(item_keys))
     except ValueError as ex:
         ss["_flash_warn"] = str(ex)
         return
@@ -604,7 +604,8 @@ def task_card(t):
                                    "stock will show below zero until the count is checked.")
                 if mine.empty:
                     st.caption("No materials recorded for this task.")
-                item_keys = items_ui.finish_inputs(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot)
+                item_keys = items_ui.finish_inputs(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot,
+                                                   int(t["scope_id"]) if util.nn(t["scope_id"]) is not None else None)
                 st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch", on_click=_finish_task,
                           args=(int(t["id"]), list(used), f"{t['name']} ({job['job_number']})", item_keys))
         elif t["status"] == "completed":

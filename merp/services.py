@@ -563,12 +563,15 @@ def claim_task(task_id: int, employee_id: int) -> None:
                      {"t": task_id, "e": employee_id})
 
 
-def complete_task(task_id: int, usage: dict[int, float], by: int | None = None, item_final: dict[int, int] | None = None) -> Completion | None:
+def complete_task(task_id: int, usage: dict[int, float], by: int | None = None, item_final: dict[int, int] | None = None,
+                  extra_outputs: dict[int, int] | None = None) -> Completion | None:
     """Mark done (by = the employee who finished it), record qty_used per task_materials.id and take it out of stock through the ledger.
     Stock may go below zero: the materials that did are listed in Completion.short so the person can be told. Returns None if the task
     was already completed (or still waits for a prerequisite).
     item_final: {item id: confirmed quantity} of the parts the task made (made) and used (used); the counts are made equal to it (only the difference is
-    written). Completion.item_short lists parts that now show more used than were made."""
+    written). Completion.item_short lists parts that now show more used than were made.
+    extra_outputs: {item id: quantity} of parts the task made although it was not set to make them (the finish box lets the person say so when the task has no
+    "makes" line): they are added to what the task makes and counted as made in the same step; a rule that is broken refuses the whole finish (ValueError)."""
     short, item_short = [], []
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("""
@@ -598,6 +601,9 @@ def complete_task(task_id: int, usage: dict[int, float], by: int | None = None, 
                     short.append((name, now_qty))
             elif delta < 0:
                 _put_back_to_lots(conn, task_id, mid, -delta, by, "task_use", "Task finished: used less than was taken from the lots")
+        extra = {int(i): int(q) for i, q in (extra_outputs or {}).items() if int(q) > 0}
+        if extra:
+            item_final = (item_final or {}) | items.add_task_outputs(conn, task_id, extra)
         if item_final:
             item_short = items.finish_counts(conn, task_id, item_final, by)
         refresh_job_status(conn, job_id)

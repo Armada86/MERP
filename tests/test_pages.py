@@ -987,3 +987,24 @@ def test_making_a_label_keeps_the_live_refresh_paused_so_the_dialog_does_not_clo
     assert not at.exception, [e.value for e in at.exception]
     assert any("label is ready" in s.value for s in at.success)                       # the label was made, in the dialog
     assert at.session_state["_hold_until"] > time.time() + 60                         # and refreshing stays paused while it is on screen
+
+
+def test_a_task_that_was_not_set_to_make_any_part_lets_the_person_say_what_it_made_when_finishing(shop):
+    """A task in a scope with no 'makes' line used to finish without adding anything to Materials, and nobody was told. The Finish box now asks."""
+    p2 = shop["items"]["p2"]
+    d = f.task(shop["job"], db.scalar("SELECT id FROM departments WHERE name = 'Welding'"), "Grind", assignees=[shop["operator"]], scope=shop["scope"])
+    f.start(d)
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.multiselect(key=f"finx_m{d}")                                              # the picker is there (and the Pieces boxes are not: nothing planned)
+    assert not any(n.key and n.key.startswith(f"fin_m{d}_") for n in at.number_input)
+    at.multiselect(key=f"finx_m{d}").set_value([p2]).run()
+    q = at.number_input(key=f"finx_m{d}_q_{p2}_5")
+    assert q.value == 5                                                                  # starts from what the scope still needs (P-2 is needed 5: 1 in each of 5 SA-1)
+    q.set_value(4)
+    at.button(key=f"done_{d}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert db.scalar("SELECT status FROM tasks WHERE id = :t", t=d) == "completed"
+    assert db.scalar("SELECT qty FROM task_items WHERE task_id = :t AND item_id = :i AND role = 'output'", t=d, i=p2) == 4        # now one of its makes lines
+    assert int(items.stock_df().set_index("id").loc[p2, "available"]) == 4               # and it is in Materials
+    assert items.violations() == []

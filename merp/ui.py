@@ -309,17 +309,17 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 /* ---- bottom navigation (phones only) ------------------------------------------------ */
 .st-key-bottomnav { display: none; }
 @media (max-width: 760px) {
-  [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 9.5rem !important; }
+  [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 7.6rem !important; }
   h1, [data-testid="stHeading"] h1 { font-size: 2.1rem !important; margin-bottom: .1rem; }
   .st-key-bottomnav { display: flex !important; flex-direction: row !important; position: fixed; left: 0; right: 0; bottom: 0;
     z-index: 999; gap: 0 !important; background: var(--slate); border-top: 1px solid rgba(255,255,255,.2);
-    padding: .25rem .25rem calc(2.9rem + env(safe-area-inset-bottom)); }   /* the bottom strip stays clear for Streamlit's own "Manage app" button */
-  .st-key-bottomnav > [data-testid="stElementContainer"] { flex: 1 1 0; min-width: 0; width: auto !important; }
-  .st-key-bottomnav a, .st-key-bottomnav .bn-menu { display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: .1rem; min-height: 3.4rem; padding: .3rem .1rem; border-radius: 4px; color: #D9E1E7; text-decoration: none;
-    font-size: .72rem; font-weight: 600; background: transparent; border: 0; width: 100%; cursor: pointer; line-height: 1.1; }
-  .st-key-bottomnav a[aria-current="page"] { background: rgba(255,255,255,.16); color: #fff; box-shadow: inset 0 3px 0 #fff; }
-  .st-key-bottomnav a p, .st-key-bottomnav a span { color: inherit; font-size: .72rem; margin: 0; text-align: center; }
+    padding: .3rem .5rem calc(2.9rem + env(safe-area-inset-bottom)); }   /* the bottom strip stays clear for Streamlit's own "Manage app" button */
+  .st-key-bottomnav > [data-testid="stElementContainer"] { flex: 1 1 100%; min-width: 0; width: 100% !important; }
+  /* one long button that opens the menu; as high as Streamlit's "Manage app" button (about 2.6rem) */
+  .st-key-bottomnav .bn-menu { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: .6rem;
+    height: 2.6rem; min-height: 2.6rem; padding: 0 1rem; border-radius: 6px; color: #fff; text-decoration: none;
+    font-size: 1rem; font-weight: 700; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); width: 100%; cursor: pointer; line-height: 1; }
+  .st-key-bottomnav .bn-menu:active { background: rgba(255,255,255,.26); }
 }
 
 /* ---- status chip -------------------------------------------------------- */
@@ -817,13 +817,11 @@ def gauge_row(items: list[tuple[str, float, float]], unit: str = "h") -> None:
     st.html(f'<div class="gauges">{"".join(cells)}</div>')
 
 
-def bottom_nav(pages: list) -> None:
-    """Phone-only tab bar: the main places plus a Menu button that opens the full sidebar."""
+def bottom_nav() -> None:
+    """Phone-only bar at the bottom: one long Menu button that opens the full sidebar (every page is in it)."""
     with st.container(key="bottomnav"):
-        for page in pages:
-            st.page_link(page, label=page.title.replace(" & tasks", " & tasks"), icon=page.icon)
         st.html('<button type="button" class="bn-menu" aria-label="Open menu">'
-                '<span aria-hidden="true" style="font-size:1.35rem;line-height:1">&#9776;</span>Menu</button>'
+                '<span aria-hidden="true" style="font-size:1.25rem;line-height:1">&#9776;</span>Menu</button>'
                 "<script>if(!window.__bnMenu){window.__bnMenu=1;document.addEventListener('click',function(ev){"
                 "if(!ev.target.closest('.bn-menu'))return;"
                 "var b=document.querySelector('[data-testid=\"stExpandSidebarButton\"]')"
