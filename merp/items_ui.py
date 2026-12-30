@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import db, generate, items, live, steps, ui, util
+from merp import db, drawings, generate, items, live, steps, ui, util
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
 PLURAL = {"part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies"}
@@ -488,7 +488,7 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
     def buttons(where: str) -> None:                        # the same buttons at the top of the list and under it
         if stepping:
             return
-        cols = st.columns([1.3, 1.3, 1.3, 1.3])
+        cols = st.columns([1.3, 1.3, 1.3, 1.3, 1.3])
         slot = iter(cols)
         if editing:
             next(slot).button("Done editing", key=f"items-done-{where}{sid}", icon=":material/check:", type="primary", on_click=_open, args=(sid, False), width="stretch")
@@ -499,6 +499,9 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
                               help="Choose the steps (J, L, M ...) every part, sub-assembly and assembly goes through. Nothing is saved until Save changes.")
         if next(slot).button("Paste a list", key=f"items-add-{where}{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
             ui.show_dialog(tree_dialog, sid, name)
+        if next(slot).button("Read drawings", key=f"items-dw-{where}{sid}", icon=":material/picture_as_pdf:", width="stretch",
+                             help="Read the material, thickness and quantity of every part from the title blocks of the part drawings (PDF)."):
+            ui.show_dialog(drawings_dialog, sid, name)
         if next(slot).button("Generate tasks", key=f"items-gen-{where}{sid}", icon=":material/auto_awesome:", width="stretch",
                              help="Make the tasks of the departments from this list: what each step has to make, in order."):
             ui.show_dialog(generate_dialog, sid, name)
@@ -649,6 +652,84 @@ def _paster(sid: int) -> None:
                "An item that goes into several places is simply listed under each.")
     st.text_area("The tree", key=f"tp{sid}_raw", height=260, label_visibility="collapsed")
     st.button("Add the tree", key=f"tp{sid}_add", type="primary", width="stretch", on_click=_do_paste, args=(sid,))
+
+
+def _do_drawings(sid: int) -> None:
+    """Callback of the Apply button in Read drawings: the material and thickness of the sheets go on the parts (and missing parts are added when asked)."""
+    ss = st.session_state
+    k = f"dw{sid}"
+    try:
+        res = drawings.apply(sid, ss.get(f"{k}_rows", []), bool(ss.get(f"{k}_add")))
+    except ValueError as ex:
+        ss[f"{k}_err"] = str(ex)
+        return
+    ss[f"{k}_done"] = res
+    live.hold(600)                                            # the result is shown in the dialog
+
+
+@st.dialog("Read drawings", width="large")
+def drawings_dialog(scope_id: int, scope_name: str) -> None:
+    """Part drawings (PDF) in, material, thickness and quantity of every part out: a preview, then Apply."""
+    ss = st.session_state
+    k = f"dw{scope_id}"
+    done = ss.get(f"{k}_done")
+    if done is not None:
+        bits = [f"material and thickness put on {done['set']} part{'s' if done['set'] != 1 else ''}"]
+        if done["added"]:
+            bits.append(f"{done['added']} part{'s' if done['added'] != 1 else ''} added")
+        if done["same"]:
+            bits.append(f"{done['same']} already had them")
+        if done["skipped"] and not done["added"]:
+            bits.append(f"{done['skipped']} not in this scope, left out")
+        st.success("Done: " + ", ".join(bits) + ".")
+        if st.button("Close", key=f"{k}_close", width="stretch", type="primary"):
+            for key in [x for x in list(ss) if str(x).startswith(k + "_")]:
+                ss.pop(key, None)
+            live.release()
+            st.rerun()
+        return
+    st.caption(f"Scope {scope_name}. Add the part drawings of this scope (PDF). The app reads the title block of every sheet: the drawing number is the part number, "
+               "and it takes the material, thickness, finish and quantity. Nothing is saved until you press Apply. A PDF that is a scan (a picture) has no text to read.")
+    if ss.get(f"{k}_err"):
+        st.error(ss.pop(f"{k}_err"))
+    files = st.file_uploader("Part drawings", type=["pdf"], accept_multiple_files=True, key=f"{k}_files", label_visibility="collapsed")
+    cache = ss.setdefault(f"{k}_cache", {})
+    rows: list[dict] = []
+    for f in files or []:
+        ck = (f.name, f.size)
+        if ck not in cache:
+            try:
+                cache[ck] = drawings.read_parts(f.getvalue())
+            except ValueError as ex:
+                cache[ck] = ([], [str(ex)])
+        got, notes = cache[ck]
+        rows += got
+        for n in notes:
+            st.warning(f"{f.name}: {n}")
+        if not got and not notes:
+            st.info(f"{f.name}: no part sheets found. Only the sheets of the PARTS drawings have a material in their title block.")
+    ss[f"{k}_rows"] = rows
+    if not rows:
+        return
+    add = st.checkbox("Also add the parts the drawings have and this scope does not", key=f"{k}_add",
+                      help="They are added as parts with the quantity on the drawing. Without this, those sheets are left out.")
+    prev = drawings.preview(scope_id, rows, bool(add))
+    job = db.scalar("SELECT j.job_number FROM jobs j JOIN scopes s ON s.job_id = j.id WHERE s.id = :s", s=scope_id)
+    other = sorted({r["job"] for r in prev if r["job"] and r["job"] != job})
+    if other:
+        st.warning(f"These drawings say job {', '.join(other)}, and this scope is in job {job}. Check that they are the right drawings.")
+    table = pd.DataFrame([{"Part": r["part_number"], "Material": r["material"], "Thickness": r["thickness"], "Finish": r["finish"], "On the drawing": r["qty"],
+                           "This scope needs": r["needs"], "": ("Quantity differs. " if r["needs"] is not None and r["qty"] not in (None, r["needs"]) else "") + r["status"].capitalize()}
+                          for r in prev])
+    st.dataframe(table, hide_index=True, width="stretch", height=min(38 + 35 * len(table), 460))
+    todo = sum(r["status"] in ("will be set", "will be added") for r in prev)
+    st.button(f"Apply to {todo} part{'s' if todo != 1 else ''}" if todo else "Nothing to change", key=f"{k}_go", type="primary", width="stretch",
+              icon=":material/picture_as_pdf:", disabled=not todo, on_click=_do_drawings, args=(scope_id,))
+    if st.button("Close", key=f"{k}_close2", width="stretch"):
+        for key in [x for x in list(ss) if str(x).startswith(k + "_")]:
+            ss.pop(key, None)
+        live.release()
+        st.rerun()
 
 
 @st.dialog("Generate tasks", width="large")

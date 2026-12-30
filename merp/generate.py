@@ -122,14 +122,15 @@ def plan(scope_id: int) -> dict:
         "SELECT ti.item_id, t.step FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE t.scope_id = :s AND ti.role = 'output' AND t.step IS NOT NULL", s=scope_id).itertuples()}
     groups: dict[tuple, dict] = {}
     last_key: dict[int, tuple] = {}                    # item -> the group of its last step
-    skipped: list[str] = []
+    skipped: list[str] = []                            # no steps and no rule fits their material
+    unspecified: list[str] = []                        # no steps and no material at all
     for r in df.itertuples():
         iid = int(r.id)
         route = list(routes.get(iid, []))
         if not route:
             first = rule_step(util_nn(r.material), util_nn(r.thickness), rules) if r.level == "part" else DEFAULT_ASSEMBLY_STEP
             if first is None:
-                skipped.append(r.part_number)
+                (skipped if util_nn(r.material) or util_nn(r.thickness) else unspecified).append(r.part_number)
                 continue
             route = [first]
         mat = items.spec(util_nn(r.material), util_nn(r.thickness)) if r.level == "part" else ""
@@ -148,9 +149,12 @@ def plan(scope_id: int) -> dict:
             prev = key
         if prev is not None:
             last_key[iid] = prev
+    if unspecified:
+        out["notes"].append("Left out, because they have no steps and no material: " + ", ".join(unspecified)
+                            + ". Read the materials from the drawings (Read drawings), or choose them in Edit steps (Set material), then generate again.")
     if skipped:
-        out["notes"].append("Left out, because they have no steps and no cutting rule fits their material: " + ", ".join(skipped)
-                            + ". Give them steps in Edit steps, or add a cutting rule, then generate again.")
+        out["notes"].append("Left out, because they have no steps and no cutting rule fits their material and thickness: " + ", ".join(skipped)
+                            + ". Give them steps in Edit steps, or add a cutting rule in Setups > Steps, then generate again.")
     # what a task uses: what the recipes ask for, but only at the FIRST step of an item's route (the pieces go in once); it waits for the tasks that make those
     for g in groups.values():
         need = items.recipe_inputs(g["outputs"]) if len(g["key"][2]) == 1 else {}
@@ -176,7 +180,7 @@ def plan(scope_id: int) -> dict:
     for letter in sorted(missing):
         out["blocked"].append(f"Step {letter} ({names.get(letter, letter)}) has no department. Choose it in Setups > Steps.")
     if not out["tasks"] and not out["blocked"]:
-        out["notes"].append("Nothing to make: every item with steps already has its tasks." if not skipped else "Nothing to make yet.")
+        out["notes"].append("Nothing to make: every item with steps already has its tasks." if not (skipped or unspecified) else "Nothing to make yet.")
     return out
 
 
