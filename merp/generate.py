@@ -118,8 +118,10 @@ def plan(scope_id: int) -> dict:
     names = steps.names()
     sdf = steps.steps_df(active_only=False).set_index("letter")
     rules = rules_df()
-    covered = {(int(r.item_id), r.step) for r in db.df_fresh(
-        "SELECT ti.item_id, t.step FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE t.scope_id = :s AND ti.role = 'output' AND t.step IS NOT NULL", s=scope_id).itertuples()}
+    covered: dict[tuple, int] = {}                     # (item, step) -> a task of this scope that already makes the item at that step
+    for r in db.df_fresh("SELECT ti.item_id, t.step, MIN(t.id) AS task_id FROM task_items ti JOIN tasks t ON t.id = ti.task_id "
+                         "WHERE t.scope_id = :s AND ti.role = 'output' AND t.step IS NOT NULL GROUP BY ti.item_id, t.step", s=scope_id).itertuples():
+        covered[(int(r.item_id), r.step)] = int(r.task_id)
     groups: dict[tuple, dict] = {}
     last_key: dict[int, tuple] = {}                    # item -> the group of its last step
     skipped: list[str] = []                            # no steps and no rule fits their material
@@ -135,13 +137,17 @@ def plan(scope_id: int) -> dict:
             route = [first]
         mat = items.spec(util_nn(r.material), util_nn(r.thickness)) if r.level == "part" else ""
         same = (_norm(util_nn(r.material)), _norm(util_nn(r.thickness), True)) if r.level == "part" else ("", "")      # 3/4 and 3/4" are one thickness
-        prev = None
+        prev, prev_task = None, None
         for pos, step in enumerate(route):
             key = (r.level, same, tuple(route[:pos + 1]))
             if (iid, step) in covered:                 # a task of this scope already makes this item at this step: do not make it twice
                 prev = key if key in groups else prev
+                prev_task = covered[(iid, step)]       # (but the next step waits for that task)
                 continue
-            g = groups.setdefault(key, {"key": key, "step": step, "level": r.level, "material": mat, "outputs": {}, "numbers": [], "waits": set()})
+            g = groups.setdefault(key, {"key": key, "step": step, "level": r.level, "material": mat, "outputs": {}, "numbers": [], "waits": set(), "after": set()})
+            if prev_task is not None and prev is None:
+                g["after"].add(prev_task)
+            prev_task = None
             g["outputs"][iid] = int(r.qty_needed)
             g["numbers"].append(r.part_number)
             if prev is not None and prev != key:
@@ -176,7 +182,7 @@ def plan(scope_id: int) -> dict:
         out["tasks"].append({"key": n, "step": g["step"], "name": title, "department_id": dep_id,
                              "department": (st_["department"] if st_ is not None and pd.notna(st_["department"]) else None),
                              "level": g["level"], "material": g["material"], "outputs": g["outputs"], "inputs": g["inputs"],
-                             "waits": sorted(index[k] for k in g["waits"] if k in index), "numbers": g["numbers"]})
+                             "waits": sorted(index[k] for k in g["waits"] if k in index), "after": sorted(g["after"]), "numbers": g["numbers"]})
     for letter in sorted(missing):
         out["blocked"].append(f"Step {letter} ({names.get(letter, letter)}) has no department. Choose it in Setups > Steps.")
     if not out["tasks"] and not out["blocked"]:
@@ -202,6 +208,6 @@ def create(scope_id: int, wanted: dict | None = None) -> list[int]:
         for t in p["tasks"]:
             desc = "Made by the task generator: " + ", ".join(t["numbers"])
             ids.append(services.add_task_in(conn, job_id, t["name"], desc, t["department_id"], None, None, None, [], [],
-                                            prereq_ids=[ids[w] for w in t["waits"]], scope_id=scope_id, inputs=t["inputs"], outputs=t["outputs"], step=t["step"]))
+                                            prereq_ids=[ids[w] for w in t["waits"]] + list(t["after"]), scope_id=scope_id, inputs=t["inputs"], outputs=t["outputs"], step=t["step"]))
         audit.record("tasks.generate", "scope", scope_id, {"tasks": len(ids)}, conn=conn)
         return ids
