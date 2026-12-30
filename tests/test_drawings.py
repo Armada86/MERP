@@ -84,12 +84,12 @@ def test_apply_puts_the_material_and_thickness_on_the_parts_and_makes_the_genera
     before = generate.plan(sc)
     assert any("no steps and no material" in n and "P004" in n for n in before["notes"])      # why the generator left it out
     res = drawings.apply(sc, rows)
-    assert res == {"set": 2, "added": 0, "same": 0, "skipped": 0, "routes": 0, "route_locked": 0}
+    assert res == {"set": 2, "added": 0, "same": 0, "skipped": 0, "routes": 0, "route_locked": 0, "notes": []}
     got = items.items_df([sc]).set_index("part_number")
     assert (got.loc["P001", "material"], got.loc["P001", "thickness"]) == ("316 Stainless Steel", '1/8"')
     assert (got.loc["P004", "material"], got.loc["P004", "thickness"]) == ("5052 aluminum", '3/4"')   # the spelling the rule already had
     assert any(t["step"] == "J" and p4 in t["outputs"] for t in generate.plan(sc)["tasks"])          # the rule now fits
-    assert drawings.apply(sc, rows) == {"set": 0, "added": 0, "same": 2, "skipped": 0, "routes": 0, "route_locked": 0}                # again: nothing to do
+    assert drawings.apply(sc, rows) == {"set": 0, "added": 0, "same": 2, "skipped": 0, "routes": 0, "route_locked": 0, "notes": []}                # again: nothing to do
 
 
 def test_preview_says_what_will_happen_and_flags_a_different_quantity_or_job():
@@ -107,8 +107,8 @@ def test_parts_the_scope_does_not_have_are_added_only_when_asked_with_the_quanti
     job, sc = _scope()
     f.item(sc, "P001", 6)
     rows, _ = drawings.read_parts(_pdf([_sheet("P001"), _sheet("P002", qty="TEN [10]")]))
-    assert drawings.apply(sc, rows) == {"set": 1, "added": 0, "same": 0, "skipped": 1, "routes": 0, "route_locked": 0}
-    assert drawings.apply(sc, rows, add_missing=True) == {"set": 1, "added": 1, "same": 1, "skipped": 0, "routes": 0, "route_locked": 0}
+    assert drawings.apply(sc, rows) == {"set": 1, "added": 0, "same": 0, "skipped": 1, "routes": 0, "route_locked": 0, "notes": []}
+    assert drawings.apply(sc, rows, add_missing=True) == {"set": 1, "added": 1, "same": 1, "skipped": 0, "routes": 0, "route_locked": 0, "notes": []}
     got = items.items_df([sc]).set_index("part_number")
     assert (int(got.loc["P002", "qty_needed"]), got.loc["P002", "material"], got.loc["P002", "thickness"]) == (10, "316 Stainless Steel", '1/8"')
     assert items.violations() == []
@@ -187,3 +187,17 @@ def test_a_bending_task_made_later_waits_for_the_cutting_task_that_already_exist
     k = next(t for t in new if db.scalar("SELECT step FROM tasks WHERE id = :t", t=t) == "K")
     assert db.scalar("SELECT COUNT(*) FROM task_prerequisites WHERE task_id = :t AND prerequisite_id = :c", t=k, c=cut) == 1
     assert generate.plan(sc)["tasks"] == []                                                   # and nothing is made twice
+
+
+def test_a_drawing_number_glued_to_the_next_word_is_still_read():
+    text = "\n".join(["MATERIAL:", '5052 ALUMINUM PLATE 1/8" THICK', "MILL", "TWO [2]", "P014ALL UNITS ARE IMPERIAL"])
+    assert drawings.parse_page(text)["part_number"] == "P014"
+
+
+def test_apply_names_every_part_with_bends_that_did_not_get_a_route_and_why():
+    sc, ids, rows = _bent_scope()
+    steps.set_route(ids["P007"], ["L"])                                                        # made by hand: kept
+    res = drawings.apply(sc, rows)
+    assert res["routes"] == 1 and any(n.startswith("P007: keeps its route L") for n in res["notes"])           # P001 got its route, P007 kept the one made by hand
+    flat = drawings.apply(sc, [r for r in rows if r["part_number"] == "P003"])
+    assert flat["notes"] == []                                                                  # a flat part has nothing to explain
