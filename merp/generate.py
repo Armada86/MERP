@@ -1,10 +1,12 @@
-"""Task generator: from a scope's tree (what is needed, the route of every item, the material note of the parts) to the tasks of the departments.
+"""Task generator: from a scope's tree (what is needed, the route of every item, the material and thickness of the parts) to the tasks of the departments.
 
 One task per step and material group: the parts that go through the same steps up to this one and are made of the same material share a task, so a cutting
 task is one nesting run. Sub-assemblies and assemblies not given a route go through N (fitting), the step of every assembly process. A part with no route
-starts at the step of the first cutting rule its material note matches, and a part with neither is left out and listed. Each task makes the items of its group
+starts at the step of the cutting rule that fits its material and thickness best, and a part with neither is left out and listed. Each task makes the items of its group
 (the quantity the scope needs), uses what the recipes ask for (at the first step of its route only), waits for the task of the step before and for the tasks that make what it uses.
 plan() only reads; create() makes all the tasks or none, and never makes a task again for an item and step that a task of the scope already makes."""
+import re
+
 import pandas as pd
 from sqlalchemy import text
 
@@ -19,44 +21,86 @@ def util_nn(v):
 
 
 # ---------------------------------------------------------------- the cutting rules
+def _norm(s: str | None, thickness: bool = False) -> str:
+    """A material or thickness for comparing: no capitals, no spaces; a thickness also loses its inch mark (3/4, 3/4", 3/4 in are the same)."""
+    t = re.sub(r'[\s"\u201d\u2033]+', "", str(s or "").lower())
+    return re.sub(r"(inches|inch|in)$", "", t) if thickness else t
+
+
+def options() -> tuple[list[str], list[str]]:
+    """The materials and the thicknesses to choose from: every one already used on a part or in a rule, so a new one added in either place is offered in
+    the other boxes too. Not case-sensitive, the first spelling is kept; sorted."""
+    def pick(sql: str, thick: bool) -> list[str]:
+        seen: dict[str, str] = {}
+        for v in db.df(sql)["v"]:
+            v = util_nn(v)
+            if v and _norm(v, thick) not in seen:
+                seen[_norm(v, thick)] = v
+        return sorted(seen.values(), key=lambda x: x.lower())
+    return (pick("SELECT material AS v FROM scope_items UNION SELECT material FROM step_rules", False),
+            pick("SELECT thickness AS v FROM scope_items UNION SELECT thickness FROM step_rules", True))
+
+
 def rules_df() -> pd.DataFrame:
-    return db.df("SELECT id, pattern, step FROM step_rules ORDER BY position, id")
+    return db.df("SELECT id, material, thickness, pattern, step FROM step_rules ORDER BY position, id")
 
 
-def add_rule(pattern: str, step: str) -> None:
-    pattern, step = " ".join(str(pattern or "").split()), str(step or "").strip().upper()
-    if not pattern:
-        raise ValueError("Write the words the material note must contain (for example: 3/4 aluminum).")
-    if len(pattern) > 80:
-        raise ValueError("The words are too long (80 characters at most).")
+def rule_text(r) -> str:
+    """A rule in words: aluminum · 3/4"  (a rule made before the two boxes shows the words it was made with)."""
+    m, t = util_nn(r.material), util_nn(r.thickness)
+    if m or t:
+        return f"{m or 'any material'} · {t or 'any thickness'}"
+    return util_nn(r.pattern) or "?"
+
+
+def add_rule(material: str | None, thickness: str | None, step: str) -> None:
+    """A rule: a part of this material (empty: any) and this thickness (empty: any) starts at this step. At least one of the two is needed."""
+    material, thickness = items.clean_material(material), items.clean_material(thickness, "thickness")
+    step = str(step or "").strip().upper()
+    if not material and not thickness:
+        raise ValueError("Choose a material, a thickness, or both.")
     with db.get_engine().begin() as conn:
         if conn.execute(text("SELECT 1 FROM process_steps WHERE letter = :l AND active"), {"l": step}).scalar() is None:
             raise ValueError(f"There is no active step {step}.")
-        if conn.execute(text("SELECT 1 FROM step_rules WHERE lower(pattern) = lower(:p)"), {"p": pattern}).scalar():
-            raise ValueError("There is already a rule for these words.")
-        conn.execute(text("INSERT INTO step_rules (pattern, step, position) VALUES (:p, :s, (SELECT COALESCE(MAX(position), 0) + 1 FROM step_rules))"),
-                     {"p": pattern, "s": step})
-        audit.record("step_rule.add", "step", None, {"pattern": pattern, "step": step}, conn=conn)
+        for r in conn.execute(text("SELECT material, thickness FROM step_rules")):
+            if _norm(r[0]) == _norm(material) and _norm(r[1], True) == _norm(thickness, True):
+                raise ValueError("There is already a rule for this material and thickness.")
+        conn.execute(text("INSERT INTO step_rules (material, thickness, step, position) VALUES (:m, :t, :s, (SELECT COALESCE(MAX(position), 0) + 1 FROM step_rules))"),
+                     {"m": material, "t": thickness, "s": step})
+        audit.record("step_rule.add", "step", None, {"material": material, "thickness": thickness, "step": step}, conn=conn)
 
 
 def delete_rule(rule_id: int) -> None:
     with db.get_engine().begin() as conn:
-        row = conn.execute(text("DELETE FROM step_rules WHERE id = :i RETURNING pattern, step"), {"i": int(rule_id)}).first()
+        row = conn.execute(text("DELETE FROM step_rules WHERE id = :i RETURNING material, thickness, pattern, step"), {"i": int(rule_id)}).first()
         if row:
-            audit.record("step_rule.delete", "step", None, {"pattern": row[0], "step": row[1]}, conn=conn)
+            audit.record("step_rule.delete", "step", None, {"material": row[0], "thickness": row[1], "pattern": row[2], "step": row[3]}, conn=conn)
 
 
 def _words(s: str) -> list[str]:
     return [w for w in s.lower().replace(",", " ").split() if w]
 
 
-def rule_step(material: str | None, rules: pd.DataFrame) -> str | None:
-    """The step of the first rule whose words are ALL in the material note (any order, not case-sensitive), or None."""
-    note = " ".join(_words(material or ""))
+def rule_step(material: str | None, thickness: str | None, rules: pd.DataFrame) -> str | None:
+    """The first step of the rule that fits best: a rule with a material and a thickness beats one with only one of them. A part needs the same material
+    and thickness as the rule (an empty box in the rule means any). A rule made before the two boxes matches when all its words are in the part's material and thickness."""
+    m, t = _norm(material), _norm(thickness, True)
+    note = " ".join(_words(items.spec(material, thickness)))
+    best = None
     for r in rules.itertuples():
-        if all(w in note for w in _words(r.pattern)):
-            return r.step
-    return None
+        rm, rt = _norm(util_nn(r.material)), _norm(util_nn(r.thickness), True)
+        if rm or rt:
+            if (rm and rm != m) or (rt and rt != t):
+                continue
+            score = int(bool(rm)) + int(bool(rt))
+        else:
+            words = _words(util_nn(r.pattern) or "")
+            if not words or not all(w in note for w in words):
+                continue
+            score = 0
+        if best is None or score > best[0]:
+            best = (score, r.step)
+    return best[1] if best else None
 
 
 # ---------------------------------------------------------------- the plan
@@ -83,15 +127,16 @@ def plan(scope_id: int) -> dict:
         iid = int(r.id)
         route = list(routes.get(iid, []))
         if not route:
-            first = rule_step(util_nn(r.material), rules) if r.level == "part" else DEFAULT_ASSEMBLY_STEP
+            first = rule_step(util_nn(r.material), util_nn(r.thickness), rules) if r.level == "part" else DEFAULT_ASSEMBLY_STEP
             if first is None:
                 skipped.append(r.part_number)
                 continue
             route = [first]
-        mat = (util_nn(r.material) or "") if r.level == "part" else ""
+        mat = items.spec(util_nn(r.material), util_nn(r.thickness)) if r.level == "part" else ""
+        same = (_norm(util_nn(r.material)), _norm(util_nn(r.thickness), True)) if r.level == "part" else ("", "")      # 3/4 and 3/4" are one thickness
         prev = None
         for pos, step in enumerate(route):
-            key = (r.level, mat, tuple(route[:pos + 1]))
+            key = (r.level, same, tuple(route[:pos + 1]))
             if (iid, step) in covered:                 # a task of this scope already makes this item at this step: do not make it twice
                 prev = key if key in groups else prev
                 continue

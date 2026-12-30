@@ -20,9 +20,9 @@ def _scope():
     return job, sc
 
 
-def _mat(item_id, text_):
+def _mat(item_id, material, thickness=""):
     items.save_item(item_id, "part", db.scalar("SELECT part_number FROM scope_items WHERE id = :i", i=item_id), "", int(db.scalar("SELECT qty_needed FROM scope_items WHERE id = :i", i=item_id)),
-                    {}, material=text_)
+                    {}, material=material, thickness=thickness)
 
 
 def _tree():
@@ -32,10 +32,10 @@ def _tree():
     a, s, p1, p4 = (f.item(sc, n, q, lv) for n, q, lv in (("A001", 3, "assembly"), ("SA001", 3, "subassembly"), ("P001", 6, "part"), ("P004", 3, "part")))
     items.save_item(s, "subassembly", "SA001", "", 3, {p1: 2, p4: 1})
     items.save_item(a, "assembly", "A001", "", 3, {s: 1})
-    _mat(p1, '316 stainless 1/8"')
-    _mat(p4, '5052 aluminum 3/4"')
+    _mat(p1, "316 stainless steel", '1/8"')
+    _mat(p4, "5052 aluminum", '3/4"')
     steps.set_route(p1, ["L", "C", "F"])
-    generate.add_rule("3/4 aluminum", "J")
+    generate.add_rule("5052 aluminum", '3/4"', "J")
     return d, job, sc, {"a": a, "s": s, "p1": p1, "p4": p4}
 
 
@@ -64,10 +64,10 @@ def test_a_part_goes_through_its_steps_in_order_and_assembly_waits_for_what_it_u
 def test_parts_of_one_material_share_the_task_of_a_step_they_have_in_common():
     d, job, sc, x = _tree()
     p2 = f.item(sc, "P002", 4)
-    _mat(p2, '316 stainless 1/8"')
+    _mat(p2, "316 stainless steel", '1/8"')
     steps.set_route(p2, ["L", "C", "F"])
     p3 = f.item(sc, "P003", 5)
-    _mat(p3, '316 stainless 1/8"')
+    _mat(p3, "316 stainless steel", '1/8"')
     steps.set_route(p3, ["L", "K"])
     t = generate.plan(sc)["tasks"]
     laser = [a for a in t if a["step"] == "L"]
@@ -121,7 +121,7 @@ def test_an_item_added_later_gets_only_its_own_new_tasks():
     d, job, sc, x = _tree()
     generate.create(sc)
     p5 = f.item(sc, "P005", 8)
-    _mat(p5, '5052 aluminum 3/4"')
+    _mat(p5, "5052 aluminum", '3/4"')
     p = generate.plan(sc)
     assert [(t["step"], list(t["outputs"])) for t in p["tasks"]] == [("J", [p5])]
     generate.create(sc)
@@ -133,7 +133,7 @@ def test_routes_that_cross_each_other_do_not_make_a_loop():
     a = f.item(sc, "PA", 2)
     b = f.item(sc, "PB", 2)
     for i in (a, b):
-        _mat(i, "same")
+        _mat(i, "same", "")
     steps.set_route(a, ["L", "K"])
     steps.set_route(b, ["K", "L"])
     generate.create(sc)                                                          # a loop would be refused by the prerequisites rule
@@ -144,32 +144,63 @@ def test_the_preview_must_still_match_when_creating():
     d, job, sc, x = _tree()
     seen = generate.plan(sc)
     p5 = f.item(sc, "P005", 8)
-    _mat(p5, '5052 aluminum 3/4"')
+    _mat(p5, "5052 aluminum", '3/4"')
     with pytest.raises(ValueError, match="changed since"):
         generate.create(sc, seen)
     assert db.scalar("SELECT COUNT(*) FROM tasks") == 0
 
 
-def test_rules_need_words_a_real_step_and_are_unique():
+def test_rules_need_a_material_or_a_thickness_a_real_step_and_are_unique():
     _depts()
-    with pytest.raises(ValueError):
-        generate.add_rule("  ", "J")
+    with pytest.raises(ValueError, match="material, a thickness"):
+        generate.add_rule("  ", None, "J")
     with pytest.raises(ValueError, match="no active step"):
-        generate.add_rule("steel", "Z")
-    generate.add_rule("1/8 stainless", "L")
+        generate.add_rule("steel", None, "Z")
+    generate.add_rule("Stainless", '1/8"', "L")
     with pytest.raises(ValueError, match="already"):
-        generate.add_rule("1/8  STAINLESS", "J")
-    assert generate.rule_step('316 stainless steel plate 1/8"', generate.rules_df()) == "L"
-    assert generate.rule_step("aluminum 1/8", generate.rules_df()) is None
-    generate.delete_rule(int(generate.rules_df().iloc[0]["id"]))
-    assert generate.rules_df().empty
+        generate.add_rule("stainless", "1/8 in", "J")                           # same material and thickness, written another way
+    generate.add_rule("Stainless", None, "F")                                   # any thickness: another rule
+    r = generate.rules_df()
+    assert generate.rule_step("Stainless", '1/8"', r) == "L"                    # both boxes beat one
+    assert generate.rule_step("stainless", "1/8", r) == "L"
+    assert generate.rule_step("Stainless", '1/4"', r) == "F"
+    assert generate.rule_step("Aluminum", '1/8"', r) is None
+    generate.delete_rule(int(r.iloc[0]["id"]))
+    assert len(generate.rules_df()) == 1
 
 
-def test_a_material_note_is_cleaned_and_limited():
-    assert items.clean_material("  316   stainless \n 1/8 ") == "316 stainless 1/8"
-    assert items.clean_material("   ") is None
-    with pytest.raises(ValueError, match="too long"):
-        items.clean_material("x" * 81)
+def test_a_thickness_alone_is_a_rule_and_a_rule_made_with_words_before_still_works():
+    _depts()
+    generate.add_rule(None, '3/4"', "J")
+    db.run("INSERT INTO step_rules (pattern, step) VALUES ('stainless 1/8', 'L')")                  # a rule from before the two boxes
+    r = generate.rules_df()
+    assert generate.rule_step("Anything", "3/4 in", r) == "J"
+    assert generate.rule_step("316 stainless steel", '1/8"', r) == "L"
+    assert generate.rule_step("Aluminum", '1/8"', r) is None
+    assert sorted(generate.rule_text(x) for x in r.itertuples()) == ["any material · 3/4\"", "stainless 1/8"]
+
+
+def test_a_material_or_thickness_added_anywhere_is_offered_in_the_other_boxes():
+    d, job, sc, x = _tree()
+    mats, thick = generate.options()
+    assert mats == ["316 stainless steel", "5052 aluminum"] and thick == ['1/8"', '3/4"']
+    generate.add_rule("Brass", '1/16"', "L")                                    # a new material made in a rule
+    p9 = f.item(sc, "P009", 1)
+    _mat(p9, "Copper", "2 mm")                                                  # and one made on a part
+    mats, thick = generate.options()
+    assert "Brass" in mats and "Copper" in mats and '1/16"' in thick and "2 mm" in thick
+    assert generate.options()[1].count('3/4"') == 1                             # no double entries (3/4" from the rule and from the part)
+    db.run("UPDATE scope_items SET thickness = '3/4' WHERE id = :i", i=x["p4"])  # the same thickness written without the inch mark is not listed twice
+    assert len([t for t in generate.options()[1] if t.replace('"', "") == "3/4"]) == 1
+
+
+def test_parts_with_a_thickness_written_two_ways_share_a_task():
+    d, job, sc, x = _tree()
+    p2 = f.item(sc, "P002", 4)
+    _mat(p2, "316 Stainless Steel", "1/8")                                      # not the same spelling as P001, the same material and thickness
+    steps.set_route(p2, ["L", "C", "F"])
+    laser = [t for t in generate.plan(sc)["tasks"] if t["step"] == "L"]
+    assert len(laser) == 1 and set(laser[0]["outputs"]) == {x["p1"], p2}
 
 
 def test_what_the_recipe_asks_for_is_used_once_at_the_first_step_of_the_route_not_at_every_step():

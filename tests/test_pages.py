@@ -1104,11 +1104,36 @@ def test_generate_tasks_shows_what_is_missing_then_makes_the_tasks_of_the_scope(
 
 def test_a_step_gets_its_department_and_cutting_rules_are_listed_in_setups(shop):
     from merp import generate
-    generate.add_rule("3/4 aluminum", "J")
+    generate.add_rule("5052 aluminum", '3/4"', "J")
     at = signed_in("views/setups.py", shop["admin"]).run()
     at.segmented_control(key="setups_area").set_value("Steps").run()
     assert not at.exception, [e.value for e in at.exception]
     page = _html(at)
     assert "Department" in page and "Rolling" in page and "Press brake" in page                  # the two new steps, and the new column
-    assert any("3/4 aluminum" in m.value for m in at.markdown)
+    assert any('5052 aluminum · 3/4"' in m.value and "J - Water jet" in m.value for m in at.markdown)
     assert any(b.label == "Add rule" for b in at.button) if hasattr(at, "button") else True
+
+
+def test_a_part_gets_its_material_and_thickness_in_the_edit_dialog_and_in_the_steps_bar(shop):
+    from merp import generate
+    generate.add_rule("Brass", '1/16"', "L")                                                          # a material and thickness made in a rule ...
+    sc, p1 = shop["scope"], shop["items"]["p1"]
+    at = _open_tree_editor(shop)
+    at.button(key=f"ie{sc}_{shop['items']['sa']}_{p1}").click().run()                                  # ... are offered when editing a part
+    assert not at.exception, [e.value for e in at.exception]
+    assert "Brass" in at.selectbox(key=f"ei{p1}_mat").options and '1/16"' in at.selectbox(key=f"ei{p1}_thk").options
+    at.selectbox(key=f"ei{p1}_mat").set_value("Brass").run()
+    at.selectbox(key=f"ei{p1}_thk").set_value('1/16"').run()
+    at.button(key=f"ei{p1}_save").click().run()
+    row = items.items_df([sc]).set_index("id").loc[p1]
+    assert (row["material"], row["thickness"]) == ("Brass", '1/16"')
+    items.set_material([p1], None, None)
+    at = _open_steps_editor(shop)
+    at.checkbox(key=f"sel{sc}_{p1}").check().run()
+    assert "Brass" in at.selectbox(key=f"bmat{sc}").options and '1/16"' in at.selectbox(key=f"bthk{sc}").options
+    at.selectbox(key=f"bmat{sc}").set_value("Brass").run()
+    at.selectbox(key=f"bthk{sc}").set_value('1/16"').run()
+    at.button(key=f"bmatset{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    row = items.items_df([sc]).set_index("id").loc[p1]
+    assert (row["material"], row["thickness"]) == ("Brass", '1/16"')
