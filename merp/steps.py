@@ -285,6 +285,15 @@ def station_step_employees() -> dict[tuple[str, str], list[int]]:
     return out
 
 
+def step_crews() -> dict[tuple[int, str], list[int]]:
+    """{(department id, step letter): [employee ids]}: the people chosen for a step at the stations of a department (Setups > Assignment), all stations together."""
+    out: dict[tuple[int, str], set[int]] = {}
+    for r in db.df("""SELECT sd.department_id, x.step, x.employee_id FROM station_step_employees x
+                      JOIN station_departments sd ON sd.station_id = x.station_id""").itertuples(index=False):
+        out.setdefault((int(r.department_id), r.step), set()).add(int(r.employee_id))
+    return {k: sorted(v) for k, v in out.items()}
+
+
 def set_station_step_employees(station_id: str, step: str, employee_ids: list[int]) -> list[int]:
     """Say who does a step at a station (all of them, replacing the old list). The step must be at the station, and each person must work in the station's
     department and be active. ValueError otherwise (a person who is already on the list stays even if they were switched off since)."""

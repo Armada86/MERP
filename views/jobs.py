@@ -30,6 +30,16 @@ emps = db.df(f"SELECT e.id, e.full_name, e.role, {steps.EMP_DEPT_IDS} AS departm
 emp_name = dict(zip(emps["id"], emps["full_name"]))
 emp_dept = dict(zip(emps["id"], emps["departments"]))                              # the departments of a person's steps, as words
 in_dept = lambda dep: emps[emps["department_ids"].map(lambda ids: dep in ids)]     # noqa: E731  the people who work in a department
+crews = steps.step_crews()
+
+
+def pool_for(dep, step):
+    """(the people a task can be given to, True when they are the people chosen for its step). Those chosen for the step in Setups > Assignment; the whole
+    department when the task has no step or nobody is chosen for it yet (so a shop that has not set this up can still assign)."""
+    ids = crews.get((int(dep), step)) if step else None
+    if ids:
+        return emps[emps["id"].isin(ids)], True
+    return in_dept(dep), False
 
 jobs = db.df("""
     SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status, j.priority, j.due_date,
@@ -249,7 +259,10 @@ def add_task_dialog(job_id: int):
     io = items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
     items_ui.route_check(stp, io)
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
-    pool = emps if any_dept else in_dept(dep)
+    pool, chosen = (emps, False) if any_dept else pool_for(dep, stp)
+    if stp and not any_dept:
+        st.caption(f"Offered: the people chosen for step {stp} (Setups > Assignment)." if chosen else
+                   f"Nobody is chosen for step {stp} yet (Setups > Assignment), so the people of the department are offered.")
     with st.form(f"new_task_{job_id}"):
         name = st.text_input("Task name", placeholder="Laser cutting")
         desc = st.text_area("Instructions", height=80)
@@ -616,8 +629,9 @@ def task_card(t):
                 label_ui.open_label(int(t["id"]))
         b1, b2 = st.columns(2)
         with b1.popover("Assign operators", icon=":material/person_add:", width="stretch", key=f"asg-pop-{t['id']}"):
-            everyone = st.toggle("Show everyone", key=f"anyd_{t['id']}", help="By default only people in the task's department are listed.")
-            eligible = (emps["id"] if everyone else in_dept(t["department_id"])["id"]).tolist()
+            everyone = st.toggle("Show everyone", key=f"anyd_{t['id']}",
+                                 help="By default only the people chosen for the task's step are listed (the people of its department when none is chosen yet).")
+            eligible = (emps["id"] if everyone else pool_for(t["department_id"], util.nn(t["step"]))[0]["id"]).tolist()
             current = [int(e) for e in t["assignee_ids"]]
             st.multiselect("Assigned to", list(dict.fromkeys(eligible + current)), default=current,
                                     key=f"asg_{t['id']}", format_func=person,
