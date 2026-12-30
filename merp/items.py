@@ -8,7 +8,7 @@ import re
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db
+from merp import audit, db, steps
 
 LEVELS = ["part", "subassembly", "assembly"]
 LEVEL_LABEL = {"part": "Part", "subassembly": "Sub-assembly", "assembly": "Assembly"}
@@ -85,19 +85,32 @@ def io_text(df: pd.DataFrame, task_id: int, role: str, full: bool = False) -> st
 
 def stock_df(include_unmade: bool = False) -> pd.DataFrame:
     """The parts, sub-assemblies and assemblies of every scope of every job, as stock: what was made, used by later tasks and scrapped, and what is
-    available (made - used). Only items somebody has counted, unless include_unmade. code = part number - scope number - job number."""
-    return db.df(f"""
+    available (made - used). Only items somebody has counted, unless include_unmade. code = part number - scope number - job number.
+    Pieces counted at a step that is not the last of the item's route are not made yet, but they exist: 'in_process' says how many are between steps
+    and 'progress' where they are ('L 10 · M 4': counted at each step of the route)."""
+    d = db.df(f"""
         SELECT i.id, i.level, i.part_number, i.description, i.qty_needed, sc.id AS scope_id, sc.number AS scope_number, sc.title AS scope_title,
                j.id AS job_id, j.job_number, j.status AS job_status, p.name AS project,
                i.part_number || '-' || sc.number || '-' || j.job_number AS code,
-               COALESCE(m.made, 0)::int AS made, COALESCE(m.used, 0)::int AS used, COALESCE(m.scrap, 0)::int AS scrap,
+               COALESCE(m.made, 0)::int AS made, COALESCE(m.used, 0)::int AS used, COALESCE(m.scrap, 0)::int AS scrap, COALESCE(m.thru, 0)::int AS thru,
                (COALESCE(m.made, 0) - COALESCE(m.used, 0))::int AS available, m.last_at
         FROM scope_items i JOIN scopes sc ON sc.id = i.scope_id JOIN jobs j ON j.id = sc.job_id LEFT JOIN projects p ON p.id = j.project_id
         LEFT JOIN (SELECT item_id, SUM(qty) FILTER (WHERE kind = 'made') AS made, SUM(qty) FILTER (WHERE kind = 'used') AS used,
-                          SUM(qty) FILTER (WHERE kind = 'scrap') AS scrap, MAX(created_at) AS last_at
+                          SUM(qty) FILTER (WHERE kind = 'scrap') AS scrap, SUM(qty) FILTER (WHERE kind = 'step') AS thru,
+                          MAX(created_at) AS last_at
                    FROM item_movements GROUP BY item_id) m ON m.item_id = i.id
-        {"" if include_unmade else "WHERE COALESCE(m.made, 0) <> 0 OR COALESCE(m.used, 0) <> 0 OR COALESCE(m.scrap, 0) <> 0"}
+        {"" if include_unmade else "WHERE COALESCE(m.made, 0) <> 0 OR COALESCE(m.used, 0) <> 0 OR COALESCE(m.scrap, 0) <> 0 OR COALESCE(m.thru, 0) <> 0"}
         ORDER BY m.last_at DESC NULLS LAST, j.job_number, lower(sc.number), {_LEVEL_ORDER}, lower(i.part_number)""")
+    d["in_process"], d["progress"] = 0, ""
+    moving = d[d["thru"] != 0]
+    if not moving.empty:
+        ids = [int(i) for i in moving["id"]]
+        route, done = steps.routes(ids), step_progress(ids)
+        for ix, i in zip(moving.index, ids):
+            r, c = route.get(i, []), done.get(i, {})
+            d.at[ix, "in_process"] = sum(max(0, c.get(r[k], 0) - c.get(r[k + 1], 0)) for k in range(len(r) - 1))      # counted at a step, not yet at the next one
+            d.at[ix, "progress"] = " · ".join(f"{k} {c[k]}" for k in r if c.get(k))
+    return d
 
 
 def made_by(item_id: int) -> pd.DataFrame:

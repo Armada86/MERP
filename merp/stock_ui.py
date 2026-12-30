@@ -12,6 +12,8 @@ SINGULAR = {"part": "Part", "subassembly": "Sub-assembly", "assembly": "Assembly
 
 def _status(r) -> str:
     a = int(r["available"])
+    if a == 0 and int(r["in_process"]) > 0:
+        return '<span class="chip chip-in_progress">In process</span>'
     if a < 0:
         return '<span class="chip chip-blocked">Used more than made</span>'
     if a == 0:
@@ -21,7 +23,7 @@ def _status(r) -> str:
 
 def counted(df: pd.DataFrame) -> pd.DataFrame:
     """The rows somebody has really counted (the list can also hold items that were not made yet)."""
-    return df[(df["made"] != 0) | (df["used"] != 0) | (df["scrap"] != 0)]
+    return df[(df["made"] != 0) | (df["used"] != 0) | (df["scrap"] != 0) | (df["thru"] != 0)]
 
 
 def level_counts(df: pd.DataFrame) -> dict[str, int]:
@@ -47,9 +49,10 @@ def view(kind: str, df: pd.DataFrame) -> None:
          ui.Col("Job", kind="html", fmt=lambda r: f'{ui.e(r["job_number"])}<div class="il-sub">{ui.e(util.nn(r["project"]) or "")}</div>', width="1.2fr", mobile=False),
          ui.Col("Scope", kind="html", fmt=_scope_text, width="1.3fr", mobile=False),
          ui.Col("In stock", kind="html", fmt=lambda r: f'<b>{int(r["available"])}</b> pcs', width=".8fr"),
+         ui.Col("In process", kind="html", fmt=lambda r: (f'<b>{int(r["in_process"])}</b> pcs<div class="il-sub">{ui.e(r["progress"])}</div>' if int(r["in_process"]) else "–"), width=".9fr"),
          ui.Col("Made", kind="html", fmt=lambda r: f'{int(r["made"])} of {int(r["qty_needed"])}', width=".8fr", mobile=False),
          ui.Col("Used", kind="html", fmt=lambda r: str(int(r["used"])), width=".6fr", mobile=False),
-         ui.Col("Status", kind="html", fmt=_status, width="1fr")],
+         ui.Col("Status", kind="html", fmt=_status, width="1.1fr")],
         empty=(f"No {PLURAL[kind]} made yet",
                "They show here as soon as a task counts or finishes pieces of them. Set what a task makes when you add or edit the task on the job page."),
         back=f"All made {PLURAL[kind]}")
@@ -65,9 +68,10 @@ def _detail(item_id: int, df: pd.DataFrame) -> None:
     r = row.iloc[0]
     ui.detail_header("mitem", r["code"], f'{SINGULAR[r["level"]]}{" · " + r["description"] if util.nn(r["description"]) else ""} · '
                      f'job {r["job_number"]}{" · " + r["project"] if util.nn(r["project"]) else ""} · scope {r["scope_number"]} {util.nn(r["scope_title"]) or ""}'.rstrip())
-    a, b, c, d = st.columns(4)
+    a, a2, b, c, d = st.columns(5)
     a.metric("In stock", int(r["available"]), help="Made minus what later tasks used.")
-    b.metric("Made", f'{int(r["made"])} of {int(r["qty_needed"])}')
+    a2.metric("In process", int(r["in_process"]), help="Counted at a step of its route, not yet at the next one. " + (f'Counted so far: {r["progress"]}.' if r["progress"] else ""))
+    b.metric("Made", f'{int(r["made"])} of {int(r["qty_needed"])}', help="Counted at the last step of its route (or with no route): this is what goes into stock.")
     c.metric("Used by tasks", int(r["used"]))
     d.metric("Scrapped", int(r["scrap"]))
     if st.button(f"Open job {r['job_number']}", key=f"mitem_job_{item_id}", icon=":material/open_in_new:"):
