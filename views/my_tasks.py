@@ -9,7 +9,7 @@ label_ui.offer("my")
 PRIO_LABEL = ui.PRIORITY_LABEL
 step_names = steps.names()
 tasks = db.df("""
-    SELECT t.id, t.step, j.job_number, pr.name AS job, j.priority, t.sequence, t.name, t.description,
+    SELECT t.id, t.step, t.scope_id, j.job_number, pr.name AS job, j.priority, t.sequence, t.name, t.description,
            d.name AS department, t.status, t.start_date, t.due_date, t.estimated_hours,
            (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
            (t.run_started_at IS NOT NULL) AS running,
@@ -85,7 +85,7 @@ def _stop_my_time(task_id: int) -> None:
 def _finish(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: st.session_state[f"used_{task_id}_{i}"] for i in tm_ids}
     try:
-        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys))
+        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys), extra_outputs=items_ui.item_extra(item_keys))
     except ValueError as ex:
         _flash(str(ex))
         return
@@ -248,7 +248,8 @@ def card(t, is_queue: bool):
                                "stock will show below zero until a supervisor checks the count.")
             if not len(tm):
                 st.caption("No materials recorded. Use the Materials button to add any you used.")
-            item_keys = items_ui.finish_inputs(int(t.id), f"m{t.id}", task_io, item_counts, item_tot)
+            item_keys = items_ui.finish_inputs(int(t.id), f"m{t.id}", task_io, item_counts, item_tot,
+                                               int(t.scope_id) if util.nn(t.scope_id) is not None else None)
             st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch", on_click=_finish,
                       args=(t.id, list(usage_inputs), f"{t.name} ({t.job_number})", item_keys))
         with cols[2]:

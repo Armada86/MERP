@@ -829,11 +829,22 @@ def count_panel(task_id: int, key: str, tio: pd.DataFrame, counts: pd.DataFrame,
                       on_click=_undo, args=(task_id, iid, None, user_id))
 
 
-def finish_inputs(task_id: int, key: str, tio: pd.DataFrame, counts: pd.DataFrame, all_items: pd.DataFrame) -> dict[int, str]:
+class FinishKeys(dict):
+    """{item id: widget key} of the Pieces boxes of a Finish popover. extra_key / extra_q: the 'parts made' picker that is shown when the task did not say
+    what it makes (the key of its list and {item id: key of its quantity box})."""
+    extra_key: str | None = None
+    extra_q: dict
+
+
+def finish_inputs(task_id: int, key: str, tio: pd.DataFrame, counts: pd.DataFrame, all_items: pd.DataFrame, scope_id: int | None = None) -> FinishKeys:
     """In the Finish popover: confirm how many of each part were made and used. Starts from what was counted (the plan when nothing was counted).
-    Returns {item id: widget key}; the Mark as done callback reads the values with item_final()."""
+    A task in a scope that does not say what it makes gets a picker for the parts it made (otherwise nothing would be added to Materials).
+    Returns the widget keys; the Mark as done callback reads the values with item_final() and item_extra()."""
     lines = tio[tio["task_id"] == task_id]
-    keys: dict[int, str] = {}
+    keys = FinishKeys()
+    keys.extra_q = {}
+    if not lines[lines["role"] == "output"].shape[0] and scope_id is not None:
+        _also_made(task_id, key, int(scope_id), lines, keys)
     if lines.empty:
         return keys
     c = counts[counts["task_id"] == task_id].set_index("item_id") if not counts.empty else counts
@@ -862,3 +873,38 @@ def finish_inputs(task_id: int, key: str, tio: pd.DataFrame, counts: pd.DataFram
 def item_final(keys: dict[int, str]) -> dict[int, int]:
     ss = st.session_state
     return {iid: int(ss[k]) for iid, k in keys.items() if k in ss}
+
+
+def _also_made(task_id: int, key: str, scope_id: int, lines: pd.DataFrame, keys: FinishKeys) -> None:
+    """The picker of a task that has no 'makes' line: which parts of its scope did it make, and how many."""
+    df = items.items_df([scope_id])
+    if df.empty:
+        return
+    level = {int(r.id): r.level for r in df.itertuples()}
+    used = [int(i) for i in lines[lines["role"] == "input"]["item_id"]]
+    floor = max((RANK[level[i]] for i in used if i in level), default=-1)
+    allowed = [r for r in df.itertuples() if int(r.id) not in used and RANK[r.level] > floor]
+    if not allowed:
+        return
+    info = {int(r.id): r for r in allowed}
+    k = f"finx_{key}"
+    st.markdown("**Parts this task made**")
+    st.caption("This task was not set to make any part, so nothing would be added to Materials. Choose the parts it made and how many: "
+               "they are counted as made when you press Mark as done.")
+    chosen = st.multiselect("Parts made", list(info), format_func=lambda i: f"{info[i].part_number} · {LABEL[info[i].level]}", key=k, placeholder="Choose the parts")
+    for i in chosen:
+        default = max(1, int(info[i].qty_needed) - int(info[i].made))
+        qk = f"{k}_q_{i}_{default}"
+        st.number_input(f"{info[i].part_number}: made (needed {int(info[i].qty_needed)})", min_value=1, max_value=items.MAX_QTY, value=min(default, items.MAX_QTY),
+                        step=1, key=qk)
+        keys.extra_q[i] = qk
+    keys.extra_key = k
+
+
+def item_extra(keys: FinishKeys) -> dict[int, int]:
+    """{item id: quantity} of the parts picked in the Finish popover for a task that was not set to make any."""
+    ss = st.session_state
+    k = getattr(keys, "extra_key", None)
+    if not k:
+        return {}
+    return {int(i): int(ss[qk]) for i, qk in keys.extra_q.items() if i in (ss.get(k) or []) and qk in ss}
