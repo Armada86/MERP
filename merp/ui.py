@@ -309,16 +309,16 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 /* ---- bottom navigation (phones only) ------------------------------------------------ */
 .st-key-bottomnav { display: none; }
 @media (max-width: 760px) {
-  [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 7.6rem !important; }
+  [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 5rem !important; }
   h1, [data-testid="stHeading"] h1 { font-size: 2.1rem !important; margin-bottom: .1rem; }
   .st-key-bottomnav { display: flex !important; flex-direction: row !important; position: fixed; left: 0; right: 0; bottom: 0;
     z-index: 999; gap: 0 !important; background: var(--slate); border-top: 1px solid rgba(255,255,255,.2);
-    padding: .3rem .5rem calc(2.9rem + env(safe-area-inset-bottom)); }   /* the bottom strip stays clear for Streamlit's own "Manage app" button */
+    padding: 0 9.5rem env(safe-area-inset-bottom) 0; }   /* the right end of the bottom row is Streamlit's own "Manage app" button: the Menu button is beside it */
   .st-key-bottomnav > [data-testid="stElementContainer"] { flex: 1 1 100%; min-width: 0; width: 100% !important; }
-  /* one long button that opens the menu; as high as Streamlit's "Manage app" button (about 2.6rem) */
+  /* one long button that opens the menu, on the lowest row beside "Manage app", as high as it (about 2.6rem), a tab on the left edge as Manage app is on the right */
   .st-key-bottomnav .bn-menu { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: .6rem;
-    height: 2.6rem; min-height: 2.6rem; padding: 0 1rem; border-radius: 6px; color: #fff; text-decoration: none;
-    font-size: 1rem; font-weight: 700; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); width: 100%; cursor: pointer; line-height: 1; }
+    height: 2.6rem; min-height: 2.6rem; padding: 0 1rem; border-radius: 0 8px 8px 0; color: #fff; text-decoration: none;
+    font-size: 1rem; font-weight: 700; background: rgba(255,255,255,.14); border: 0; border-left: 0; width: 100%; cursor: pointer; line-height: 1; }
   .st-key-bottomnav .bn-menu:active { background: rgba(255,255,255,.26); }
 }
 
