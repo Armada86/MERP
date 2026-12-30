@@ -50,7 +50,7 @@ def items_df(scope_ids: list[int]) -> pd.DataFrame:
     """Every item of the scopes (one query for a whole job): parts first, then sub-assemblies, then assemblies.
     planned = what the tasks are set to make; made / scrap / used = what has really been counted; made_of = the recipe as text."""
     return db.df(f"""
-        SELECT i.id, i.scope_id, i.level, i.part_number, i.description, i.qty_needed, i.material,
+        SELECT i.id, i.scope_id, i.level, i.part_number, i.description, i.qty_needed, i.material, i.thickness,
                COALESCE((SELECT SUM(ti.qty) FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE ti.item_id = i.id AND ti.role = 'output' AND {_AT_LAST_STEP}), 0)::int AS planned,
                COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'made'), 0)::int AS made,
                COALESCE((SELECT SUM(m.qty) FROM item_movements m WHERE m.item_id = i.id AND m.kind = 'scrap'), 0)::int AS scrap,
@@ -188,9 +188,10 @@ def _used(conn, item_id: int) -> bool:
         "OR EXISTS (SELECT 1 FROM task_items WHERE item_id = :i) OR EXISTS (SELECT 1 FROM item_movements WHERE item_id = :i)"), {"i": item_id}).scalar())
 
 
-def save_item(item_id: int, level: str, number: str, description: str, qty_needed: int, components: dict[int, int], material: str | None = None) -> None:
+def save_item(item_id: int, level: str, number: str, description: str, qty_needed: int, components: dict[int, int], material: str | None = None,
+              thickness: str | None = None) -> None:
     """Change an item and its recipe in one go. components: {component item id: quantity per one unit of this item}.
-    material: the note of what it is made from (None leaves it as it is). Raises ValueError for anything the rules refuse; IntegrityError for a part number
+    material, thickness: what it is cut from (None leaves each as it is, an empty text clears it). Raises ValueError for anything the rules refuse; IntegrityError for a part number
     the scope already has."""
     if level not in RANK:
         raise ValueError("Choose a level.")
@@ -226,6 +227,8 @@ def save_item(item_id: int, level: str, number: str, description: str, qty_neede
                      {"l": level, "n": number, "d": description.strip() or None, "q": qty_needed, "i": item_id})
         if material is not None:
             conn.execute(text("UPDATE scope_items SET material = :m WHERE id = :i"), {"m": clean_material(material), "i": item_id})
+        if thickness is not None:
+            conn.execute(text("UPDATE scope_items SET thickness = :m WHERE id = :i"), {"m": clean_material(thickness, "thickness"), "i": item_id})
         conn.execute(text("DELETE FROM item_components WHERE item_id = :i"), {"i": item_id})
         for cid, qty in components.items():
             conn.execute(text("INSERT INTO item_components (scope_id, item_id, component_id, qty_per) VALUES (:s, :i, :c, :q)"),
@@ -235,24 +238,29 @@ def save_item(item_id: int, level: str, number: str, description: str, qty_neede
                                                           "made_of": {str(k): v for k, v in components.items()}}, conn=conn)
 
 
-def clean_material(text_: str | None) -> str | None:
-    """A material note: one line, 80 characters at most, None when empty."""
+def clean_material(text_: str | None, what: str = "material") -> str | None:
+    """A material or a thickness: one line, 60 characters at most, None when empty."""
     t = " ".join(str(text_ or "").split())
-    if len(t) > 80:
-        raise ValueError("The material note is too long (80 characters at most).")
+    if len(t) > 60:
+        raise ValueError(f"The {what} is too long (60 characters at most).")
     return t or None
 
 
-def set_material(item_ids, material: str | None) -> int:
-    """Put the same material note on several items (None or empty clears it). Returns how many items there are."""
+def spec(material, thickness) -> str:
+    """The material and the thickness as one text (316 stainless steel 1/8"), empty when neither is set."""
+    return " ".join(x for x in (str(material or "").strip(), str(thickness or "").strip()) if x and x.lower() != "nan")
+
+
+def set_material(item_ids, material: str | None, thickness: str | None = None) -> int:
+    """Put the same material and thickness on several items (an empty one clears it). Returns how many items there are."""
     ids = sorted({int(i) for i in item_ids})
-    note = clean_material(material)
+    mat, thick = clean_material(material), clean_material(thickness, "thickness")
     if not ids:
         return 0
     with db.get_engine().begin() as conn:
-        rows = conn.execute(text("UPDATE scope_items SET material = :m WHERE id = ANY(:ids) RETURNING scope_id"), {"m": note, "ids": ids}).all()
+        rows = conn.execute(text("UPDATE scope_items SET material = :m, thickness = :t WHERE id = ANY(:ids) RETURNING scope_id"), {"m": mat, "t": thick, "ids": ids}).all()
         for sid in sorted({r[0] for r in rows}):
-            audit.record("item.material", "scope", int(sid), {"items": len(ids), "material": note}, conn=conn)
+            audit.record("item.material", "scope", int(sid), {"items": len(ids), "material": mat, "thickness": thick}, conn=conn)
         return len(rows)
 
 

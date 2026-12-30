@@ -319,23 +319,28 @@ def steps_area():
 
 
 def _rules_block(sdf):
-    """Cutting rules: a part with no steps of its own starts at the step of the first rule whose words its material note contains."""
+    """Cutting rules: a part with no steps of its own starts at the step of the rule that fits its material and thickness."""
     st.subheader("Cutting rules")
-    st.caption("A part that has no steps of its own starts at the step of the first rule whose words are all in its material note, for example "
-               "'3/4 aluminum' gives J. The tasks generator uses them for parts you have not given steps.")
+    st.caption("A part that has no steps of its own starts at the step of the rule that fits its material and thickness, for example aluminum · 3/4\" gives "
+               "J - Water jet. Leave a box empty to mean any. The tasks generator uses these rules for parts you have not given steps.")
+    names = sdf.set_index("letter")["name"].to_dict()
+    label = lambda letter: f"{letter} - {names.get(letter, '')}".rstrip(" -")                      # noqa: E731
     rules = generate.rules_df()
     for r in rules.itertuples():
         a, b = st.columns([5, 1], vertical_alignment="center")
-        a.markdown(f"**{r.pattern}** → {r.step} · {sdf.set_index('letter')['name'].get(r.step, r.step)}")
+        a.markdown(f"**{generate.rule_text(r)}** → {label(r.step)}")
         b.button("Delete", key=f"rule-del-{r.id}", on_click=lambda i=int(r.id): generate.delete_rule(i), width="stretch")
+    mats, thick = generate.options()
     with st.form("add_rule", clear_on_submit=True):
-        c1, c2 = st.columns([3, 1])
-        words = c1.text_input("Words in the material note", placeholder="3/4 aluminum")
+        c1, c2, c3 = st.columns([1.2, 1, 1.4])
+        material = c1.selectbox("Material", mats, index=None, accept_new_options=True, placeholder="Choose or type a new one",
+                                help="Every material already on a part or in a rule is listed. Type a new one and it is offered here and on the parts from then on.")
+        thickness = c2.selectbox("Thickness", thick, index=None, accept_new_options=True, placeholder='3/4"')
         letters = [x for x in sdf[sdf["active"]]["letter"]]
-        step = c2.selectbox("Step", letters)
+        step = c3.selectbox("Step", letters, format_func=label)
         if st.form_submit_button("Add rule", type="primary"):
             try:
-                generate.add_rule(words, step)
+                generate.add_rule(material, thickness, step)
                 st.rerun()
             except ValueError as ex:
                 st.error(str(ex))

@@ -54,7 +54,7 @@ def _tree_rows(df: pd.DataFrame, links: pd.DataFrame, routes: dict | None = None
         item = (f'<td class="item" data-l="Item"><span class="ind" style="padding-left:{d * 1.4:.1f}rem">{"<span class=arr>↳</span>" if d else ""}'
                 f'<b>{ui.e(r.part_number)}</b><span class="lvl">{ui.e(LABEL[r.level])}</span></span>'
                 + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(desc)}</div>' if desc else "")
-                + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(util.nn(r.material) or "")}</div>' if util.nn(r.material) else "") + "</td>")
+                + (f'<div class="d" style="padding-left:{d * 1.4:.1f}rem">{ui.e(items.spec(r.material, r.thickness))}</div>' if items.spec(r.material, r.thickness) else "") + "</td>")
         chips = f'<td class="steps" data-l="Steps">{_chips(int(r.id), int(r.qty_needed), routes, prog if first else {}, names)}</td>'
         if first:
             cells = (chips + f'<td data-l="Needed" class="n">{int(r.qty_needed)}</td>'
@@ -233,11 +233,12 @@ def _set_material(sid: int, ids: list[int]) -> None:
         ss[f"_items_err_{sid}"] = "Tick the items first: the box beside Steps on each line."
         return
     try:
-        n = items.set_material(ticked, ss.get(f"bmat{sid}", ""))
+        n = items.set_material(ticked, ss.get(f"bmat{sid}"), ss.get(f"bthk{sid}"))
     except ValueError as e:
         ss[f"_items_err_{sid}"] = str(e)
         return
-    ss[f"_items_ok_{sid}"] = "Material " + ("cleared on" if not (ss.get(f"bmat{sid}") or "").strip() else "put on") + f" {n} item{'s' if n != 1 else ''}. This one is saved at once."
+    none = not (ss.get(f"bmat{sid}") or "").strip() and not (ss.get(f"bthk{sid}") or "").strip()
+    ss[f"_items_ok_{sid}"] = "Material and thickness " + ("cleared on" if none else "put on") + f" {n} item{'s' if n != 1 else ''}. This one is saved at once."
     for i in ticked:
         ss[f"sel{sid}_{i}"] = False
 
@@ -282,7 +283,7 @@ def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[st
         c = st.columns([6, 2, 2, 2.4], vertical_alignment="center")
         c[0].html(f'<div class="tri" style="padding-left:{d * 1.1:.1f}rem">{"<span class=arr>↳</span>" if d else ""}<b>{ui.e(r.part_number)}</b>'
                   f'<span class="lvl">{ui.e(LABEL[r.level])}</span>' + (f'<span class="rt" title="Steps: Edit steps changes them">{ui.e(steps.route_text(route))}</span>' if route else "")
-                  + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + (f'<div class="d">{ui.e(util.nn(r.material) or "")}</div>' if util.nn(r.material) else "") + "</div>")
+                  + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + (f'<div class="d">{ui.e(items.spec(r.material, r.thickness))}</div>' if items.spec(r.material, r.thickness) else "") + "</div>")
         if par:
             per = int(x["qty_per"])
             k = f"q{sid}_{par}_{rid}_{per}{sfx}"                 # the value is part of the key: a change from elsewhere shows up as a fresh box
@@ -358,7 +359,8 @@ _GUARD = """<script>(function () {
 
 
 @st.fragment
-def _steps_editor(sid: int, rows: list[dict], routes: dict, lock: set, letters: pd.DataFrame, ids: list[int], levels: dict[int, str]) -> None:
+def _steps_editor(sid: int, rows: list[dict], routes: dict, lock: set, letters: pd.DataFrame, ids: list[int], levels: dict[int, str],
+                  mats: tuple[list[str], list[str]] = ([], [])) -> None:
     """The steps of a scope's items: the tree with the step letters under every item. A fragment: a click, a tick, a bar button, Apply, all rerun only
     this, from the draft in the session, with no database read, so nothing fades. Nothing is written until Save changes."""
     ss = st.session_state
@@ -395,10 +397,11 @@ def _steps_editor(sid: int, rows: list[dict], routes: dict, lock: set, letters: 
                            on_click=_toggle_bulk, args=(sid, s_.letter), help=f"{s_.name}: " + ("click to take it out." if on else "click to add it as the next step."))
         st.button("Apply to the ticked items", key=f"bapply{sid}", icon=":material/done_all:", type="primary", on_click=_apply_bulk, args=(sid, info),
                   help="Puts these steps in the draft of every ticked item. Nothing is saved until you press Save changes.")
-        m1, m2 = st.columns([2, 1], vertical_alignment="bottom")
-        m1.text_input("Material of the ticked items", key=f"bmat{sid}", max_chars=80, placeholder='316 stainless steel 1/8"',
-                      help="What the ticked items are cut from. Parts with the same material share a cutting task when the tasks are generated. Empty clears it.")
-        m2.button("Set material", key=f"bmatset{sid}", icon=":material/layers:", width="stretch", on_click=_set_material, args=(sid, ids),
+        m1, m2, m3 = st.columns([2, 1, 1.2], vertical_alignment="bottom")
+        m1.selectbox("Material of the ticked items", mats[0], index=None, accept_new_options=True, key=f"bmat{sid}", placeholder="Choose or type a new one",
+                     help="What the ticked items are cut from. Parts of the same material and thickness share a cutting task when the tasks are generated. Empty clears it.")
+        m2.selectbox("Thickness", mats[1], index=None, accept_new_options=True, key=f"bthk{sid}", placeholder='3/4"')
+        m3.button("Set material", key=f"bmatset{sid}", icon=":material/layers:", width="stretch", on_click=_set_material, args=(sid, ids),
                   help="Saved at once, it is not part of the steps you have not saved yet.")
     for x in rows:
         r, depth, par = x["row"], x["depth"], x["parent"]
@@ -507,7 +510,8 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
                 st.warning("There are no active steps. Add them in Setups > Steps.")
             else:
                 rows = items.tree_order(df, links)
-                _steps_editor(sid, rows, routes, steps.locked(df["id"]), letters, [int(i) for i in df["id"]], {int(r.id): r.level for r in df.itertuples()})
+                _steps_editor(sid, rows, routes, steps.locked(df["id"]), letters, [int(i) for i in df["id"]], {int(r.id): r.level for r in df.itertuples()},
+                              generate.options())
             return
         if not df.empty:                                       # the buttons are at the top of the list too (and again at the bottom, after a long list)
             buttons("top-")
@@ -727,8 +731,14 @@ def edit_item_dialog(item_id: int, scope_id: int) -> None:
         st.caption("Goes into " + ", ".join(f"{names_up.get(p, '?')} (× {q})" for p, q in parents.items())
                    + ". Its quantity is calculated from those: change how many are needed on the item above it.")
     desc = st.text_input("Description", util.nn(row["description"]) or "", max_chars=120, key=f"{k}_desc")
-    material = st.text_input("Material", util.nn(row["material"]) or "", max_chars=80, key=f"{k}_mat", placeholder='316 stainless steel 1/8"',
-                             help="A note of what it is cut from. Parts with the same material share a cutting task when the tasks are generated, and a cutting rule can choose their first step from it.")
+    mats = generate.options()
+    cur_m, cur_t = util.nn(row["material"]) or None, util.nn(row["thickness"]) or None
+    c1, c2 = st.columns(2)
+    material = c1.selectbox("Material", mats[0] + ([cur_m] if cur_m and cur_m not in mats[0] else []), index=(mats[0] + [cur_m]).index(cur_m) if cur_m else None,
+                            accept_new_options=True, key=f"{k}_mat", placeholder="Choose or type a new one",
+                            help="What it is cut from. A new material typed here is offered in the other boxes too. Parts of the same material and thickness share a cutting task when the tasks are generated, and a cutting rule can choose their first step from them.")
+    thickness = c2.selectbox("Thickness", mats[1] + ([cur_t] if cur_t and cur_t not in mats[1] else []), index=(mats[1] + [cur_t]).index(cur_t) if cur_t else None,
+                             accept_new_options=True, key=f"{k}_thk", placeholder='3/4"')
     comps: dict[int, int] = {}
     if level != "part":
         cands = df[(df["level"].map(RANK) < RANK[level]) & (df["id"] != item_id)]
@@ -764,7 +774,7 @@ def edit_item_dialog(item_id: int, scope_id: int) -> None:
             st.error(f"This scope already has an item numbered {number.strip()}.")
         else:
             try:
-                items.save_item(item_id, level, number, desc, int(qty), comps, material)
+                items.save_item(item_id, level, number, desc, int(qty), comps, material or "", thickness or "")
             except ValueError as ex:
                 st.error(str(ex))
                 return
