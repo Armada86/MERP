@@ -13,8 +13,13 @@ def steps_df(active_only: bool = True) -> pd.DataFrame:
 
 
 def set_department(letter: str, department_id: int | None, conn=None) -> None:
-    """Choose the department that does a step (None: none). The task generator puts the tasks of the step there."""
+    """Choose the department that does a step (None: none). The task generator puts the tasks of the step there.
+    Refused (ValueError) while the step is assigned to stations of another department: that is changed in Setups > Assignment."""
     letter = str(letter).strip().upper()
+    elsewhere = {d for d in (_plan_depts().get(s) for s in station_ids(letter)) if d is not None and d != department_id}
+    if elsewhere:
+        names = ", ".join(sorted(db.df("SELECT name FROM departments WHERE id = ANY(:i)", i=sorted(elsewhere))["name"]))
+        raise ValueError(f"{letter} is done at stations of the {names} department. Take it off those stations in Setups > Assignment first.")
 
     def go(c) -> None:
         if c.execute(text("SELECT 1 FROM process_steps WHERE letter = :l"), {"l": letter}).scalar() is None:
@@ -120,8 +125,84 @@ def suggest(department_name: str | None) -> str | None:
     return None
 
 
+def rename(old: str, new: str) -> str:
+    """Change the letter of a step. Everything that uses it follows (routes, tasks, labels, counts, cutting rules, station assignments).
+    A label that is already printed keeps the old letter on paper. ValueError when the new letter is not one free letter A to Z."""
+    old, new = str(old).strip().upper(), str(new).strip().upper()
+    if len(new) != 1 or not new.isalpha() or not new.isascii():
+        raise ValueError("A step is one letter, A to Z.")
+    if new == old:
+        return old
+    with db.get_engine().begin() as conn:
+        row = conn.execute(text("SELECT name FROM process_steps WHERE letter = :l FOR UPDATE"), {"l": old}).first()
+        if row is None:
+            raise ValueError("This step no longer exists.")
+        if conn.execute(text("SELECT 1 FROM process_steps WHERE letter = :l"), {"l": new}).scalar():
+            raise ValueError(f"The letter {new} is already a step.")
+        conn.execute(text("UPDATE process_steps SET letter = :n WHERE letter = :o"), {"n": new, "o": old})        # (the references follow: ON UPDATE CASCADE)
+        audit.record("step.letter", "step", None, {"before": old, "after": new, "name": row[0]}, conn=conn)
+    return new
+
+
+# ---------------------------------------------------------------- stations: the steps done at each station of a department (Setups > Assignment)
+def _plan_depts() -> dict[str, int | None]:
+    """{station id: the department it is linked to} for every shape of the shop plan that is linked to one."""
+    from merp import shop_layout_ui
+    return {str(s["id"]): int(s["dept"]) for s in shop_layout_ui.plan_shapes() if s.get("dept") not in (None, "")}
+
+
+def station_ids(letter: str) -> list[str]:
+    """The stations (shapes of the plan, still linked to a department) a step is assigned to."""
+    live = _plan_depts()
+    return [r[0] for r in db.df_fresh("SELECT station_id FROM station_steps WHERE step = :l", l=str(letter).strip().upper()).itertuples(index=False, name=None) if r[0] in live]
+
+
+def station_steps() -> dict[str, list[str]]:
+    """{station id: [letters in the order of the steps]} for the stations that are still in the plan and linked to a department."""
+    live = _plan_depts()
+    rows = db.df_fresh("SELECT ss.station_id, ss.step FROM station_steps ss JOIN process_steps s ON s.letter = ss.step ORDER BY s.sequence, s.letter")
+    out: dict[str, list[str]] = {}
+    for r in rows.itertuples(index=False):
+        if r.station_id in live:
+            out.setdefault(r.station_id, []).append(r.step)
+    return out
+
+
+def set_station_steps(station_id: str, letters: list[str]) -> list[str]:
+    """Say which steps are done at a station. The station must be a shape of the plan linked to a department; every step put there becomes a step of that
+    department (the tasks of the step go to it). A step can be at several stations, but only of one department: ValueError when it is already at a station of
+    another one. Returns the letters now at the station."""
+    station_id = str(station_id)
+    letters = list(dict.fromkeys(str(x).strip().upper() for x in letters))
+    plan = _plan_depts()
+    dept = plan.get(station_id)
+    if dept is None:
+        raise ValueError("This station is no longer linked to a department in the shop layout.")
+    with db.get_engine().begin() as conn:
+        if not conn.execute(text("SELECT 1 FROM departments WHERE id = :d"), {"d": dept}).scalar():
+            raise ValueError("The department of this station no longer exists.")
+        have = {r[0]: r[1] for r in conn.execute(text("SELECT letter, active FROM process_steps WHERE letter = ANY(:l) ORDER BY letter FOR UPDATE"), {"l": letters})}
+        mine = {r[0] for r in conn.execute(text("SELECT step FROM station_steps WHERE station_id = :s"), {"s": station_id})}
+        for x in letters:
+            if x not in have:
+                raise ValueError(f"{x} is not a step.")
+            if not have[x] and x not in mine:
+                raise ValueError(f"{x} is switched off in Setups > Steps.")
+        for other, step in conn.execute(text("SELECT station_id, step FROM station_steps WHERE step = ANY(:l) AND station_id <> :s"), {"l": letters, "s": station_id}):
+            if plan.get(other) not in (None, dept):
+                name = conn.execute(text("SELECT name FROM departments WHERE id = :d"), {"d": plan[other]}).scalar()
+                raise ValueError(f"{step} is already done at a station of the {name} department. Take it off there first.")
+        conn.execute(text("DELETE FROM station_steps WHERE station_id = :s AND step <> ALL(:l)"), {"s": station_id, "l": letters})
+        for x in letters:
+            conn.execute(text("INSERT INTO station_steps (station_id, step) VALUES (:s, :x) ON CONFLICT DO NOTHING"), {"s": station_id, "x": x})
+        conn.execute(text("UPDATE process_steps SET department_id = :d WHERE letter = ANY(:l) AND department_id IS DISTINCT FROM :d"), {"d": dept, "l": letters})
+        if set(letters) != mine:
+            audit.record("station.steps", "station", None, {"station": station_id, "department": dept, "before": sorted(mine), "after": sorted(letters)}, conn=conn)
+    return letters
+
+
 def save_step(letter: str, name: str, active: bool = True) -> None:
-    """Add a step (a new letter) or rename / switch off an existing one (the letter itself never changes)."""
+    """Add a step (a new letter) or rename / switch off an existing one (to change its letter: rename)."""
     letter, name = str(letter).strip().upper(), " ".join(str(name).split())
     if len(letter) != 1 or not letter.isalpha() or not letter.isascii():
         raise ValueError("A step is one letter, A to Z.")
