@@ -1,6 +1,7 @@
 import streamlit as st
 
-from merp import auth, boards, ui, util
+from merp import auth, boards, util
+from screens import ui
 
 auth.current_user()
 st.title("Late jobs")

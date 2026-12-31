@@ -1,7 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from merp import auth, catalog, db, items, label_book, lots_ui, services, stock_ui, ui, util
+from merp import auth, catalog, db, items, label_book, services, util
+from screens import label_book_ui, lots_ui, stock_ui, ui
 
 user = auth.current_user()
 st.title("Materials")
@@ -22,7 +23,7 @@ if all(ss.get(k) is None for k in ("mat_forced", "mat_mode", "mitem_forced", "mi
                          format_func=lambda k: stock_ui.KINDS[k] + ("" if k == "raw" else f" ({n[k]})"),
                          on_change=lambda: ss.update(mat_kind=ss.get("mat_kind_w") or ss["mat_kind"]))
 if ss["mat_kind"] == "labels":
-    label_book.view()
+    label_book_ui.view()
     st.stop()
 if ss["mat_kind"] != "raw":
     stock_ui.view(ss["mat_kind"], items.stock_df(include_unmade=bool(ss.get("mitem_all_v"))))

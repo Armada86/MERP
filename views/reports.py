@@ -1,7 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, ui, util
+from merp import db, services, util
+from screens import ui
 
 st.title("Reports")
 st.caption("Numbers taken from the task clocks. More reports will be added here.")

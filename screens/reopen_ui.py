@@ -4,7 +4,8 @@ the plain question it always had."""
 import pandas as pd
 import streamlit as st
 
-from merp import labels, live, services, skid, ui, util
+from merp import labels, live, services, skid, util
+from screens import ui
 
 PARTS = {"keep": "Keep them. The pieces stay in stock.",
          "take_back": "Take them back. Stock goes down by what the task made, and its counts start again from zero."}

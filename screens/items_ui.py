@@ -6,7 +6,8 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import db, drawings, generate, items, live, steps, ui, util
+from merp import db, drawings, generate, items, live, steps, util
+from screens import ui
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
 PLURAL = {"part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies"}

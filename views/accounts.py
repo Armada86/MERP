@@ -10,7 +10,8 @@ import re
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, db, live, services, steps, ui, util
+from merp import audit, auth, db, live, services, steps, util
+from screens import ui
 
 user = auth.current_user()
 if user["role"] != "admin":

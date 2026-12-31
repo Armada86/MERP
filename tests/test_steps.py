@@ -232,7 +232,7 @@ def test_set_routes_is_all_or_none_one_refused_item_stops_the_save():
 # ---------------------------------------------------------------- Materials: pieces between steps are listed too
 def test_pieces_counted_before_the_last_step_are_listed_as_in_process_not_missing():
     """The laser task made 6 of a part that still has machining to go: they are not in stock yet, but they must show in Materials (as in process)."""
-    from merp import stock_ui
+    from screens import stock_ui
     x = _routed()
     assert items.stock_df().empty
     f.start(x["cut"])

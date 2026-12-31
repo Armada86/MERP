@@ -10,7 +10,7 @@ import re
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db, items, permissions, services, shop_layout_ui, steps
+from merp import audit, db, items, permissions, services, shop_plan, steps
 
 LEVEL_PLURAL = {"part": "parts", "subassembly": "sub-assemblies", "assembly": "assemblies"}
 
@@ -241,7 +241,7 @@ def station_candidates(step: str | None, dept_id) -> list[str]:
     if not step or dept_id is None:
         return []
     mine = set(steps.station_ids(step))
-    return [sid for sid in shop_layout_ui.stations(int(dept_id)) if sid in mine]
+    return [sid for sid in shop_plan.stations(int(dept_id)) if sid in mine]
 
 
 def pick_station(candidates: list[str], load: dict[str, tuple[int, float]]) -> str | None:
@@ -424,7 +424,7 @@ def plan(scope_id: int) -> dict:
         if eid is not None and eid not in names_of:
             names_of[eid] = db.scalar("SELECT full_name FROM employees WHERE id = :i", i=eid)
         out["tasks"].append({"key": n, "step": g["step"], "name": title, "department_id": dep_id, "station_id": sid,
-                             "station": (shop_layout_ui.stations(dep_id).get(sid) if sid else None), "employee_id": eid, "employee": names_of.get(eid),
+                             "station": (shop_plan.stations(dep_id).get(sid) if sid else None), "employee_id": eid, "employee": names_of.get(eid),
                              "department": (st_["department"] if st_ is not None and pd.notna(st_["department"]) else None),
                              "level": g["level"], "material": g["material"], "outputs": g["outputs"], "inputs": g["inputs"],
                              "waits": sorted(index[k] for k in g["waits"] if k in index), "after": sorted(g["after"]), "numbers": g["numbers"]})

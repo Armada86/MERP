@@ -1,7 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, shop_layout_ui, ui, util
+from merp import db, services, util
+from screens import shop_layout_ui, ui
 
 st.title("Overview")
 st.caption("What needs attention and where every open job stands.")

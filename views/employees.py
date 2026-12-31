@@ -1,7 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, steps, ui, util
+from merp import db, services, steps, util
+from screens import ui
 
 st.title("Employees")
 st.caption("Who is working on what. Tap a person to see their tasks.")
