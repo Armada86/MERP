@@ -5,6 +5,11 @@ from merp import db, drawings, generate, items, steps
 from tests import factories as f
 
 
+def _plain(res: dict) -> dict:
+    """The result of apply without what only the assembly drawings add."""
+    return {k: v for k, v in res.items() if k not in ("tree", "linked", "asm_routes")}
+
+
 def _pdf(pages: list[list[str]]) -> bytes:
     """A small PDF with the given lines of text on every page (no library needed to make it)."""
     objs: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
@@ -84,12 +89,12 @@ def test_apply_puts_the_material_and_thickness_on_the_parts_and_makes_the_genera
     before = generate.plan(sc)
     assert any("no steps and no material" in n and "P004" in n for n in before["notes"])      # why the generator left it out
     res = drawings.apply(sc, rows)
-    assert res == {"set": 2, "added": 0, "same": 0, "skipped": 0, "routes": 1, "route_locked": 0, "notes": []}                  # P004 gets J (its rule); P001 had a route
+    assert _plain(res) == {"set": 2, "added": 0, "same": 0, "skipped": 0, "routes": 1, "route_locked": 0, "notes": []}                  # P004 gets J (its rule); P001 had a route
     got = items.items_df([sc]).set_index("part_number")
     assert (got.loc["P001", "material"], got.loc["P001", "thickness"]) == ("316 Stainless Steel", '1/8"')
     assert (got.loc["P004", "material"], got.loc["P004", "thickness"]) == ("5052 aluminum", '3/4"')   # the spelling the rule already had
     assert any(t["step"] == "J" and p4 in t["outputs"] for t in generate.plan(sc)["tasks"])          # the rule now fits
-    assert drawings.apply(sc, rows) == {"set": 0, "added": 0, "same": 2, "skipped": 0, "routes": 0, "route_locked": 0, "notes": []}                # again: nothing to do
+    assert _plain(drawings.apply(sc, rows)) == {"set": 0, "added": 0, "same": 2, "skipped": 0, "routes": 0, "route_locked": 0, "notes": []}                # again: nothing to do
 
 
 def test_preview_says_what_will_happen_and_flags_a_different_quantity_or_job():
@@ -204,3 +209,137 @@ def test_apply_names_every_part_with_bends_that_did_not_get_a_route_and_why():
     assert res["routes"] == 3 and any(n.startswith("P007: keeps its route L") for n in res["notes"])           # P001, P003, P004 got theirs, P007 kept the one made by hand
     flat = drawings.apply(sc, [r for r in rows if r["part_number"] == "P003"])
     assert flat["notes"] == []                                                                  # a flat part has nothing to explain
+
+
+# ---------------------------------------------------------------- the assembly drawings: the tree, its quantities and its steps
+def _asm(number, level_word, required, rows, hardware=()):
+    """The text of an assembly sheet: notes, bill of materials (rows: (part number, text between, quantity)), hardware, and its drawing number among the labels of the drawing."""
+    return ["NOTES", "01. ALL UNITS ARE IMPERIAL UNLESS NOTED", f"02. {required[0]} [{required[1]}] {level_word} REQUIRED", "BILL OF MATERIALS", "PART MATERIAL TYPE SIZE QUANTITY",
+            *[f"{n} {t} {q}" for n, t, q in rows], "HARDWARE", "SIZE MATERIAL LENGTH TYPE QUANTITY", *(hardware or ["- - - - -"]), "W", "V", "CUSTOMER:", "JOB NO: SCOPE:", "24-003", "DRAWING NO:", number,
+            "01 - RIGHT SECTION", "SCALE 1 : 8"]
+
+
+_STEEL = '316 STAINLESS STEEL PLATE 1/8" THICK'
+_ALU = '5052 ALUMINUM PLATE 3/4" THICK'
+
+
+def _drawings_pdf():
+    """A cover (every part with its total) and the sheets of A001 (two of them needed: one SA001 and one SA002 each) and of SA001 and SA002."""
+    cover = ["COVER", "NOTES", "02. SEE INDIVIDUAL SHEETS FOR QUANTITIES", "BILL OF MATERIALS", "PART MATERIAL TYPE SIZE QUANTITY",
+             f"P001 {_STEEL} 4", f"P002 {_STEEL} 2", f"P004 {_ALU} 12", "P006 A36 STEEL PLATE 1/8\" THICK 6",
+             "HARDWARE", "SIZE MATERIAL LENGTH TYPE QUANTITY", '1/4"-20 18-8 STAINLESS STEEL 3/4" BUTTON HEAD SCREW 8', "W", "V"]
+    a001 = _asm("A001", "ASSEMBLIES", ("TWO", 2), [("SA001", "SUBASSEMBLY", 1), ("SA002", "SUBASSEMBLY", 1)])
+    sa001 = _asm("SA001", "SUBASSEMBLIES", ("TWO", 2), [("P001", _STEEL, 2), ("P004", _ALU, 3)], ['1/4"-20 18-8 STAINLESS STEEL 3/4" BUTTON HEAD SCREW 4'])
+    sa001 += ["P001", "P004", "SA001"]                                                             # (the labels of its own drawing)
+    sa002 = _asm("SA002", "SUBASSEMBLIES", ("TWO", 2), [("P001", _STEEL, 1), ("P002", _STEEL, 1), ("P004", _ALU, 3)])
+    return _pdf([cover, a001, sa001, sa002, _sheet("P001")])
+
+
+def test_an_assembly_sheet_is_read_with_its_number_its_quantity_its_rows_and_its_hardware():
+    sheet = drawings.parse_assembly_page("\n".join(_asm("A001", "ASSEMBLIES", ("THREE", 3), [("SA001", "SUBASSEMBLY", 1), ("SA002", "SUBASSEMBLY", 1)])))
+    assert (sheet["number"], sheet["level"], sheet["required"], sheet["cover"], sheet["job"]) == ("A001", "assembly", 3, False, "24-003")
+    assert [(r["number"], r["kind"], r["qty"]) for r in sheet["rows"]] == [("SA001", "subassembly", 1), ("SA002", "subassembly", 1)]
+    sub = drawings.parse_assembly_page("\n".join(_asm("SA001", "SUBASSEMBLIES", ("TWO", 2), [("P001", _STEEL, 2)], ['1/4"-20 18-8 STAINLESS STEEL 3/4" BUTTON HEAD SCREW 18']) + ["SA001", "P001"]))
+    assert (sub["number"], sub["level"], sub["required"]) == ("SA001", "subassembly", 2)
+    assert (sub["rows"][0]["material"], sub["rows"][0]["thickness"]) == ("316 Stainless Steel", '1/8"') and sub["hardware"] == [{"text": '1/4"-20 18-8 STAINLESS STEEL 3/4" BUTTON HEAD SCREW', "qty": 18}]
+    cover = drawings.parse_assembly_page("\n".join(["COVER", "02. SEE INDIVIDUAL SHEETS FOR QUANTITIES", "BILL OF MATERIALS", f"P001 {_STEEL} 6", "HARDWARE", "W"]))
+    assert cover["cover"] and cover["number"] is None and cover["rows"][0]["qty"] == 6
+    assert drawings.parse_assembly_page("\n".join(_sheet("P001"))) is None                         # a part sheet has no bill of materials
+
+
+def test_a_drawing_number_is_the_one_that_is_not_in_the_bill_of_materials_even_when_another_sub_assembly_is_a_label_of_the_drawing():
+    text_ = "\n".join(_asm("A002", "ASSEMBLIES", ("TWO", 2), [("SA003", "SUBASSEMBLY", 1), ("SA004", "SUBASSEMBLY", 1)]) + ["SA001"])        # (a label of the exploded view, not in the list)
+    assert drawings.parse_assembly_page(text_)["number"] == "A002"
+
+
+def test_a_pdf_of_drawings_gives_the_tree_with_the_quantity_in_one_parent_and_the_totals_the_cover_expects():
+    sheets, notes = drawings.read_assemblies(_drawings_pdf())
+    assert notes == [] and [(s["number"], s["cover"]) for s in sheets] == [(None, True), ("A001", False), ("SA001", False), ("SA002", False)]
+    rows, _ = drawings.read_parts(_drawings_pdf())
+    plan = drawings.build_plan(rows, sheets)
+    assert [(n["depth"], n["number"], n["level"], n["qty"]) for n in plan["tree"]] == [
+        (0, "A001", "assembly", 2), (1, "SA001", "subassembly", 1), (2, "P001", "part", 2), (2, "P004", "part", 3),
+        (1, "SA002", "subassembly", 1), (2, "P001", "part", 1), (2, "P002", "part", 1), (2, "P004", "part", 3)]
+    assert plan["totals"]["p001"] == 6 and plan["totals"]["p004"] == 12 and plan["totals"]["p002"] == 2 and plan["totals"]["sa001"] == 2
+    assert plan["loose"] == ["P006"]                                                                # on the cover, in no assembly
+    assert plan["hardware"][0]["qty"] == 8
+    assert any("P001: the assembly sheets add up to 6, the cover list says 4" in n for n in plan["notes"])     # the checks: a total that does not agree is said
+    assert not any("P004" in n or "P002" in n for n in plan["notes"])
+    by = {r["part_number"]: r for r in plan["rows"]}
+    assert (by["P001"]["material"], by["P001"].get("source", "sheet")) == ("316 Stainless Steel", "sheet")             # (its own sheet is used)
+    assert (by["P004"]["material"], by["P004"]["thickness"], by["P004"]["qty"], by["P004"]["source"]) == ("5052 Aluminum", '3/4"', 12, "assembly")
+
+
+def test_a_sheet_that_says_a_different_number_is_needed_than_the_tree_gives_is_flagged():
+    a001 = _asm("A001", "ASSEMBLIES", ("TWO", 2), [("SA001", "SUBASSEMBLY", 2)])
+    sa001 = _asm("SA001", "SUBASSEMBLIES", ("THREE", 3), [("P001", _STEEL, 1)])
+    plan = drawings.build_plan([], drawings.read_assemblies(_pdf([a001, sa001]))[0])
+    assert plan["totals"]["sa001"] == 4 and any("SA001: its sheet says 3 needed, the tree adds up to 4." in n for n in plan["notes"])
+
+
+def test_an_item_listed_in_a_sheet_but_with_no_sheet_of_its_own_and_a_wrong_level_are_said_not_made_up():
+    a001 = _asm("A001", "ASSEMBLIES", ("ONE", 1), [("SA009", "SUBASSEMBLY", 1), ("A005", "ASSEMBLY", 1)])
+    plan = drawings.build_plan([], drawings.read_assemblies(_pdf([a001]))[0])
+    assert [n["number"] for n in plan["tree"]] == ["A001", "SA009"]
+    assert any("SA009 is listed in A001 but has no sheet of its own" in n for n in plan["notes"])
+    assert any("A005 (assembly) is listed on the sheet of A001" in n for n in plan["notes"])
+
+
+def _ready_for_tree():
+    for letter in "JLCKFWN":
+        steps.set_department(letter, f.department("D" + letter))
+    generate.add_rule("316 Stainless Steel", '1/8"', "L")
+    generate.add_rule("5052 Aluminum", '3/4"', "J")
+    job, sc = _scope()
+    rows, _ = drawings.read_parts(_drawings_pdf())
+    sheets, _ = drawings.read_assemblies(_drawings_pdf())
+    return sc, drawings.build_plan(rows, sheets)
+
+
+def test_apply_builds_the_whole_tree_in_an_empty_scope_with_materials_routes_and_ready_to_generate():
+    sc, plan = _ready_for_tree()
+    before = drawings.preview(sc, plan["rows"], False, True, plan["tree"])
+    assert {r["part_number"]: r["status"] for r in before}["P001"] == "will be added" and {r["part_number"]: r["needs"] for r in before}["P004"] == 12
+    assert {r["status"] for r in drawings.tree_preview(sc, plan)} == {"will be added"}
+    res = drawings.apply(sc, plan["rows"], False, True, plan["tree"])
+    assert res["tree"] == {"assembly": 1, "subassembly": 2, "part": 3} and res["linked"] == 7 and res["asm_routes"] == 3
+    got = items.items_df([sc]).set_index("part_number")
+    assert {n: int(got.loc[n, "qty_needed"]) for n in got.index} == {"A001": 2, "SA001": 2, "SA002": 2, "P001": 6, "P002": 2, "P004": 12}
+    assert (got.loc["P004", "material"], got.loc["P004", "thickness"], got.loc["P004", "level"], got.loc["SA001", "level"]) == ("5052 Aluminum", '3/4"', "part", "subassembly")
+    routes = steps.routes([int(i) for i in got["id"]])
+    assert routes[int(got.loc["P004", "id"])] == ["J"] and routes[int(got.loc["P001", "id"])] == ["L"]
+    assert routes[int(got.loc["A001", "id"])] == ["N"] and routes[int(got.loc["SA002", "id"])] == ["N"]
+    assert items.violations() == []
+    assert "P006" not in got.index                                                                    # in no assembly: only when asked
+    plan2 = generate.plan(sc)                                                                         # ready: the generator has what it needs
+    assert plan2["blocked"] == [] and {t["step"] for t in plan2["tasks"]} == {"J", "L", "N"}
+    again = drawings.apply(sc, plan["rows"], False, True, plan["tree"])                               # twice: nothing changes
+    assert again["tree"] == {"assembly": 0, "subassembly": 0, "part": 0} and again["asm_routes"] == 0 and again["set"] == 0
+    assert {r["status"] for r in drawings.tree_preview(sc, plan)} == {"already in this scope"}
+
+
+def test_parts_in_no_assembly_are_added_only_when_asked_and_routes_off_leaves_every_route_alone():
+    sc, plan = _ready_for_tree()
+    res = drawings.apply(sc, plan["rows"], True, False, plan["tree"])
+    got = items.items_df([sc]).set_index("part_number")
+    assert res["added"] == 1 and int(got.loc["P006", "qty_needed"]) == 6 and res["routes"] == 0 and res["asm_routes"] == 0
+    assert steps.routes([int(i) for i in got["id"]]) == {}
+
+
+def test_the_tree_is_refused_whole_when_an_item_is_in_the_way_and_nothing_is_added():
+    sc, plan = _ready_for_tree()
+    f.item(sc, "SA001", 1, level="part")                                                              # the scope has a PART called SA001
+    assert any("in the way" in r["status"] for r in drawings.tree_preview(sc, plan))
+    with pytest.raises(ValueError, match="SA001 is already in this scope as a part"):
+        drawings.apply(sc, plan["rows"], False, True, plan["tree"])
+    assert set(items.items_df([sc])["part_number"]) == {"SA001"}
+
+
+def test_a_new_material_is_flagged_in_the_preview_and_the_tree_is_off_without_assembly_drawings():
+    sc, plan = _ready_for_tree()
+    steel = {r["part_number"]: r for r in drawings.preview(sc, plan["rows"], False, True, plan["tree"])}
+    assert steel["P001"]["new_material"] is False                                                     # 316 stainless is in a rule
+    other = [dict(plan["rows"][0], part_number="P099", material="Titanium", thickness='1/4"')]
+    assert drawings.preview(sc, other)[0]["new_material"] is True
+    plan_only_parts = drawings.build_plan(plan["rows"], [])
+    assert plan_only_parts["tree"] == [] and plan_only_parts["loose"] == []
