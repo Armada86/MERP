@@ -13,7 +13,7 @@ SELECT e->>'id', (e->>'dept')::int
 FROM shop_layout l, jsonb_array_elements(l.shapes) e
 WHERE l.id = 1 AND e->>'id' IS NOT NULL AND e->>'dept' ~ '^[0-9]+$'
   AND EXISTS (SELECT 1 FROM departments d WHERE d.id = (e->>'dept')::int)
-ON CONFLICT (station_id) DO NOTHING;
+ON CONFLICT DO NOTHING;                              -- (no column named: the key became (station_id, department_id) in 018 and this must still run again)
 
 UPDATE shop_layout SET shapes = COALESCE((SELECT jsonb_agg(e - 'dept' ORDER BY ord) FROM jsonb_array_elements(shapes) WITH ORDINALITY AS t(e, ord)), '[]'::jsonb)
 WHERE id = 1 AND position('"dept"' in shapes::text) > 0;

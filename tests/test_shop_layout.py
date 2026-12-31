@@ -57,7 +57,7 @@ def test_the_stations_table_lists_every_shape_linked_to_a_department_with_its_pl
     fitting = f.department("Fitting")
     o = BASE["view"]
     shapes = [_shape(1, "fITTING", None, o[0] + 10 / BASE["ft_per_pt"], o[1] + 20 / BASE["ft_per_pt"]), _shape(2, "STOCK", None), _shape(3, "", None)]
-    t = sl.stations_table(shapes, BASE, {fitting: "Fitting"}, {"s1": fitting, "s3": 99999})
+    t = sl.stations_table(shapes, BASE, {fitting: "Fitting"}, {"s1": [fitting], "s3": [99999]})
     assert t.to_dict("records") == [
         {"Department": "(a department that no longer exists)", "Name": "(no name)", "From left (ft)": round((100 - o[0]) * BASE["ft_per_pt"], 1),
          "From top (ft)": round((50 - o[1]) * BASE["ft_per_pt"], 1), "Width (ft)": round(60 * BASE["ft_per_pt"], 1), "Height (ft)": round(36 * BASE["ft_per_pt"], 1)},

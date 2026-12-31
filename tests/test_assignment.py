@@ -151,19 +151,20 @@ def _plan():
     return f.department("Laser"), f.department("Plasma")
 
 
-def test_a_shape_of_the_plan_becomes_a_station_of_a_department_and_only_of_one():
+def test_a_shape_of_the_plan_becomes_a_station_of_a_department_and_of_several_if_wanted():
     laser, plasma = _plan()
-    assert list(sl.free_shapes()) == ["s1", "s2", "s3"] and sl.stations(laser) == {}
+    assert list(sl.addable_shapes(laser)) == ["s1", "s2", "s3"] and sl.stations(laser) == {}
     steps.add_station(laser, "s1")
     steps.add_station(laser, "s1")                                                              # again: nothing changes
-    assert sl.stations(laser) == {"s1": "LASER 1"} and sl.stations(plasma) == {} and list(sl.free_shapes()) == ["s2", "s3"]
-    with pytest.raises(ValueError, match="already belongs to the Laser department"):
-        steps.add_station(plasma, "s1")
+    assert sl.stations(laser) == {"s1": "LASER 1"} and sl.stations(plasma) == {} and list(sl.addable_shapes(laser)) == ["s2", "s3"]
+    assert sl.addable_shapes(plasma) == {"s1": "LASER 1 · also in Laser", "s2": "LASER 2", "s3": "PLASMA"}      # offered to Plasma too, and says where else it is
+    steps.add_station(plasma, "s1")                                                             # the same bench in a second department
+    assert sl.stations(laser) == {"s1": "LASER 1"} and sl.stations(plasma) == {"s1": "LASER 1"} and sl.station_departments(fresh=True) == {"s1": sorted([laser, plasma])}
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'station.add'") == 2
     with pytest.raises(ValueError, match="no longer in the shop plan"):
         steps.add_station(laser, "nope")
     with pytest.raises(ValueError, match="department no longer exists"):
         steps.add_station(999999, "s2")
-    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'station.add'") == 1
 
 
 def test_taking_a_station_off_a_department_takes_its_steps_off_it_but_the_steps_keep_their_department():
@@ -176,7 +177,7 @@ def test_taking_a_station_off_a_department_takes_its_steps_off_it_but_the_steps_
     steps.remove_station("s1")                                                                  # again: nothing to do
     assert steps.station_steps() == {"s2": ["L"]}
     assert int(steps.steps_df().set_index("letter")["department_id"]["J"]) == laser
-    assert list(sl.free_shapes()) == ["s1", "s3"]
+    assert list(sl.addable_shapes(laser)) == ["s1", "s3"]
     steps.add_station(plasma, "s1")                                                             # free again, so it can go to another department
     assert sl.stations(plasma) == {"s1": "LASER 1"}
     assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'station.remove'") == 1
@@ -225,7 +226,8 @@ def test_stations_are_added_and_removed_on_the_assignment_page():
     assert not at.exception, [e.value for e in at.exception]
     assert sorted(sl.stations(laser)) == ["s1", "s2"] and sl.stations(plasma) == {}
     assert any("Laser · 2 stations" in e.label for e in at.expander)
-    assert next(m for m in at.multiselect if m.key == f"asg-add-{plasma}").options == ["PLASMA"]      # taken shapes are no longer offered
+    assert next(m for m in at.multiselect if m.key == f"asg-add-{plasma}").options == ["LASER 1 · also in Laser", "LASER 2 · also in Laser", "PLASMA"]     # offered here too, saying where else they are
+    assert next(m for m in at.multiselect if m.key == f"asg-add-{laser}").options == ["PLASMA"]                       # but not again to the department that has them
     at.selectbox(key=f"asg-rm-{laser}").set_value("s2").run()
     next(b for b in at.button if b.key == f"asg-rmbtn-{laser}").click().run()
     assert not at.exception, [e.value for e in at.exception]
@@ -250,3 +252,102 @@ def test_a_step_page_opens_and_saves_a_two_letter_step():
     assert not at.exception, [e.value for e in at.exception]
     letters = steps.steps_df(active_only=False)["letter"].tolist()
     assert "PQ" in letters and "PB" not in letters
+
+
+# ---------------------------------------------------------------- one bench in several departments
+def _bench():
+    """A bench (s1) that is a station of Fitting and of Welding, and a stand (s2) that is Fitting only; the steps FT (fitting) and W (welding) exist."""
+    _save([_shape(1, "BENCH", None), _shape(2, "STAND", None, x=200.0)])
+    fitting, welding = f.department("Fitting"), f.department("Welding")
+    steps.save_step("FT", "Fitting")
+    steps.save_step("W", "Welding")
+    for d in (fitting, welding):
+        steps.add_station(d, "s1")
+    steps.add_station(fitting, "s2")
+    return fitting, welding
+
+
+def test_each_department_of_a_bench_keeps_its_own_steps_and_saving_one_leaves_the_other_alone():
+    fitting, welding = _bench()
+    assert steps.set_station_steps("s1", ["FT"], fitting) == ["FT"]
+    assert steps.set_station_steps("s1", ["W"], welding) == ["W"]
+    assert steps.station_steps()["s1"] == ["W", "FT"] or sorted(steps.station_steps()["s1"]) == ["FT", "W"]
+    home = steps.steps_df().set_index("letter")["department_id"]
+    assert (int(home["FT"]), int(home["W"])) == (fitting, welding)
+    steps.set_station_steps("s1", [], fitting)                                                  # Fitting lets go of it: Welding's W stays
+    assert steps.station_steps() == {"s1": ["W"]}
+    steps.set_station_steps("s1", ["FT"], fitting)
+    steps.set_station_steps("s1", ["FT"], fitting)                                              # again: nothing changes
+    assert sorted(steps.station_steps()["s1"]) == ["FT", "W"]
+
+
+def test_a_station_of_several_departments_needs_to_be_told_which_departments_steps_are_meant():
+    fitting, welding = _bench()
+    with pytest.raises(ValueError, match="several departments"):
+        steps.set_station_steps("s1", ["FT"])
+    assert steps.set_station_steps("s2", ["FT"]) == ["FT"]                                      # a station of one department: no need to say
+    other = f.department("Paint")
+    with pytest.raises(ValueError, match="not a station of that department"):
+        steps.set_station_steps("s1", ["FT"], other)
+
+
+def test_a_step_of_one_department_cannot_be_put_at_the_bench_under_the_other():
+    fitting, welding = _bench()
+    steps.set_station_steps("s1", ["W"], welding)
+    with pytest.raises(ValueError, match="already done at a station of the Welding department"):
+        steps.set_station_steps("s1", ["W"], fitting)
+    with pytest.raises(ValueError, match="already done at a station of the Welding department"):
+        steps.set_station_steps("s2", ["W"], fitting)
+
+
+def test_a_step_may_change_department_between_the_departments_of_its_bench_but_not_to_a_third():
+    fitting, welding = _bench()
+    steps.set_station_steps("s1", ["W"], welding)
+    steps.set_department("W", fitting)                                                          # s1 is a station of Fitting too: allowed
+    third = f.department("Paint")
+    with pytest.raises(ValueError, match="is done at stations of the"):
+        steps.set_department("W", third)
+    steps.set_station_steps("s2", ["FT"], fitting)
+    with pytest.raises(ValueError, match="is done at stations of the"):
+        steps.set_department("FT", welding)                                                     # s2 is not a station of Welding
+
+
+def test_taking_the_bench_off_one_department_keeps_it_and_the_steps_of_the_other():
+    fitting, welding = _bench()
+    steps.set_station_steps("s1", ["FT"], fitting)
+    steps.set_station_steps("s1", ["W"], welding)
+    steps.remove_station("s1", fitting)
+    assert sl.stations(fitting) == {"s2": "STAND"} and sl.stations(welding) == {"s1": "BENCH"}
+    assert steps.station_steps() == {"s1": ["W"]}
+    steps.remove_station("s1", fitting)                                                         # again: nothing to do
+    steps.remove_station("s1")                                                                  # off every department it is left in
+    assert sl.stations(welding) == {} and steps.station_steps() == {}
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'station.remove'") == 2
+
+
+def test_the_assignment_page_lists_a_bench_under_both_departments_and_saves_each_ones_steps():
+    fitting, welding = _bench()
+    steps.set_station_steps("s1", ["W"], welding)                                               # W is done at the bench, as a step of Welding
+    admin = f.employee("boss", "admin", dept=None, shop_floor=False)
+    at = signed_in("views/setups.py", admin).run()
+    at.segmented_control(key="setups_area").set_value("Assignment").run()
+    assert not at.exception, [e.value for e in at.exception]
+    box_f, box_w = at.multiselect(key=f"asg-{fitting}-s1"), at.multiselect(key=f"asg-{welding}-s1")
+    assert box_f.label == "BENCH · also in Welding" and box_w.label == "BENCH · also in Fitting"
+    assert "W - Welding" in box_w.options and "W - Welding" not in box_f.options                  # (a step that is placed is offered only under its own department)
+    assert box_w.value == ["W"] and box_f.value == []                                  # and each card shows only its own department's steps at the bench
+    box_f.set_value(["FT"])
+    next(b for b in at.button if b.label == "Save Fitting").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert sorted(steps.station_steps()["s1"]) == ["FT", "W"]                                    # Welding's W was left alone
+    assert at.multiselect(key=f"asg-{fitting}-s1").value == ["FT"] and at.multiselect(key=f"asg-{welding}-s1").value == ["W"]
+
+
+def test_migration_018_makes_a_station_free_to_be_in_several_departments_and_can_run_again():
+    laser, plasma = f.department("Laser"), f.department("Plasma")
+    with db.get_engine().begin() as conn:
+        for _ in range(2):                                                                      # (the migrations run again on a database that has had them)
+            conn.exec_driver_sql((db.MIGRATIONS_DIR / "018_station_in_several_departments.sql").read_text())
+    db.run("INSERT INTO station_departments (station_id, department_id) VALUES ('s1', :a), ('s1', :b)", a=laser, b=plasma)
+    with pytest.raises(Exception, match="duplicate key"):
+        db.run("INSERT INTO station_departments (station_id, department_id) VALUES ('s1', :a)", a=laser)            # the same pair twice is still refused

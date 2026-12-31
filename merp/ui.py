@@ -257,6 +257,10 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 [class*="st-key-tstep-"] button { min-height: 1.9rem; padding: 0; font-weight: 700; }
 [class*="st-key-tstep-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .25rem !important; }
 [class*="st-key-tstep-"] [data-testid="stColumn"] { min-width: 0 !important; }
+[class*="st-key-tsel-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .25rem !important; }
+[class*="st-key-tsel-"] [data-testid="stColumn"] { min-width: 0 !important; }
+[class*="st-key-tsel-"] [data-testid="stColumn"]:first-child { flex: 0 0 1.7rem !important; width: 1.7rem !important; }
+[class*="st-key-tselbar-"] { margin-bottom: .35rem; }
 [class*="st-key-sname-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: .25rem !important; }
 [class*="st-key-sname-"] [data-testid="stColumn"] { min-width: 0 !important; }
 [class*="st-key-sname-"] [data-testid="stColumn"]:first-child { flex: 0 0 2.3rem !important; width: 2.3rem !important; }

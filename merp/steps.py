@@ -14,9 +14,11 @@ def steps_df(active_only: bool = True) -> pd.DataFrame:
 
 def set_department(letter: str, department_id: int | None, conn=None) -> None:
     """Choose the department that does a step (None: none). The task generator puts the tasks of the step there.
-    Refused (ValueError) while the step is assigned to stations of another department: that is changed in Setups > Assignment."""
+    Refused (ValueError) while the step is assigned to a station that does not belong to the new department: that is changed in Setups > Assignment."""
     letter = str(letter).strip().upper()
-    elsewhere = {d for d in (_plan_depts().get(s) for s in station_ids(letter)) if d is not None and d != department_id}
+    plan = _plan_depts()
+    stuck = [s for s in station_ids(letter) if department_id is None or int(department_id) not in plan.get(s, [])]          # stations that are not the new department's
+    elsewhere = {d for s in stuck for d in plan.get(s, [])}
     if elsewhere:
         names = ", ".join(sorted(db.df("SELECT name FROM departments WHERE id = ANY(:i)", i=sorted(elsewhere))["name"]))
         raise ValueError(f"{letter} is done at stations of the {names} department. Take it off those stations in Setups > Assignment first.")
@@ -202,14 +204,15 @@ def set_employee_departments(employee_id: int, department_ids: list[int], conn=N
 
 
 # ---------------------------------------------------------------- stations: the steps done at each station of a department (Setups > Assignment)
-def _plan_depts() -> dict[str, int | None]:
-    """{station id: the department it belongs to} for every shape of the shop plan that is a station of a department (Setups > Assignment)."""
+def _plan_depts() -> dict[str, list[int]]:
+    """{station id: [the departments it belongs to]} for every shape of the shop plan that is a station of a department (Setups > Assignment)."""
     from merp import shop_layout_ui
     return dict(shop_layout_ui.station_departments(fresh=True))
 
 
 def add_station(department_id: int, station_id: str) -> None:
-    """Make a shape of the shop plan (Setups > Stations) a station of a department. ValueError when the shape is not in the plan, or already belongs to another department."""
+    """Make a shape of the shop plan (Setups > Stations) a station of a department. A shape can be a station of several departments. ValueError when the shape is
+    not in the plan or the department is gone; nothing changes when it is a station of this department already."""
     from merp import shop_layout_ui
     station_id = str(station_id)
     shapes = {str(x["id"]): x for x in shop_layout_ui.plan_shapes()}
@@ -220,25 +223,29 @@ def add_station(department_id: int, station_id: str) -> None:
         if dept is None:
             raise ValueError("This department no longer exists.")
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"station:{station_id}"})
-        cur = conn.execute(text("SELECT d.id, d.name FROM station_departments s JOIN departments d ON d.id = s.department_id WHERE s.station_id = :s"), {"s": station_id}).first()
-        if cur is not None:
-            if cur[0] == int(department_id):
-                return
-            raise ValueError(f"{shop_layout_ui._name(shapes[station_id].get('label')) or 'This station'} already belongs to the {cur[1]} department. Remove it there first.")
+        if conn.execute(text("SELECT 1 FROM station_departments WHERE station_id = :s AND department_id = :d"), {"s": station_id, "d": int(department_id)}).scalar():
+            return
         conn.execute(text("INSERT INTO station_departments (station_id, department_id) VALUES (:s, :d)"), {"s": station_id, "d": int(department_id)})
         audit.record("station.add", "station", None, {"station": station_id, "department": int(department_id), "name": shop_layout_ui._name(shapes[station_id].get("label"))}, conn=conn)
 
 
-def remove_station(station_id: str) -> None:
-    """Take a station off its department. Its steps are taken off it too (a step keeps its department). Tasks that name it keep their department."""
+def remove_station(station_id: str, department_id: int | None = None) -> None:
+    """Take a station off a department (off every department when none is given). The steps of that department done at it are taken off it too (a step keeps its
+    department); the steps of the station's other departments stay. Tasks that name it keep their department."""
     station_id = str(station_id)
     with db.get_engine().begin() as conn:
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"station:{station_id}"})
-        row = conn.execute(text("DELETE FROM station_departments WHERE station_id = :s RETURNING department_id"), {"s": station_id}).first()
-        if row is None:
+        gone_d = [r[0] for r in conn.execute(text("DELETE FROM station_departments WHERE station_id = :s" + ("" if department_id is None else " AND department_id = :d")
+                                                  + " RETURNING department_id"), {"s": station_id, "d": None if department_id is None else int(department_id)})]
+        if not gone_d:
             return
-        gone = [r[0] for r in conn.execute(text("DELETE FROM station_steps WHERE station_id = :s RETURNING step"), {"s": station_id})]
-        audit.record("station.remove", "station", None, {"station": station_id, "department": int(row[0]), "steps": sorted(gone)}, conn=conn)
+        left = conn.execute(text("SELECT COUNT(*) FROM station_departments WHERE station_id = :s"), {"s": station_id}).scalar()
+        if left:                                                    # still a station of another department: only the steps of the departments it left go
+            gone = [r[0] for r in conn.execute(text("DELETE FROM station_steps ss USING process_steps p WHERE ss.station_id = :s AND p.letter = ss.step "
+                                                    "AND p.department_id = ANY(:d) RETURNING ss.step"), {"s": station_id, "d": gone_d})]
+        else:
+            gone = [r[0] for r in conn.execute(text("DELETE FROM station_steps WHERE station_id = :s RETURNING step"), {"s": station_id})]
+        audit.record("station.remove", "station", None, {"station": station_id, "department": int(gone_d[0]), "departments": sorted(int(x) for x in gone_d), "steps": sorted(gone)}, conn=conn)
 
 
 def station_ids(letter: str) -> list[str]:
@@ -258,36 +265,49 @@ def station_steps() -> dict[str, list[str]]:
     return out
 
 
-def set_station_steps(station_id: str, letters: list[str]) -> list[str]:
-    """Say which steps are done at a station. The station must be a shape of the plan linked to a department; every step put there becomes a step of that
-    department (the tasks of the step go to it). A step can be at several stations, but only of one department: ValueError when it is already at a station of
-    another one. Returns the letters now at the station."""
+def set_station_steps(station_id: str, letters: list[str], department_id: int | None = None) -> list[str]:
+    """Say which steps of a department are done at a station. The station must be a shape of the plan linked to that department (the department can be left out
+    for a station that belongs to one only); every step put there becomes a step of that department (the tasks of the step go to it). A station of several
+    departments keeps the steps of its other departments as they are. A step can be at several stations, but only of one department: ValueError when it is
+    already done at a station as a step of another one. Returns the letters of this department now at the station."""
     station_id = str(station_id)
     letters = list(dict.fromkeys(str(x).strip().upper() for x in letters))
     plan = _plan_depts()
-    dept = plan.get(station_id)
-    if dept is None:
+    of_station = plan.get(station_id) or []
+    if not of_station:
         raise ValueError("This shape is not a station of a department (Setups > Assignment).")
+    if department_id is None:
+        if len(of_station) > 1:
+            raise ValueError("This station belongs to several departments: say which department's steps these are.")
+        dept = of_station[0]
+    else:
+        dept = int(department_id)
+        if dept not in of_station:
+            raise ValueError("This shape is not a station of that department (Setups > Assignment).")
     with db.get_engine().begin() as conn:
         if not conn.execute(text("SELECT 1 FROM departments WHERE id = :d"), {"d": dept}).scalar():
             raise ValueError("The department of this station no longer exists.")
-        have = {r[0]: r[1] for r in conn.execute(text("SELECT letter, active FROM process_steps WHERE letter = ANY(:l) ORDER BY letter FOR UPDATE"), {"l": letters})}
-        mine = {r[0] for r in conn.execute(text("SELECT step FROM station_steps WHERE station_id = :s"), {"s": station_id})}
+        mine_now = {r[0] for r in conn.execute(text("SELECT step FROM station_steps WHERE station_id = :s"), {"s": station_id})}
+        have = {r[0]: (r[1], r[2]) for r in conn.execute(text("SELECT letter, active, department_id FROM process_steps WHERE letter = ANY(:l) ORDER BY letter FOR UPDATE"),
+                                                         {"l": sorted(set(letters) | mine_now)})}
+        # the steps of this department at the station (a station of one department: all of them); the others belong to its other departments and stay
+        own = mine_now if len(of_station) == 1 else {x for x in mine_now if have.get(x, (True, None))[1] in (None, dept)}
         for x in letters:
             if x not in have:
                 raise ValueError(f"{x} is not a step.")
-            if not have[x] and x not in mine:
+            if not have[x][0] and x not in own:
                 raise ValueError(f"{x} is switched off in Setups > Steps.")
-        for other, step in conn.execute(text("SELECT station_id, step FROM station_steps WHERE step = ANY(:l) AND station_id <> :s"), {"l": letters, "s": station_id}):
-            if plan.get(other) not in (None, dept):
-                name = conn.execute(text("SELECT name FROM departments WHERE id = :d"), {"d": plan[other]}).scalar()
-                raise ValueError(f"{step} is already done at a station of the {name} department. Take it off there first.")
-        conn.execute(text("DELETE FROM station_steps WHERE station_id = :s AND step <> ALL(:l)"), {"s": station_id, "l": letters})
+            if x not in own and have[x][1] not in (None, dept):      # a step of another department: free only while it is done at no station
+                at = [r[0] for r in conn.execute(text("SELECT station_id FROM station_steps WHERE step = :x"), {"x": x}) if r[0] in plan]
+                if at:
+                    name = conn.execute(text("SELECT name FROM departments WHERE id = :d"), {"d": have[x][1]}).scalar()
+                    raise ValueError(f"{x} is already done at a station of the {name} department. Take it off there first.")
+        conn.execute(text("DELETE FROM station_steps WHERE station_id = :s AND step = ANY(:o) AND step <> ALL(:l)"), {"s": station_id, "o": sorted(own), "l": letters})
         for x in letters:
             conn.execute(text("INSERT INTO station_steps (station_id, step) VALUES (:s, :x) ON CONFLICT DO NOTHING"), {"s": station_id, "x": x})
         conn.execute(text("UPDATE process_steps SET department_id = :d WHERE letter = ANY(:l) AND department_id IS DISTINCT FROM :d"), {"d": dept, "l": letters})
-        if set(letters) != mine:
-            audit.record("station.steps", "station", None, {"station": station_id, "department": dept, "before": sorted(mine), "after": sorted(letters)}, conn=conn)
+        if set(letters) != own:
+            audit.record("station.steps", "station", None, {"station": station_id, "department": dept, "before": sorted(own), "after": sorted(letters)}, conn=conn)
     return letters
 
 

@@ -293,6 +293,65 @@ def delete_item(item_id: int) -> None:
             audit.record("item.delete", "scope", row[0], {"part_number": row[1]}, conn=conn)
 
 
+def blocked_message(why: list[str]) -> str:
+    """The sentence that says why a delete was refused (the lines of delete_blockers), with what to do about each kind of reason."""
+    text_ = "Nothing was deleted. " + "; ".join(why) + "."
+    if any("recipe of" in w for w in why):
+        text_ += " Tick the item that uses it as well, or take it out of that item first."
+    if any("counted" in w for w in why):
+        text_ += " Counted pieces are taken back with Undo in Count pieces, or by reopening the task that counted them."
+    return text_
+
+
+def delete_blockers(item_ids, conn=None) -> list[str]:
+    """Why these items cannot all be deleted together: one sentence for each item that is stuck, empty when they can all go. An item is stuck while an item
+    that is NOT being deleted needs it in its recipe, while a task makes or uses it, or when pieces of it have been counted (made, used or scrapped)."""
+    ids = sorted({int(i) for i in item_ids})
+    if not ids:
+        return []
+    if conn is None:
+        with db.get_engine().connect() as c:
+            return delete_blockers(ids, c)
+    out = []
+    for iid, number in conn.execute(text("SELECT id, part_number FROM scope_items WHERE id = ANY(:i) ORDER BY part_number"), {"i": ids}).all():
+        where = []
+        recipes = [r[0] for r in conn.execute(text("SELECT i.part_number FROM item_components c JOIN scope_items i ON i.id = c.item_id "
+                                                   "WHERE c.component_id = :x AND NOT (c.item_id = ANY(:i)) ORDER BY 1"), {"x": iid, "i": ids})]
+        if recipes:
+            where.append("the recipe of " + ", ".join(recipes))
+        tasks = conn.execute(text("SELECT t.sequence, t.name FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE ti.item_id = :x ORDER BY t.sequence"), {"x": iid}).all()
+        if tasks:
+            where.append("the tasks " + ", ".join(f"{int(t[0])}. {t[1]}" for t in tasks))
+        why = ["it is still used in " + " and in ".join(where)] if where else []
+        if conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_movements WHERE item_id = :x)"), {"x": iid}).scalar():
+            why.append("pieces of it have been counted (made, used or scrapped)")
+        if why:
+            out.append(f"{number}: " + ", and ".join(why))
+    return out
+
+
+def delete_items(item_ids) -> list[str]:
+    """Delete several items together, all or none (a recipe that uses an item goes with it when that item is deleted too; what was inside a deleted item
+    and is not deleted stays, at the top of the tree, with the quantity it had). Returns the part numbers deleted. ValueError, naming each item that is
+    stuck, when any of them cannot go: nothing is deleted then."""
+    ids = sorted({int(i) for i in item_ids})
+    if not ids:
+        return []
+    with db.get_engine().begin() as conn:
+        scopes = sorted({r[0] for r in conn.execute(text("SELECT scope_id FROM scope_items WHERE id = ANY(:i)"), {"i": ids}) if r[0] is not None})
+        for s in scopes:
+            conn.execute(text("SELECT id FROM scopes WHERE id = :s FOR UPDATE"), {"s": s})      # (one writer at a time per scope, in the same order everywhere)
+        why = delete_blockers(ids, conn)
+        if why:
+            raise ValueError(blocked_message(why))
+        rows = conn.execute(text("DELETE FROM scope_items WHERE id = ANY(:i) RETURNING scope_id, part_number"), {"i": ids}).all()
+        for s in scopes:
+            _recalc(conn, s)
+        for s, number in sorted(rows, key=lambda r: r[1]):
+            audit.record("item.delete", "scope", s, {"part_number": number, "deleted_together": len(rows)}, conn=conn)
+    return sorted(number for _, number in rows)
+
+
 def set_task_items(conn, task_id: int, inputs: dict[int, int], outputs: dict[int, int]) -> None:
     """Replace what a task makes and uses (inside the caller's transaction). Raises ValueError when a rule is broken:
     the task needs a scope, every item must be of that scope, an item cannot be both used and made, and what a task uses is of a lower
