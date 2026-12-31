@@ -859,7 +859,7 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
     if plan["rows"]:
         st.markdown("**The parts**")
         table = pd.DataFrame([{"Part": r["part_number"], "Material": r["material"] + (" (new: not in Setups yet)" if r["new_material"] and r["material"] else ""), "Thickness": r["thickness"],
-                               "Finish": r["finish"], "On the drawing": r["qty"], "This scope needs": r["needs"], "Bends": r["bends_text"] or "none",
+                               "Finish": r["finish"], "On the drawing": r["qty"], "This scope needs": r["needs"], "Bends": r["bends_text"] or "none", "Material in Setups": r["setups"] or "none",
                                "Route": " \u2192 ".join(r["route"]) if r["route"] else (r["route_note"] or "\u2013"),
                                "": ("Quantity differs. " if r["needs"] is not None and r["qty"] not in (None, r["needs"]) else "") + r["status"].capitalize()}
                               for r in prev])

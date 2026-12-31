@@ -37,7 +37,8 @@ def options() -> tuple[list[str], list[str]]:
             if v and _norm(v, thick) not in seen:
                 seen[_norm(v, thick)] = v
         return sorted(seen.values(), key=lambda x: x.lower())
-    return (pick("SELECT material AS v FROM scope_items UNION SELECT material FROM step_rules UNION SELECT name FROM raw_materials WHERE active", False),
+    return (pick("SELECT material AS v FROM scope_items UNION SELECT material FROM step_rules UNION SELECT name FROM raw_materials WHERE active "
+                 "UNION SELECT ms.name FROM material_substrates ms JOIN raw_materials m ON m.substrate_id = ms.id WHERE m.active", False),
             pick("SELECT thickness AS v FROM scope_items UNION SELECT thickness FROM step_rules", True))
 
 
@@ -144,9 +145,67 @@ def _words(s: str) -> list[str]:
     return [w for w in s.lower().replace(",", " ").split() if w]
 
 
-def rule_step(material: str | None, thickness: str | None, rules: pd.DataFrame) -> str | None:
-    """The first step of the rule that fits best: a rule with a material and a thickness beats one with only one of them. A part needs the same material
-    and thickness as the rule (an empty box in the rule means any). A rule made before the two boxes matches when all its words are in the part's material and thickness."""
+def sheet_materials() -> pd.DataFrame:
+    """The materials of Setups > Materials a drawing can be matched with: active ones that have a substrate and a thickness. id, name, substrate, inches (the
+    thickness in inches, whatever unit it was typed in). The length and the width of a sheet are not looked at."""
+    d = db.df("SELECT m.id, m.name, ms.name AS substrate, m.thickness, m.size_unit FROM raw_materials m JOIN material_substrates ms ON ms.id = m.substrate_id "
+              "WHERE m.active AND m.thickness IS NOT NULL ORDER BY m.id")
+    d["inches"] = [float(t) / (1.0 if u == "in" else 25.4) for t, u in zip(d["thickness"], d["size_unit"])]
+    return d
+
+
+def _tokens(s: str | None) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", str(s or "").lower()))
+
+
+def setups_match(material: str | None, thickness: str | None, mats: pd.DataFrame) -> list[dict]:
+    """The materials of Setups that a drawing's material and thickness are, best first: [{id, name, substrate, exact}]. The material of the drawing has to match the
+    substrate of the sheet (same words in any order; a substrate with fewer words, such as Stainless steel for 316 Stainless Steel, matches too, a longer one that
+    holds the drawing's words as well, and the one that says the most wins) and the thickness has to be the sheet's thickness (inches or millimeters, a hair of
+    difference allowed). Length and width are not compared."""
+    from merp import drawings
+    want_t, words = drawings.inches(thickness), _tokens(material)
+    if want_t is None or not words or mats is None or mats.empty:
+        return []
+    hits = []
+    for r in mats.itertuples():
+        if abs(float(r.inches) - want_t) > max(0.002, 0.01 * max(float(r.inches), want_t)):
+            continue
+        sub = _tokens(r.substrate)
+        if not sub:
+            continue
+        if _norm(material) == _norm(r.substrate):
+            cls = 3
+        elif words <= sub:
+            cls = 2
+        elif sub <= words:
+            cls = 1
+        else:
+            continue
+        hits.append(((cls, len(sub)), r))
+    best = max((k for k, _ in hits), default=None)
+    return [{"id": int(r.id), "name": r.name, "substrate": r.substrate, "exact": k[0] == 3} for k, r in hits if k == best]
+
+
+def why_no_rule(material: str | None, thickness: str | None, mats: pd.DataFrame | None) -> str:
+    """Why no cutting step was found, in words for the person: no material in Setups has this substrate and thickness, or the one that has has no cutting rule."""
+    if not util_nn(material) or not util_nn(thickness):
+        return "the drawing gives no material or thickness"
+    hits = setups_match(material, thickness, mats)
+    if hits:
+        names = ", ".join(h["name"] for h in hits[:3])
+        return f"the material {names} in Setups has no cutting rule (choose its step in Setups > Materials)"
+    return (f"no material in Setups has the substrate {material} and the thickness {thickness} (length and width are not compared), and no cutting rule is typed for them")
+
+
+def rule_step(material: str | None, thickness: str | None, rules: pd.DataFrame, mats: pd.DataFrame | None = None) -> str | None:
+    """The first step of the rule that fits best. With mats (sheet_materials): first the cutting rule of the material in Setups whose substrate is the part's material
+    and whose thickness is the part's thickness. Then the rules typed with a material and a thickness: a rule with both beats one with only one of them. A part needs the same
+    material and thickness as the rule (an empty box in the rule means any). A rule made before the two boxes matches when all its words are in the part's material and thickness."""
+    for hit in setups_match(material, thickness, mats):
+        r = material_rule(hit["name"], rules)
+        if r is not None and util_nn(r["step"]):
+            return r["step"]
     m, t = _norm(material), _norm(thickness, True)
     note = " ".join(_words(items.spec(material, thickness)))
     best = None
@@ -181,6 +240,7 @@ def plan(scope_id: int) -> dict:
     names = steps.names()
     sdf = steps.steps_df(active_only=False).set_index("letter")
     rules = rules_df()
+    mats = sheet_materials()
     covered: dict[tuple, int] = {}                     # (item, step) -> a task of this scope that already makes the item at that step
     for r in db.df_fresh("SELECT ti.item_id, t.step, MIN(t.id) AS task_id FROM task_items ti JOIN tasks t ON t.id = ti.task_id "
                          "WHERE t.scope_id = :s AND ti.role = 'output' AND t.step IS NOT NULL GROUP BY ti.item_id, t.step", s=scope_id).itertuples():
@@ -193,7 +253,7 @@ def plan(scope_id: int) -> dict:
         iid = int(r.id)
         route = list(routes.get(iid, []))
         if not route:
-            first = rule_step(util_nn(r.material), util_nn(r.thickness), rules) if r.level == "part" else DEFAULT_ASSEMBLY_STEP
+            first = rule_step(util_nn(r.material), util_nn(r.thickness), rules, mats) if r.level == "part" else DEFAULT_ASSEMBLY_STEP
             if first is None:
                 (skipped if util_nn(r.material) or util_nn(r.thickness) else unspecified).append(r.part_number)
                 continue
@@ -223,7 +283,7 @@ def plan(scope_id: int) -> dict:
                             + ". Read the materials from the drawings (Read drawings), or choose them in Edit steps (Set material), then generate again.")
     if skipped:
         out["notes"].append("Left out, because they have no steps and no cutting rule fits their material and thickness: " + ", ".join(skipped)
-                            + ". Give them steps in Edit steps, or add a cutting rule inside their material in Setups > Materials, then generate again.")
+                            + ". Give them steps in Edit steps, or choose a cutting step in the material of Setups > Materials whose substrate and thickness they have, then generate again.")
     # what a task uses: what the recipes ask for, but only at the FIRST step of an item's route (the pieces go in once); it waits for the tasks that make those
     for g in groups.values():
         need = items.recipe_inputs(g["outputs"]) if len(g["key"][2]) == 1 else {}

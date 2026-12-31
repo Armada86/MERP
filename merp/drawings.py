@@ -331,6 +331,7 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
     pick_m = {generate._norm(x): x for x in mats}
     pick_t = {generate._norm(x, True): x for x in thick}
     rules = generate.rules_df()
+    mats = generate.sheet_materials()
     active = set(steps.steps_df()["letter"])
     old = steps.routes([int(x.id) for x in have.values()])
     out, seen = [], set()
@@ -344,18 +345,20 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
         it = have.get(r["part_number"].lower())
         row["item_id"] = int(it.id) if it is not None else None
         row["needs"] = int(it.qty_needed) if it is not None else planned.get(r["part_number"].lower())
-        row["new_material"] = generate._norm(r["material"]) not in pick_m
+        hits = generate.setups_match(row["material"], row["thickness"], mats)
+        row["setups"] = ", ".join(h["name"] for h in hits[:2]) + (f" (+{len(hits) - 2} more)" if len(hits) > 2 else "")
+        row["new_material"] = generate._norm(r["material"]) not in pick_m and not hits
         # the route: the cutting step of the rule that fits, then rolling (C) and / or press brake (K) when the sheet shows bends (none: the cutting step only); a part that has a route keeps it
         row["route"], row["route_note"] = None, ""
         want = bend_steps(r.get("bends") or [], row["thickness"])
         if set_routes:                                                            # (a flat part gets its cutting step only, so the Steps column shows it)
-            cut = generate.rule_step(row["material"], row["thickness"], rules)
+            cut = generate.rule_step(row["material"], row["thickness"], rules, mats)
             have_route = old.get(int(it.id), []) if it is not None else []
             kind = " and ".join(("rolling" if s == ROLL_STEP else "press brake") for s in want)
             if have_route:
                 row["route_note"] = f"keeps its route {' '.join(have_route)} (the drawing shows {kind})" if want else ""
             elif cut is None:
-                row["route_note"] = (f"needs {kind}, but no" if want else "no") + " cutting rule fits its material and thickness, so no route"
+                row["route_note"] = (f"needs {kind}, but " if want else "") + generate.why_no_rule(row["material"], row["thickness"], mats) + ", so no route"
             elif not set(want) <= active:
                 row["route_note"] = "a step is switched off in Setups > Steps, so no route"
             else:
