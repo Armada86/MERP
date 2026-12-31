@@ -29,7 +29,7 @@ if ss["mat_kind"] != "raw":
     st.stop()
 
 mats = db.df("""
-    SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.stock_qty, m.reorder_level, m.active, m.type_id,
+    SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.size_unit, m.stock_qty, m.reorder_level, m.active, m.type_id,
            m.stock_qty <= m.reorder_level AS low_stock, mt.name AS type_name, mc.name AS category_name, ms.name AS substrate_name
     FROM raw_materials m LEFT JOIN material_types mt ON mt.id = m.type_id
          LEFT JOIN material_categories mc ON mc.id = m.category_id

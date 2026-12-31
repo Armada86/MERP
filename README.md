@@ -355,6 +355,9 @@ reason or reference** (delivery note, count ...). An administrator sees a warnin
 - **Deleting** a finished task, or a job with finished tasks, also puts the material they used back into stock (ledger and audit log say so), so a deletion no longer leaves
   stock reduced for work that no longer exists.
 
+## Material sizes (millimeters or inches)
+**Setups > Materials > Add material** (and the material's own page) has a **Size unit** choice, **Millimeters (mm)** or **Inches (in)**. The **Thickness, Length and Width** boxes are typed in that unit and their labels follow the choice at once; the size is shown with its unit in the materials lists, in *Receive material* and on the lot label (for example `3 x 1220 x 2440 mm` or `0.125 x 48 x 96 in`). The numbers are never converted: changing the unit of a material changes how the numbers it already has are read, so retype them. Materials that existed before stay in millimeters (column `raw_materials.size_unit`, migration 017, which also keeps four decimals, so 1/16 in = 0.0625 is not rounded). The **Unit** box next to it is what the stock is counted in (kg, sheet, pcs) and is a different thing.
+
 ## Material lots (receiving and scanning)
 **Materials > Receive material** records a delivery: material, quantity (the whole delivery: a crate of 100 sheets is 100), supplier, delivery note or PO, notes. It becomes a **lot** with its
 own code (`LT000123`) and barcode label (`merp/lots_ui.py`, `labels.lot_label_html`), and goes into stock at the same time. One label per delivery, whatever its size.

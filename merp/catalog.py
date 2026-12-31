@@ -16,11 +16,15 @@ def describe(type_name, category, substrate) -> str:
     return " · ".join(p for p in (type_name, category, substrate) if isinstance(p, str) and p) or "No type"
 
 
+SIZE_UNITS = {"mm": "Millimeters (mm)", "in": "Inches (in)"}       # the unit a material's thickness, width and length are typed in
+
+
 def dims(r) -> str:
-    """'3 x 1220 x 2440 mm' from thickness, width and length, or an empty string."""
+    """'3 x 1220 x 2440 mm' (or '0.125 x 48 x 96 in') from thickness, width and length in the material's size unit, or an empty string."""
     vals = [util.nn(r.get(k)) for k in ("thickness", "width", "length")]
     vals = [f"{float(v):g}" for v in vals if v is not None]
-    return " x ".join(vals) + " mm" if vals else ""
+    unit = util.nn(r.get("size_unit")) or "mm"
+    return " x ".join(vals) + f" {unit}" if vals else ""
 
 
 def _options(sql: str, **p):

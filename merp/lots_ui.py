@@ -35,7 +35,7 @@ def open_receive(material_id: int | None = None) -> None:
 @st.dialog("Receive material", width="large")
 def _receive_dialog() -> None:
     ss, user = st.session_state, auth.current_user()
-    mats = db.df("SELECT id, name, unit, thickness, length, width FROM raw_materials WHERE active ORDER BY name")
+    mats = db.df("SELECT id, name, unit, thickness, length, width, size_unit FROM raw_materials WHERE active ORDER BY name")
     made = ss.get("rcv_made")
     left, right = st.columns([1, 1], gap="large")
     with left:

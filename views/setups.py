@@ -236,27 +236,35 @@ def _rules_outside(mats) -> None:
 
 
 def materials_area():
-    mats = db.df(f"""SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.stock_qty, m.reorder_level, m.active,
+    mats = db.df(f"""SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.size_unit, m.stock_qty, m.reorder_level, m.active,
                             m.type_id, m.category_id, m.substrate_id, {catalog.NAMES}
                      FROM raw_materials m {catalog.JOIN} ORDER BY m.active DESC, m.name""")
 
-    def dim_inputs(box, row=None, tag="new"):
+    def size_unit_pick(key: str, current: str = "mm") -> str:
+        """The unit the size is typed in. Outside the form, so the labels of the three boxes follow the choice at once."""
+        return st.radio("Size unit", list(catalog.SIZE_UNITS), index=list(catalog.SIZE_UNITS).index(current) if current in catalog.SIZE_UNITS else 0,
+                        format_func=catalog.SIZE_UNITS.get, horizontal=True, key=key,
+                        help="The thickness, length and width below are typed in this unit and shown with it (labels, lists and lot labels). "
+                             "Changing it does not convert the numbers already typed.")
+
+    def dim_inputs(box, unit, row=None, tag="new"):
         get = (lambda k: None) if row is None else (lambda k: util.nn(row[k]))
         out = []
-        for col, (label, k) in zip(box, [ ("Thickness (mm)", "thickness"), ("Length (mm)", "length"), ("Width (mm)", "width")]):
+        for col, (label, k) in zip(box, [("Thickness", "thickness"), ("Length", "length"), ("Width", "width")]):
             v = get(k)
-            out.append(col.number_input(label, min_value=0.0, value=None if v is None else float(v), step=0.1,
-                                        format="%.3f", key=f"dim_{k}_{tag}"))
+            out.append(col.number_input(f"{label} ({unit})", min_value=0.0, value=None if v is None else float(v), step=0.1 if unit == "mm" else 0.125,
+                                        format="%.3f" if unit == "mm" else "%.4f", key=f"dim_{k}_{tag}"))
         return out
 
     @st.dialog("Add material")
     def add_dialog():
         tid, cid, sid = catalog.pick("add_mat")
         catalog.manage("add_mat")
+        size_unit = size_unit_pick("add_mat_size_unit")
         with st.form("add_mat"):
             name = st.text_input("Name", placeholder="Mild steel plate 10 mm")
-            unit = st.text_input("Unit", "pcs", help="For example kg, m, sheet or pcs.")
-            th, ln, wd = dim_inputs([st, st, st])
+            unit = st.text_input("Unit", "pcs", help="What the stock is counted in, for example kg, m, sheet or pcs.")
+            th, ln, wd = dim_inputs([st, st, st], size_unit)
             a, b = st.columns(2)
             stock = a.number_input("Opening stock", min_value=0.0, step=1.0, format="%.3f")
             reorder = b.number_input("Reorder level", min_value=0.0, step=1.0, format="%.3f",
@@ -266,7 +274,7 @@ def materials_area():
                     st.error("Enter a name.")
                 else:
                     ui.open_item("su_mat", services.create_material(
-                        name.strip(), unit.strip() or "pcs", stock, reorder, tid, cid, sid, th, ln, wd, by=user["id"]))
+                        name.strip(), unit.strip() or "pcs", stock, reorder, tid, cid, sid, th, ln, wd, by=user["id"], size_unit=size_unit))
                     live.release()
                     st.rerun()
 
@@ -289,22 +297,24 @@ def materials_area():
                                      util.nn(row["category_id"]) and int(row["category_id"]),
                                      util.nn(row["substrate_id"]) and int(row["substrate_id"]))
         catalog.manage(f"edit_mat_{mat_id}", fragment_rerun=False)
+        size_unit = size_unit_pick(f"edit_mat_size_unit_{mat_id}", util.nn(row["size_unit"]) or "mm")
         with st.form(f"edit_mat_{mat_id}"):
             name = st.text_input("Name", row["name"])
-            unit = st.text_input("Unit", row["unit"])
-            th, ln, wd = dim_inputs([st, st, st], row, mat_id)
+            unit = st.text_input("Unit", row["unit"], help="What the stock is counted in, for example kg, m, sheet or pcs.")
+            th, ln, wd = dim_inputs([st, st, st], size_unit, row, mat_id)
             a, b = st.columns(2)
             reorder = a.number_input("Reorder level", min_value=0.0, value=float(row["reorder_level"]),
                                      step=1.0, format="%.3f")
             active = b.checkbox("Active", bool(row["active"]))
             if st.form_submit_button("Save changes", type="primary"):
                 db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, type_id=:t, category_id=:c, "
-                       "substrate_id=:s, thickness=:th, length=:ln, width=:wd WHERE id=:i",
+                       "substrate_id=:s, thickness=:th, length=:ln, width=:wd, size_unit=:su WHERE id=:i",
                        n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, t=tid, c=cid, s=sid,
-                       th=th, ln=ln, wd=wd, i=int(mat_id))
+                       th=th, ln=ln, wd=wd, su=size_unit, i=int(mat_id))
                 audit.record("material.edit", "material", int(mat_id), {"before": {"name": row["name"], "unit": row["unit"], "reorder_level": float(row["reorder_level"]),
-                                                                                   "active": bool(row["active"])},
-                                                                         "after": {"name": name.strip(), "unit": unit.strip() or "pcs", "reorder_level": reorder, "active": active}})
+                                                                                   "active": bool(row["active"]), "size_unit": util.nn(row["size_unit"]) or "mm"},
+                                                                         "after": {"name": name.strip(), "unit": unit.strip() or "pcs", "reorder_level": reorder, "active": active,
+                                                                                   "size_unit": size_unit}})
                 generate.rename_material(row["name"], name.strip())                      # the cutting rules inside it follow the new name
                 st.rerun()
         _material_rules(int(mat_id), row["name"])
