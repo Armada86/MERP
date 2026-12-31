@@ -409,15 +409,17 @@ def _asg_remove(dept_id: int, key: str, names: dict) -> None:
     sid = ss.get(key)
     if not sid:
         return
-    ui.confirm("Remove this station?", f"{names.get(sid, 'This station')} is taken off this department and its steps are taken off it. The shape stays in the plan "
-               "(Setups > Stations) and tasks that name it keep their department. The steps keep their department.", "Yes, remove it", lambda: steps_mod.remove_station(sid),
-               keep_label="Keep it")
+    ui.confirm("Remove this station?", f"{names.get(sid, 'This station')} is taken off this department and the steps of this department done there are taken off it. "
+               "If it is a station of another department too, it stays there with its steps. The shape stays in the plan "
+               "(Setups > Stations) and tasks that name it keep their department. The steps keep their department.", "Yes, remove it",
+               lambda: steps_mod.remove_station(sid, dept_id), keep_label="Keep it")
 
 
 def assignment_area():
     """Department -> its stations (shapes of the shop plan, chosen here) -> the steps done at each station."""
     st.caption("Open a department, add its stations (the shapes drawn in Setups > Stations), then choose the steps done at each station and save. "
-               "A step you put at a station becomes a step of that department, so the tasks of that step go there. "
+               "A station can be under several departments (a bench that does fitting and welding is added to both): under each department you choose the steps of that department "
+               "done there. A step you put at a station becomes a step of that department, so the tasks of that step go there. "
                "A step can be at several stations, but only of one department. "
                "The people belong to the whole department (Setups > Employees): any of them can work at any station and on any step of it.")
     if ss.get("_asg_error"):
@@ -433,38 +435,40 @@ def assignment_area():
         return
     placed = steps_mod.station_steps()
     links = shop_layout_ui.station_departments(fresh=True)
-    free = shop_layout_ui.free_shapes()
     home = {r.letter: (int(r.department_id) if pd.notna(r.department_id) else None) for r in sdf.itertuples()}
-    where: dict[str, int] = {}                                      # the department of each step that sits at a station
-    for sid, letters in placed.items():
-        for x in letters:
-            where[x] = int(links[sid])
+    dnames = {int(r.id): r.name for r in depts.itertuples()}
+    at_a_station = {x for xs in placed.values() for x in xs}         # the steps that are done at some station of the plan
     loose_steps = [x for x in sdf["letter"] if x in active and home.get(x) is None]
     if loose_steps:
         st.info("Steps with no department yet: " + ", ".join(label(x) for x in loose_steps) + ". Put them at a station below.")
     for dept in depts.itertuples():
         stns = shop_layout_ui.stations(int(dept.id))
+        free = shop_layout_ui.addable_shapes(int(dept.id))
         mine = {x for x, h in home.items() if h == int(dept.id)}
         with st.expander(f"{dept.name} · {len(stns)} station{'s' if len(stns) != 1 else ''}", icon=":material/apartment:", key=f"asg-exp-{dept.id}"):
             if stns:
                 with st.form(f"asg_{dept.id}"):
                     picks = {}
                     for sid, nm in stns.items():
-                        cur = placed.get(sid, [])
-                        options = [x for x in sdf["letter"] if (x in active and where.get(x, int(dept.id)) == int(dept.id)) or x in cur]      # (a step at another department's station is not offered)
+                        several = len(links.get(sid, [])) > 1
+                        cur = [x for x in placed.get(sid, []) if not several or home.get(x) in (None, int(dept.id))]       # (the steps of its other departments are shown there)
+                        options = [x for x in sdf["letter"] if (x in active and (x not in at_a_station or home.get(x) == int(dept.id))) or x in cur]   # (a step of another department that is done at a station is not offered)
                         if any(v not in options for v in ss.get(f"asg-{dept.id}-{sid}", [])):
                             ss.pop(f"asg-{dept.id}-{sid}", None)               # (a step that moved to another department meanwhile: start from what is saved)
-                        picks[sid] = st.multiselect(nm, options, default=cur, format_func=label, key=f"asg-{dept.id}-{sid}",
-                                                    placeholder="No step yet", help="The steps that are done at this station.")
-                    loose = sorted(mine - {x for xs in placed.values() for x in xs})
+                        also = [dnames[d] for d in links.get(sid, []) if d != int(dept.id) and d in dnames]
+                        picks[sid] = st.multiselect(nm + (" · also in " + ", ".join(also) if also else ""), options, default=cur, format_func=label,
+                                                    key=f"asg-{dept.id}-{sid}", placeholder="No step yet", help="The steps of this department that are done at this station.")
+                    loose = sorted(mine - at_a_station)
                     if loose:
                         st.caption("Steps of this department that are at no station yet: " + ", ".join(label(x) for x in loose) + ".")
                     if st.form_submit_button(f"Save {dept.name}", type="primary"):
                         errors, saved = [], 0
                         for sid, letters in picks.items():
                             try:
-                                if sorted(letters) != sorted(placed.get(sid, [])):
-                                    steps_mod.set_station_steps(sid, letters)
+                                several = len(links.get(sid, [])) > 1
+                                before = [x for x in placed.get(sid, []) if not several or home.get(x) in (None, int(dept.id))]
+                                if sorted(letters) != sorted(before):
+                                    steps_mod.set_station_steps(sid, letters, int(dept.id))
                                     saved += 1
                             except ValueError as ex:
                                 errors.append(f"{stns[sid]}: {ex}")
@@ -482,10 +486,11 @@ def assignment_area():
             if free:
                 a, b = st.columns([4, 1], vertical_alignment="bottom")
                 a.multiselect("Add stations", list(free), format_func=free.get, key=add_key, placeholder="Choose shapes of the plan",
-                              help="The shapes of the plan (Setups > Stations) that are not a station of a department yet.")
+                              help="Any shape of the plan (Setups > Stations) that is not a station of this department yet. A shape can be a station of several departments, "
+                                   "for example a bench for fitting and welding: add it to each of them.")
                 b.button("Add", key=f"asg-addbtn-{dept.id}", on_click=_asg_add, args=(int(dept.id), add_key), width="stretch", icon=":material/add:")
             else:
-                st.caption("Every shape of the plan is already a station of a department. Add a shape in Setups > Stations to have more.")
+                st.caption("Every shape of the plan is already a station of this department. Add a shape in Setups > Stations to have more.")
             if stns:
                 rm_key = f"asg-rm-{dept.id}"
                 a, b = st.columns([4, 1], vertical_alignment="bottom")

@@ -121,11 +121,16 @@ def plan_shapes(fresh: bool = True) -> list[dict]:
     return list(row.iloc[0]["shapes"]) if not row.empty else list(_base()[1]["shapes"])
 
 
-def station_departments(fresh: bool = False) -> dict[str, int]:
-    """{shape id: department id} of the shapes that are stations of a department (chosen in Setups > Assignment). A shape that is no longer in the plan is left out."""
-    rows = (db.df_fresh if fresh else db.df)("SELECT station_id, department_id FROM station_departments")
+def station_departments(fresh: bool = False) -> dict[str, list[int]]:
+    """{shape id: [department ids]} of the shapes that are stations of a department (chosen in Setups > Assignment); a station can belong to several departments.
+    A shape that is no longer in the plan is left out."""
+    rows = (db.df_fresh if fresh else db.df)("SELECT station_id, department_id FROM station_departments ORDER BY station_id, department_id")
     ids = {str(x["id"]) for x in plan_shapes(fresh)}
-    return {r.station_id: int(r.department_id) for r in rows.itertuples() if r.station_id in ids}
+    out: dict[str, list[int]] = {}
+    for r in rows.itertuples():
+        if r.station_id in ids:
+            out.setdefault(r.station_id, []).append(int(r.department_id))
+    return out
 
 
 def _numbered(shapes: list[dict]) -> dict:
@@ -141,22 +146,31 @@ def stations(dept_id) -> dict:
     stations make the choice on a task useful."""
     if dept_id is None:
         return {}
-    mine = {s for s, d in station_departments().items() if d == int(dept_id)}
+    mine = {s for s, ds in station_departments().items() if int(dept_id) in ds}
     return _numbered([x for x in plan_shapes(False) if x["id"] in mine])
 
 
-def free_shapes() -> dict:
-    """{shape id: name} of the shapes of the plan that are not a station of any department yet (what Assignment offers when a station is added)."""
-    taken = set(station_departments(fresh=True))
-    return _numbered([x for x in plan_shapes() if x["id"] not in taken])
+def addable_shapes(dept_id) -> dict:
+    """{shape id: name} of the shapes of the plan that are not a station of this department yet (what Assignment offers under Add stations): every one of them,
+    also a shape that is a station of another department, which is then named "... · also in Welding"."""
+    links = station_departments(fresh=True)
+    names = {int(r.id): r.name for r in db.df("SELECT id, name FROM departments").itertuples()}
+    shapes = [x for x in plan_shapes() if int(dept_id) not in links.get(x["id"], [])]
+    out = _numbered(shapes)
+    for sid in out:
+        others = [names[d] for d in links.get(sid, []) if d in names]
+        if others:
+            out[sid] += " · also in " + ", ".join(others)
+    return out
 
 
 def stations_table(shapes: list[dict], base: dict, depts: dict, links: dict) -> pd.DataFrame:
-    """Every shape that is a station of a department, one row each: where to find it in the editor (From left / From top are the numbers of its panel)."""
-    rows = [{"Department": depts.get(links[s["id"]], "(a department that no longer exists)"), "Name": _name(s.get("label")) or "(no name)",
+    """Every shape that is a station of a department, one row for each department it belongs to: where to find it in the editor (From left / From top are the
+    numbers of its panel)."""
+    rows = [{"Department": depts.get(d, "(a department that no longer exists)"), "Name": _name(s.get("label")) or "(no name)",
              "From left (ft)": round((s["x"] - base["view"][0]) * base["ft_per_pt"], 1), "From top (ft)": round((s["y"] - base["view"][1]) * base["ft_per_pt"], 1),
              "Width (ft)": round(s["w"] * base["ft_per_pt"], 1), "Height (ft)": round(s["h"] * base["ft_per_pt"], 1)}
-            for s in shapes if s["id"] in links]
+            for s in shapes if s["id"] in links for d in links[s["id"]]]
     return pd.DataFrame(rows, columns=["Department", "Name", "From left (ft)", "From top (ft)", "Width (ft)", "Height (ft)"]).sort_values(["Department", "Name"], kind="stable")
 
 
@@ -176,17 +190,17 @@ def overview_plan() -> None:
     states = {}
     links = station_departments()
     for s in shapes:
-        d = links.get(s["id"])
-        mine = tasks[tasks["department_id"] == d] if d is not None else tasks.iloc[0:0]
-        # a task with a station lights only that station; one without (or whose station was removed) lights every shape of the department
-        known = {x["id"] for x in shapes if links.get(x["id"]) == d}
-        mine = mine[mine["station_id"].isna() | (mine["station_id"] == s["id"]) | ~mine["station_id"].isin(known)]
+        ds = links.get(s["id"], [])
+        mine = tasks[tasks["department_id"].isin(ds)] if ds else tasks.iloc[0:0]
+        # a task with a station lights only that station; one without (or whose station was removed from its department) lights every shape of the department
+        known = {d: {x["id"] for x in shapes if d in links.get(x["id"], [])} for d in ds}
+        mine = mine[[pd.isna(r.station_id) or r.station_id == s["id"] or r.station_id not in known[int(r.department_id)] for r in mine.itertuples()]] if not mine.empty else mine
         if mine.empty:
             continue
         late = mine["late"].astype(bool)
         has = {"overdue": (late & (mine["status"] == "pending")).any(), "late": (late & (mine["status"] != "pending")).any()}
         top = next(x for x in _ORDER if has.get(x, (mine["status"] == x).any() if x not in has else False))
-        states[s["id"]] = {"state": top, "dept": mine.iloc[0]["department"],
+        states[s["id"]] = {"state": top, "dept": ", ".join(dict.fromkeys(mine["department"])),
                            "tasks": [{"t": f"{r.job_number or 'Job'} · {r.task} · {ui.STATUS_LABEL.get(r.status, r.status)}"
                                            + (f" · {_name(s.get('label'))}" if r.station_id == s["id"] else ""),
                                       "who": r.people or "Nobody assigned",
