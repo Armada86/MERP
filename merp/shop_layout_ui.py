@@ -150,6 +150,13 @@ def stations(dept_id) -> dict:
     return _numbered([x for x in plan_shapes(False) if x["id"] in mine])
 
 
+def all_stations() -> dict[str, str]:
+    """{shape id: name} of every shape that is a station of at least one department (the Station board offers these), in name order."""
+    mine = set(station_departments())
+    named = _numbered([x for x in plan_shapes(False) if x["id"] in mine])
+    return dict(sorted(named.items(), key=lambda kv: kv[1]))
+
+
 def addable_shapes(dept_id) -> dict:
     """{shape id: name} of the shapes of the plan that are not a station of this department yet (what Assignment offers under Add stations): every one of them,
     also a shape that is a station of another department, which is then named "... · also in Welding"."""
