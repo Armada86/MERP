@@ -257,6 +257,13 @@ def _do_generate(sid: int) -> None:
     live.hold(600)                                            # the result is shown in the dialog
 
 
+def _do_stations(sid: int) -> None:
+    """Callback of the station button in Generate tasks: the open tasks of the scope with a step and no station get one."""
+    ss = st.session_state
+    ss[f"gen{sid}_done_st"] = (generate.assign_stations(sid), generate.assign_operators(sid))
+    live.hold(600)
+
+
 def _save_changes(sid: int) -> None:
     """Callback of Save changes: the step clicks of this visit go into the database together (all or none), then the editor closes."""
     ss = st.session_state
@@ -887,9 +894,10 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
     ss = st.session_state
     k = f"gen{scope_id}"
     st.caption(f"Scope {scope_name}. One task per step and material: the parts that go through the same steps and are cut from the same material share a task. "
-               "Tasks are made without a person, each makes its parts, uses what the recipes ask for and waits for the task before it.")
+               "Each task makes its parts, uses what the recipes ask for and waits for the task before it. A task is put at the station that does its step and given to a person of its "
+               "department: the only one, or of several a free one, or the one with the least work.")
     if ss.get(f"{k}_done") is not None:
-        st.success(f"{ss[f'{k}_done']} task{'s' if ss[f'{k}_done'] != 1 else ''} created. They are in the list of tasks of this job, with nobody assigned yet.")
+        st.success(f"{ss[f'{k}_done']} task{'s' if ss[f'{k}_done'] != 1 else ''} created. They are in the list of tasks of this job, each at its station and with an operator where its department has people.")
         if st.button("Close", key=f"{k}_close", width="stretch", type="primary"):
             for key in (f"{k}_done", f"{k}_plan", f"{k}_err"):
                 ss.pop(key, None)
@@ -898,6 +906,9 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
         return
     if ss.get(f"{k}_err"):
         st.error(ss.pop(f"{k}_err"))
+    if ss.get(f"{k}_done_st") is not None:
+        n_set, n_ppl = ss.pop(f"{k}_done_st")
+        st.success(f"{n_set} task{'s' if n_set != 1 else ''} got a station and {n_ppl} got an operator." if n_set or n_ppl else "No task needed a station or an operator.")
     p = generate.plan(scope_id)
     ss[f"{k}_plan"] = p
     for b in p["blocked"]:
@@ -910,9 +921,14 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
 
         def line(d: dict) -> str:
             return ", ".join(f"{num.get(i, '?')} × {q}" for i, q in d.items())
-        rows = [{"#": t["key"] + 1, "Task": t["name"], "Step": t["step"], "Department": t["department"] or "none",
+        rows = [{"#": t["key"] + 1, "Task": t["name"], "Step": t["step"], "Department": t["department"] or "none", "Station": t["station"] or "any", "Operator": t["employee"] or "nobody",
                  "Makes": line(t["outputs"]), "Uses": line(t["inputs"]), "Waits for": ", ".join([f"#{w + 1}" for w in t["waits"]] + [util.task_code(a) for a in t["after"]])} for t in p["tasks"]]
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=min(38 + 35 * len(rows), 460))
+    if not p["tasks"] and (generate.tasks_without_station(scope_id) or generate.tasks_without_operator(scope_id)):
+        n_st, n_op = generate.tasks_without_station(scope_id), generate.tasks_without_operator(scope_id)
+        st.button(f"Choose the station of {n_st} and the operator of {n_op} open task{'s' if max(n_st, n_op) != 1 else ''} that have none", key=f"{k}_stations", width="stretch",
+                  on_click=_do_stations, args=(scope_id,), help="Gives each open task of this scope that has a step but no station the station that does the step, and each one with nobody "
+                  "assigned a person of its department: the only one, or of several a free one, or the one with the least work.")
     st.button(f"Create {len(p['tasks'])} task{'s' if len(p['tasks']) != 1 else ''}" if p["tasks"] else "Nothing to create", key=f"{k}_go", type="primary", width="stretch",
               icon=":material/auto_awesome:", disabled=bool(p["blocked"]) or not p["tasks"], on_click=_do_generate, args=(scope_id,))
     if st.button("Close", key=f"{k}_close2", width="stretch"):
