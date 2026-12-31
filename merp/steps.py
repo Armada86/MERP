@@ -125,12 +125,30 @@ def suggest(department_name: str | None) -> str | None:
     return None
 
 
+LETTER_RULE = "A step's letter is one or two letters, A to Z."
+
+
+def valid_letter(letter: str) -> bool:
+    """One or two capital letters A to Z (the same rule as the database)."""
+    return 1 <= len(letter) <= 2 and letter.isascii() and letter.isalpha() and letter.isupper()
+
+
+def code(letter: str) -> int:
+    """A number for a step letter (lists open a row by a number): 'A' is 65, 'AB' is 16706. decode() turns it back."""
+    return int.from_bytes(str(letter).encode(), "big")
+
+
+def decode(number) -> str:
+    n = int(number)
+    return n.to_bytes((n.bit_length() + 7) // 8, "big").decode()
+
+
 def rename(old: str, new: str) -> str:
     """Change the letter of a step. Everything that uses it follows (routes, tasks, labels, counts, cutting rules, station assignments).
     A label that is already printed keeps the old letter on paper. ValueError when the new letter is not one free letter A to Z."""
     old, new = str(old).strip().upper(), str(new).strip().upper()
-    if len(new) != 1 or not new.isalpha() or not new.isascii():
-        raise ValueError("A step is one letter, A to Z.")
+    if not valid_letter(new):
+        raise ValueError(LETTER_RULE)
     if new == old:
         return old
     with db.get_engine().begin() as conn:
@@ -160,8 +178,8 @@ def employee_departments() -> dict[int, list[int]]:
 
 
 def set_employee_departments(employee_id: int, department_ids: list[int], conn=None) -> list[int]:
-    """Say in which departments a person works (all of them, replacing the old list). A person taken out of a department is also taken off the steps of that
-    department's stations (Setups > Assignment). ValueError for an unknown person or department, or a switched-off department the person was not in already."""
+    """Say in which departments a person works (all of them, replacing the old list). ValueError for an unknown person or department, or a switched-off
+    department the person was not in already."""
     ids = sorted({int(x) for x in department_ids})
     if conn is None:
         with db.get_engine().begin() as c:
@@ -178,8 +196,6 @@ def set_employee_departments(employee_id: int, department_ids: list[int], conn=N
     conn.execute(text("DELETE FROM employee_departments WHERE employee_id = :e AND department_id <> ALL(:d)"), {"e": int(employee_id), "d": ids})
     for d in ids:
         conn.execute(text("INSERT INTO employee_departments (employee_id, department_id) VALUES (:e, :d) ON CONFLICT DO NOTHING"), {"e": int(employee_id), "d": d})
-    conn.execute(text("""DELETE FROM station_step_employees x USING station_departments sd
-                         WHERE x.employee_id = :e AND sd.station_id = x.station_id AND sd.department_id <> ALL(:d)"""), {"e": int(employee_id), "d": ids})
     if set(ids) != mine:
         audit.record("employee.departments", "account", int(employee_id), {"before": sorted(mine), "after": ids}, conn=conn)
     return ids
@@ -275,60 +291,11 @@ def set_station_steps(station_id: str, letters: list[str]) -> list[str]:
     return letters
 
 
-def station_step_employees() -> dict[tuple[str, str], list[int]]:
-    """{(station id, step letter): [employee ids]} of the people who do a step at a station (Setups > Assignment); only stations that are still in the plan."""
-    live = _plan_depts()
-    out: dict[tuple[str, str], list[int]] = {}
-    for r in db.df_fresh("SELECT station_id, step, employee_id FROM station_step_employees ORDER BY station_id, step, employee_id").itertuples(index=False):
-        if r.station_id in live:
-            out.setdefault((r.station_id, r.step), []).append(int(r.employee_id))
-    return out
-
-
-def step_crews() -> dict[tuple[int, str], list[int]]:
-    """{(department id, step letter): [employee ids]}: the people chosen for a step at the stations of a department (Setups > Assignment), all stations together."""
-    out: dict[tuple[int, str], set[int]] = {}
-    for r in db.df("""SELECT sd.department_id, x.step, x.employee_id FROM station_step_employees x
-                      JOIN station_departments sd ON sd.station_id = x.station_id""").itertuples(index=False):
-        out.setdefault((int(r.department_id), r.step), set()).add(int(r.employee_id))
-    return {k: sorted(v) for k, v in out.items()}
-
-
-def set_station_step_employees(station_id: str, step: str, employee_ids: list[int]) -> list[int]:
-    """Say who does a step at a station (all of them, replacing the old list). The step must be at the station, and each person must work in the station's
-    department and be active. ValueError otherwise (a person who is already on the list stays even if they were switched off since)."""
-    station_id, step = str(station_id), str(step).strip().upper()
-    ids = sorted({int(x) for x in employee_ids})
-    dept = _plan_depts().get(station_id)
-    if dept is None:
-        raise ValueError("This shape is not a station of a department (Setups > Assignment).")
-    with db.get_engine().begin() as conn:
-        if not conn.execute(text("SELECT 1 FROM station_steps WHERE station_id = :s AND step = :x FOR SHARE"), {"s": station_id, "x": step}).scalar():
-            raise ValueError(f"{step} is not a step of this station. Save the steps of the station first.")
-        mine = {r[0] for r in conn.execute(text("SELECT employee_id FROM station_step_employees WHERE station_id = :s AND step = :x"), {"s": station_id, "x": step})}
-        known = {r[0]: (r[1], r[2]) for r in conn.execute(text(
-            """SELECT e.id, e.active, EXISTS (SELECT 1 FROM employee_departments ed WHERE ed.employee_id = e.id AND ed.department_id = :d)
-               FROM employees e WHERE e.id = ANY(:i) ORDER BY e.id FOR SHARE"""), {"i": ids, "d": dept})}
-        for e in ids:
-            if e not in known:
-                raise ValueError("This person no longer exists.")
-            if not known[e][1]:
-                raise ValueError("A person must work in the department of the station. Add the department to the person in Setups > Employees first.")
-            if not known[e][0] and e not in mine:
-                raise ValueError("This person is switched off.")
-        conn.execute(text("DELETE FROM station_step_employees WHERE station_id = :s AND step = :x AND employee_id <> ALL(:i)"), {"s": station_id, "x": step, "i": ids})
-        for e in ids:
-            conn.execute(text("INSERT INTO station_step_employees (station_id, step, employee_id) VALUES (:s, :x, :e) ON CONFLICT DO NOTHING"), {"s": station_id, "x": step, "e": e})
-        if set(ids) != mine:
-            audit.record("station.employees", "station", None, {"station": station_id, "step": step, "before": sorted(mine), "after": ids}, conn=conn)
-    return ids
-
-
 def save_step(letter: str, name: str, active: bool = True) -> None:
     """Add a step (a new letter) or rename / switch off an existing one (to change its letter: rename)."""
     letter, name = str(letter).strip().upper(), " ".join(str(name).split())
-    if len(letter) != 1 or not letter.isalpha() or not letter.isascii():
-        raise ValueError("A step is one letter, A to Z.")
+    if not valid_letter(letter):
+        raise ValueError(LETTER_RULE)
     if not name:
         raise ValueError("Give the step a name.")
     with db.get_engine().begin() as conn:

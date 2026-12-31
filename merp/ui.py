@@ -266,6 +266,12 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
 .tri-meta { font-size: .78rem; color: var(--muted, #5b6770); margin-left: .5rem; }
 .tri-steps { font-size: .72rem; font-weight: 700; letter-spacing: .05em; color: var(--muted); text-transform: uppercase; }
 @media (max-width: 640px) { .tri-steps { display: none; } }
+@media (max-width: 640px) {      /* on a phone the step letters (one or two each) wrap into rows of seven so that none is cut short */
+  [class*="st-key-sname-"] [data-testid="stHorizontalBlock"]:has(button), [class*="st-key-tstep-"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; row-gap: .25rem !important; }
+  [class*="st-key-sname-"] [data-testid="stHorizontalBlock"]:has(button) > [data-testid="stColumn"], [class*="st-key-tstep-"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex: 0 0 calc(14.2857% - .25rem) !important; width: calc(14.2857% - .25rem) !important; }
+  [class*="st-key-sname-"] [data-testid="stHorizontalBlock"]:has(button) > [data-testid="stColumn"]:first-child, [class*="st-key-tstep-"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child { display: none !important; }
+}
 .itbl td.steps { white-space: nowrap; }
 .stp { display: inline-block; min-width: 1.6rem; text-align: center; margin-right: .25rem; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; font-weight: 700; font-size: .82rem; color: var(--muted); background: var(--sheet); }
 .stp i { font-style: normal; font-weight: 600; margin-left: .3rem; font-size: .72rem; }
@@ -848,7 +854,7 @@ def short_stock_message(short) -> str:
 
 def step_badge(letter, name: str | None = None) -> str:
     """The manufacturing step of a task as a small dark letter (nothing when the task has no step)."""
-    letter = str(letter or "").strip()[:1].upper()
+    letter = str(letter or "").strip()[:2].upper()
     return f'<span class="stepb" title="{e(name or letter)}">{e(letter)}</span>' if letter else ""
 
 

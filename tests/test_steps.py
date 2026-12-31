@@ -53,12 +53,12 @@ def test_a_route_cannot_repeat_a_step_or_use_an_unknown_or_switched_off_step():
     assert steps.set_route(x["p1"], ["M"]) == ["M"]
 
 
-def test_steps_can_be_added_and_renamed_but_a_letter_is_one_letter():
+def test_steps_can_be_added_and_renamed_but_a_letter_is_one_or_two_letters():
     steps.save_step("Q", "Quality check")
     assert steps.names()["Q"] == "Quality check"
     steps.save_step("q", "QC")
     assert steps.names()["Q"] == "QC"
-    for bad in ("", "AB", "1", "é"):
+    for bad in ("", "ABC", "1", "é", "A1", "A B", "É"):
         with pytest.raises(ValueError):
             steps.save_step(bad, "x")
     with pytest.raises(ValueError):
@@ -256,3 +256,48 @@ def test_an_item_with_no_route_has_nothing_in_process():
     items.record(x["cut"], x["p1"], "made", 5)
     r = items.stock_df().set_index("id").loc[x["p1"]]
     assert (int(r["in_process"]), int(r["made"]), r["progress"]) == (0, 5, "")
+
+
+# ---------------------------------------------------------------- a step's letter can be two letters
+def test_a_step_can_have_two_letters_in_a_route_on_a_task_and_on_the_label():
+    x = _plant()
+    steps.save_step("pb", "Powder bake")                                                    # (typed in lower case: it is the same step in capitals)
+    assert steps.names()["PB"] == "Powder bake" and "PB" in steps.steps_df()["letter"].tolist()
+    assert steps.set_route(x["p1"], ["L", "PB", "F"]) == ["L", "PB", "F"]
+    assert steps.toggle(x["p1"], "pb") == ["L", "F"] and steps.toggle(x["p1"], "PB") == ["L", "F", "PB"]
+    assert steps.route_text(steps.routes([x["p1"]])[x["p1"]]) == "L › F › PB"
+    db.run("UPDATE tasks SET step = 'PB' WHERE id = :t", t=x["cut"])
+    assert db.scalar("SELECT step FROM tasks WHERE id = :t", t=x["cut"]) == "PB"
+    html, _ = labels.label_html("SK000001", {"job_number": "J-1", "step": "pb", "step_name": "Powder bake", "parts": "P1 x1"})
+    assert "PB</b><small>Powder bake</small>" in html and 'style="font-size:2.5em"' in html          # both letters on the label, a little smaller
+    one, _ = labels.label_html("SK000001", {"job_number": "J-1", "step": "l", "step_name": "Laser", "parts": "P1 x1"})
+    assert "<b>L</b><small>Laser</small>" in one and 'style="font-size:2.5em"' not in one          # one letter is as before
+
+
+def test_a_letter_can_be_changed_to_two_letters_and_everything_follows_and_back_again():
+    x = _routed()
+    assert steps.rename("L", "LZ") == "LZ"
+    assert steps.routes([x["p1"]])[x["p1"]] == ["LZ", "M"]
+    assert db.scalar("SELECT step FROM tasks WHERE id = :t", t=x["cut"]) == "LZ"
+    assert steps.rename("LZ", "L") == "L" and steps.routes([x["p1"]])[x["p1"]] == ["L", "M"]
+    for bad in ("LZA", "L1", ""):
+        with pytest.raises(ValueError, match="one or two letters"):
+            steps.rename("L", bad)
+    steps.save_step("PB", "Powder bake")
+    with pytest.raises(ValueError, match="already a step"):
+        steps.rename("L", "pb")
+
+
+def test_the_database_itself_only_takes_one_or_two_capital_letters():
+    for ok in ("A", "ZZ"):
+        db.run("INSERT INTO process_steps (letter, name, sequence) VALUES (:l, 'x', 99)", l=ok)
+    for bad in ("ABC", "a", "A1", ""):
+        with pytest.raises(Exception):
+            db.run("INSERT INTO process_steps (letter, name, sequence) VALUES (:l, 'x', 99)", l=bad)
+
+
+def test_a_step_letter_turns_into_a_number_and_back_for_the_lists_that_open_a_row():
+    for letter in ("A", "L", "Z", "AB", "PB", "ZZ"):
+        assert steps.decode(steps.code(letter)) == letter
+    assert len({steps.code(x) for x in ("A", "B", "AB", "BA", "PB", "BP")}) == 6
+    assert steps.code("L") == ord("L")                                                       # (the old numbers still open the same page)

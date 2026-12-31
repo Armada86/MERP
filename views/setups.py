@@ -320,7 +320,7 @@ def steps_area():
     @st.dialog("Add a step")
     def add_dialog():
         with st.form("add_step"):
-            letter = st.text_input("Letter", max_chars=1, help="One letter, A to Z. You can change it later in the step's own page.")
+            letter = st.text_input("Letter", max_chars=2, help="One or two letters, A to Z (for example L or PB). You can change it later in the step's own page.")
             name = st.text_input("Name", placeholder="Quality check")
             if st.form_submit_button("Add step", type="primary"):
                 try:
@@ -330,22 +330,22 @@ def steps_area():
                 except ValueError as ex:
                     st.error(str(ex))
                 else:
-                    ui.open_item("su_step", ord(letter.strip().upper()))
+                    ui.open_item("su_step", steps_mod.code(letter.strip().upper()))
                     live.release()
                     st.rerun()
 
     step_id, mode = ui.master_detail(
-        "su_step", sdf.assign(state=sdf["active"].map(yes_no), dept_label=sdf["department"].fillna("none")), sdf["letter"].map(ord),                # (lists open a row by a number: the number of the letter)
+        "su_step", sdf.assign(state=sdf["active"].map(yes_no), dept_label=sdf["department"].fillna("none")), sdf["letter"].map(steps_mod.code),                # (lists open a row by a number: the number of the letter)
         [ui.Col("Letter", "letter", width=".5fr"), ui.Col("Name", "name", width="2fr"), ui.Col("Department", "dept_label", width="1.5fr"), ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add step", lambda: ui.show_dialog(add_dialog))},
         empty=("No steps yet", "Use Add step to create the first one."), back="All steps")
     if step_id is not None:
-        step_id = chr(int(step_id))
+        step_id = steps_mod.decode(step_id)
         row = sdf.set_index("letter").loc[step_id]
         ui.detail_header("su_step", f"{step_id} · {row['name']}")
         with st.form(f"edit_step_{step_id}"):
-            new_letter = st.text_input("Letter", step_id, max_chars=1,
-                                       help="One letter, A to Z, not used by another step. Everything that uses this step follows the new letter: the routes of parts, "
+            new_letter = st.text_input("Letter", step_id, max_chars=2,
+                                       help="One or two letters, A to Z, not used by another step. Everything that uses this step follows the new letter: the routes of parts, "
                                             "tasks, counts, cutting rules, labels in the list and the stations it is assigned to. A label already printed keeps the old letter on paper.")
             name = st.text_input("Name", row["name"])
             active = st.checkbox("Active", bool(row["active"]), help="A switched-off step cannot be added to a part's route or a task any more; what already has it keeps it.")
@@ -361,7 +361,7 @@ def steps_area():
                     steps_mod.save_step(letter, name, active)
                     steps_mod.set_department(letter, dep)
                     if letter != step_id:
-                        ui.open_item("su_step", ord(letter))
+                        ui.open_item("su_step", steps_mod.code(letter))
                     st.rerun()
                 except ValueError as ex:
                     st.error(str(ex))
@@ -392,9 +392,9 @@ def _asg_remove(dept_id: int, key: str, names: dict) -> None:
 def assignment_area():
     """Department -> its stations (shapes of the shop plan, chosen here) -> the steps done at each station."""
     st.caption("Open a department, add its stations (the shapes drawn in Setups > Stations), then choose the steps done at each station and save. "
-               "Under each saved step, choose the people who do it, from the people of the department (Setups > Employees). "
                "A step you put at a station becomes a step of that department, so the tasks of that step go there. "
-               "A step can be at several stations, but only of one department.")
+               "A step can be at several stations, but only of one department. "
+               "The people belong to the whole department (Setups > Employees): any of them can work at any station and on any step of it.")
     if ss.get("_asg_error"):
         st.error(ss.pop("_asg_error"))
     ss.pop("_asg_error", None)
@@ -407,9 +407,6 @@ def assignment_area():
         ui.empty_state("No departments yet", "Add departments first (Departments area).")
         return
     placed = steps_mod.station_steps()
-    who = steps_mod.station_step_employees()                      # {(station, step): [people]}
-    staff = db.df(f"SELECT e.id, e.full_name, e.active, {steps_mod.EMP_DEPT_IDS} AS dids FROM employees e WHERE e.shop_floor ORDER BY e.full_name")
-    person = dict(zip(staff["id"].astype(int), staff["full_name"]))
     links = shop_layout_ui.station_departments(fresh=True)
     free = shop_layout_ui.free_shapes()
     home = {r.letter: (int(r.department_id) if pd.notna(r.department_id) else None) for r in sdf.itertuples()}
@@ -425,9 +422,8 @@ def assignment_area():
         mine = {x for x, h in home.items() if h == int(dept.id)}
         with st.expander(f"{dept.name} · {len(stns)} station{'s' if len(stns) != 1 else ''}", icon=":material/apartment:", key=f"asg-exp-{dept.id}"):
             if stns:
-                team = [int(r.id) for r in staff.itertuples() if r.active and int(dept.id) in list(r.dids)]          # the people of this department
                 with st.form(f"asg_{dept.id}"):
-                    picks, crew = {}, {}
+                    picks = {}
                     for sid, nm in stns.items():
                         cur = placed.get(sid, [])
                         options = [x for x in sdf["letter"] if (x in active and where.get(x, int(dept.id)) == int(dept.id)) or x in cur]      # (a step at another department's station is not offered)
@@ -435,15 +431,6 @@ def assignment_area():
                             ss.pop(f"asg-{dept.id}-{sid}", None)               # (a step that moved to another department meanwhile: start from what is saved)
                         picks[sid] = st.multiselect(nm, options, default=cur, format_func=label, key=f"asg-{dept.id}-{sid}",
                                                     placeholder="No step yet", help="The steps that are done at this station.")
-                        for x in cur:                                   # the people of each saved step, chosen from the people of the department
-                            now = who.get((sid, x), [])
-                            ppl = team + [e for e in now if e not in team]
-                            k = f"asg-emp-{dept.id}-{sid}-{x}"
-                            if any(v not in ppl for v in ss.get(k, [])):
-                                ss.pop(k, None)                         # (somebody who left the department meanwhile: start from what is saved)
-                            crew[(sid, x)] = st.multiselect(f"People for {label(x)}", ppl, default=now, format_func=lambda i: person.get(i, f"#{i}"), key=k,
-                                                            placeholder="Nobody chosen yet",
-                                                            help="Chosen from the people of this department (Setups > Employees: a person can be in several departments).")
                     loose = sorted(mine - {x for xs in placed.values() for x in xs})
                     if loose:
                         st.caption("Steps of this department that are at no station yet: " + ", ".join(label(x) for x in loose) + ".")
@@ -454,10 +441,6 @@ def assignment_area():
                                 if sorted(letters) != sorted(placed.get(sid, [])):
                                     steps_mod.set_station_steps(sid, letters)
                                     saved += 1
-                                for x in letters:
-                                    if (sid, x) in crew and sorted(crew[(sid, x)]) != sorted(who.get((sid, x), [])):
-                                        steps_mod.set_station_step_employees(sid, x, crew[(sid, x)])
-                                        saved += 1
                             except ValueError as ex:
                                 errors.append(f"{stns[sid]}: {ex}")
                         if errors:

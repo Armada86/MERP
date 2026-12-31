@@ -1,5 +1,5 @@
-"""Employees: a person works in one or several departments (Setups > Employees), and each step at a station gets the people who do it, chosen from the people
-of that department (Setups > Assignment)."""
+"""Employees: a person works in one or several departments (Setups > Employees). People belong to the whole department: anybody of it can do any station or step
+of it, so Setups > Assignment has no people boxes and a task offers the people of its department."""
 import pytest
 
 from merp import db, steps
@@ -48,52 +48,6 @@ def test_unknown_people_and_departments_are_refused_and_a_switched_off_departmen
     assert steps.employee_departments() == {ann: [laser]}
 
 
-def test_people_are_chosen_for_a_step_at_a_station_from_the_people_of_its_department():
-    laser, weld = _setup()
-    ann, bob, cy = f.employee("ann", dept=laser), f.employee("bob", dept=[laser, weld]), f.employee("cy", dept=weld)
-    assert steps.set_station_step_employees("s1", "L", [bob, ann, ann]) == sorted([ann, bob])
-    steps.set_station_step_employees("s1", "J", [ann])
-    assert steps.station_step_employees() == {("s1", "L"): sorted([ann, bob]), ("s1", "J"): [ann]}
-    with pytest.raises(ValueError, match="work in the department"):
-        steps.set_station_step_employees("s1", "L", [cy])                                       # cy is only in Welding
-    with pytest.raises(ValueError, match="not a step of this station"):
-        steps.set_station_step_employees("s1", "W", [ann])
-    with pytest.raises(ValueError, match="not a station"):
-        steps.set_station_step_employees("zz", "L", [ann])
-    with pytest.raises(ValueError, match="no longer exists"):
-        steps.set_station_step_employees("s1", "L", [999999])
-    off = f.employee("off", dept=laser, active=False)
-    with pytest.raises(ValueError, match="switched off"):
-        steps.set_station_step_employees("s1", "L", [off])
-    assert steps.station_step_employees()[("s1", "L")] == sorted([ann, bob])                     # a refusal changes nothing
-    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'station.employees'") == 2
-
-
-def test_taking_a_person_out_of_a_department_takes_them_off_its_steps_and_the_other_departments_stay():
-    laser, weld = _setup()
-    bob = f.employee("bob", dept=[laser, weld])
-    steps.set_station_step_employees("s1", "L", [bob])
-    steps.set_station_step_employees("s2", "W", [bob])
-    steps.set_employee_departments(bob, [weld])                                                  # leaves Laser
-    assert steps.station_step_employees() == {("s2", "W"): [bob]}
-
-
-def test_a_step_taken_off_a_station_a_removed_station_a_changed_letter_and_a_deleted_person_take_their_rows_along():
-    laser, weld = _setup()
-    ann, bob = f.employee("ann", dept=laser), f.employee("bob", dept=laser)
-    steps.set_station_step_employees("s1", "L", [ann])
-    steps.set_station_step_employees("s1", "J", [bob])
-    steps.rename("L", "Y")
-    assert steps.station_step_employees() == {("s1", "Y"): [ann], ("s1", "J"): [bob]}
-    steps.set_station_steps("s1", ["Y"])                                                         # J taken off the station
-    assert steps.station_step_employees() == {("s1", "Y"): [ann]}
-    db.run("DELETE FROM employees WHERE id = :e", e=ann)
-    assert steps.station_step_employees() == {}
-    steps.set_station_step_employees("s1", "Y", [bob])
-    steps.remove_station("s1")
-    assert db.scalar("SELECT COUNT(*) FROM station_step_employees") == 0
-
-
 def test_the_migration_gives_everybody_the_department_they_had():
     laser, weld = _setup()
     a, b = f.employee("a", dept=None), f.employee("b", dept=None)
@@ -104,6 +58,12 @@ def test_the_migration_gives_everybody_the_department_they_had():
     with db.get_engine().begin() as conn:
         conn.exec_driver_sql((db.MIGRATIONS_DIR / "015_employee_departments.sql").read_text())    # safe to run again
     assert steps.employee_departments() == {a: [laser]} and b not in steps.employee_departments()
+    with db.get_engine().begin() as conn:                                                        # (migration 016 takes the per-step table away again; twice is fine)
+        conn.exec_driver_sql((db.MIGRATIONS_DIR / "016_two_letter_steps_people_by_department.sql").read_text())
+        conn.exec_driver_sql((db.MIGRATIONS_DIR / "016_two_letter_steps_people_by_department.sql").read_text())
+    assert db.scalar("SELECT to_regclass('station_step_employees')") is None
+    with pytest.raises(Exception):
+        db.run("INSERT INTO process_steps (letter, name, sequence) VALUES ('ABC', 'x', 99)")           # the letter rule is still there after running it twice
 
 
 def test_my_work_shows_the_queue_of_every_department_of_the_person():
@@ -154,20 +114,17 @@ def test_the_employees_page_in_setups_saves_several_departments():
     assert steps.employee_departments() == {ann: sorted([laser, weld])}
 
 
-def test_the_assignment_tab_offers_the_people_of_the_department_under_each_saved_step_and_saves_them():
+def test_the_assignment_tab_has_no_people_boxes_because_people_belong_to_the_whole_department():
     laser, weld = _setup()
-    ann, bob = f.employee("ann", dept=laser), f.employee("bob", dept=weld)
+    f.employee("ann", dept=laser), f.employee("bob", dept=weld)
     admin = f.employee("boss", "admin", dept=None, shop_floor=False)
     at = signed_in("views/setups.py", admin).run()
     at.segmented_control(key="setups_area").set_value("Assignment").run()
     assert not at.exception, [e.value for e in at.exception]
-    box = at.multiselect(key=f"asg-emp-{laser}-s1-L")
-    assert box.options == ["Ann"]                                                                # Bob works in Welding, so he is not offered under Laser
-    assert at.multiselect(key=f"asg-emp-{weld}-s2-W").options == ["Bob"]
-    box.set_value([ann])
-    next(b for b in at.button if b.label == "Save Laser").click().run()
-    assert not at.exception, [e.value for e in at.exception]
-    assert steps.station_step_employees() == {("s1", "L"): [ann]} and bob
+    assert not any(m.label.startswith("People for") for m in at.multiselect)                     # nothing to choose per step
+    assert {m.label for m in at.multiselect} >= {"LASER 1", "WELD 1"}                            # the steps of each station are still here
+    assert any("any of them can work at any station" in c.value for c in at.caption)               # and the page says so
+    assert db.scalar("SELECT to_regclass('station_step_employees')") is None                     # the per-step table is gone (migration 016)
 
 
 def test_the_other_pages_that_list_people_open_and_show_their_departments():
@@ -185,38 +142,37 @@ def test_the_other_pages_that_list_people_open_and_show_their_departments():
     assert steps.employee_departments() == {ann: sorted([laser, weld])}
 
 
-def test_a_task_offers_the_people_chosen_for_its_step_and_the_whole_department_while_nobody_is_chosen():
+def test_a_task_offers_the_people_of_its_department_whatever_its_station_or_step():
     laser, weld = _setup()
-    ann = f.employee("ann", "operator", dept=laser)
+    f.employee("ann", "operator", dept=laser)
     f.employee("bob", "operator", dept=laser)
     f.employee("cy", "operator", dept=weld)
+    f.employee("dee", "operator", dept=[laser, weld])
     job = f.job("J-1")
     on_l, on_j, no_step = f.task(job, laser, "Cut"), f.task(job, laser, "Jet"), f.task(job, laser, "Odd")
     db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=on_l)
     db.run("UPDATE tasks SET step = 'J' WHERE id = :t", t=on_j)
-    steps.set_station_step_employees("s1", "L", [ann])                                            # only Ann is chosen for laser; nobody for water jet
     admin = f.employee("boss", "admin", dept=None, shop_floor=False)
     at = signed_in("views/jobs.py", admin)
     at.session_state["job_forced"] = job
     at.run()
     assert not at.exception, [e.value for e in at.exception]
-    assert at.multiselect(key=f"asg_{on_l}").options == ["Ann (Laser)"]                           # chosen for L: Bob is not offered
-    assert at.multiselect(key=f"asg_{on_j}").options == ["Ann (Laser)", "Bob (Laser)"]            # nobody chosen for J yet: the department
-    assert at.multiselect(key=f"asg_{no_step}").options == ["Ann (Laser)", "Bob (Laser)"]         # no step: the department
+    everybody_of_laser = ["Ann (Laser)", "Bob (Laser)", "Dee (Laser, Welding)"]
+    for t in (on_l, on_j, no_step):                                                               # any step, or none: the same people of the department
+        assert at.multiselect(key=f"asg_{t}").options == everybody_of_laser
     at.toggle(key=f"anyd_{on_l}").set_value(True).run()
-    assert at.multiselect(key=f"asg_{on_l}").options == ["Ann (Laser)", "Bob (Laser)", "Cy (Welding)"]   # "Show everyone" still lists everybody
+    assert at.multiselect(key=f"asg_{on_l}").options == ["Ann (Laser)", "Bob (Laser)", "Cy (Welding)", "Dee (Laser, Welding)"]      # "Show everyone" still lists everybody
 
 
-def test_a_person_already_on_a_task_stays_in_its_list_even_when_not_chosen_for_the_step():
-    laser, _ = _setup()
-    ann, bob = f.employee("ann", "operator", dept=laser), f.employee("bob", "operator", dept=laser)
+def test_a_person_already_on_a_task_stays_in_its_list_even_when_no_longer_in_the_department():
+    laser, weld = _setup()
+    ann, bob = f.employee("ann", "operator", dept=laser), f.employee("bob", "operator", dept=weld)
     job = f.job("J-1")
     t = f.task(job, laser, "Cut", assignees=[bob])
-    db.run("UPDATE tasks SET step = 'L' WHERE id = :t", t=t)
-    steps.set_station_step_employees("s1", "L", [ann])
     admin = f.employee("boss", "admin", dept=None, shop_floor=False)
     at = signed_in("views/jobs.py", admin)
     at.session_state["job_forced"] = job
     at.run()
     assert not at.exception, [e.value for e in at.exception]
-    assert at.multiselect(key=f"asg_{t}").options == ["Ann (Laser)", "Bob (Laser)"]              # Bob was there before: he is kept, so saving does not drop him
+    assert at.multiselect(key=f"asg_{t}").options == ["Ann (Laser)", "Bob (Welding)"]            # Bob was there before: he is kept, so saving does not drop him
+    assert ann
