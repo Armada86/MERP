@@ -579,7 +579,7 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
         if next(slot).button("Paste a list", key=f"items-add-{where}{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
             ui.show_dialog(tree_dialog, sid, name)
         if next(slot).button("Read drawings", key=f"items-dw-{where}{sid}", icon=":material/picture_as_pdf:", width="stretch",
-                             help="Read the material, thickness and quantity of every part from the title blocks of the part drawings (PDF)."):
+                             help="Add the assembly and part drawings (PDF): the app builds the tree, the materials, the quantities and the steps from them."):
             ui.show_dialog(drawings_dialog, sid, name)
         if next(slot).button("Generate tasks", key=f"items-gen-{where}{sid}", icon=":material/auto_awesome:", width="stretch",
                              help="Make the tasks of the departments from this list: what each step has to make, in order."):
@@ -598,7 +598,8 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
         if not df.empty:                                       # the buttons are at the top of the list too (and again at the bottom, after a long list)
             buttons("top-")
         if df.empty and not ss.get(f"ia{sid}"):
-            st.caption("Nothing here yet. Start with the assemblies and how many of each this scope needs, then use the plus button on an assembly "
+            st.caption("Nothing here yet. The quickest start is Read drawings: add the assembly and part drawings (PDF) and the app builds the tree, the materials, "
+                       "the quantities and the steps. Or start by hand with the assemblies and how many of each this scope needs, then use the plus button on an assembly "
                        "to add its sub-assemblies and parts, and on a sub-assembly to add its parts. The totals are worked out for you.")
         if editing:
             _edit_tree(sid, df, links)
@@ -610,8 +611,12 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
             st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th>Steps</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
                     f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links, routes, prog, names)}</tbody></table></div>')
             st.html(_totals_html(df))
-        if df.empty:                                           # (a scope with nothing in it: Paste a list only)
-            if st.button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", width="content", help=paste_help):
+        if df.empty:                                           # (a scope with nothing in it: start from the drawings, or paste a list)
+            a, b, _ = st.columns([1.3, 1.3, 2.6])
+            if a.button("Read drawings", key=f"items-dw-empty{sid}", icon=":material/picture_as_pdf:", type="primary", width="stretch",
+                        help="Add the assembly and part drawings (PDF): the app builds the tree, the materials, the quantities and the steps from them."):
+                ui.show_dialog(drawings_dialog, sid, name)
+            if b.button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
                 ui.show_dialog(tree_dialog, sid, name)
         else:
             buttons("")
@@ -734,37 +739,53 @@ def _paster(sid: int) -> None:
 
 
 def _do_drawings(sid: int) -> None:
-    """Callback of the Apply button in Read drawings: the material and thickness of the sheets go on the parts (and missing parts are added when asked)."""
+    """Callback of the Apply button in Read drawings: the tree of the assembly drawings is built (when asked), the material and thickness of the sheets go on the
+    parts, the routes are set (and parts in no assembly are added when asked)."""
     ss = st.session_state
     k = f"dw{sid}"
+    plan = ss.get(f"{k}_plan") or {}
     try:
-        res = drawings.apply(sid, ss.get(f"{k}_rows", []), bool(ss.get(f"{k}_add")), bool(ss.get(f"{k}_route", True)))
+        res = drawings.apply(sid, ss.get(f"{k}_rows", []), bool(ss.get(f"{k}_add")), bool(ss.get(f"{k}_route", True)),
+                             plan.get("tree") if ss.get(f"{k}_tree", True) else None)
     except ValueError as ex:
         ss[f"{k}_err"] = str(ex)
         return
     ss[f"{k}_done"] = res
+    ss[f"topen{sid}"] = True                                  # (the list was open because it was empty: it stays open now that it has the tree)
     live.hold(600)                                            # the result is shown in the dialog
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
 @st.dialog("Read drawings", width="large")
 def drawings_dialog(scope_id: int, scope_name: str) -> None:
-    """Part drawings (PDF) in, material, thickness and quantity of every part out: a preview, then Apply."""
+    """The drawings (PDF) of a scope in, the tree, the material, thickness, quantity and steps of every item out: a preview, then Apply."""
     ss = st.session_state
     k = f"dw{scope_id}"
     done = ss.get(f"{k}_done")
     if done is not None:
-        bits = [f"material and thickness put on {done['set']} part{'s' if done['set'] != 1 else ''}"]
+        t = done["tree"]
+        bits = []
+        if sum(t.values()):
+            bits.append("the tree was built: " + ", ".join(x for x in (_plural(t["assembly"], "assembly", "assemblies") if t["assembly"] else "",
+                                                                      _plural(t["subassembly"], "sub-assembly", "sub-assemblies") if t["subassembly"] else "",
+                                                                      _plural(t["part"], "part", "parts") if t["part"] else "") if x))
+        bits.append(f"material and thickness put on {_plural(done['set'], 'part', 'parts')}")
         if done["added"]:
-            bits.append(f"{done['added']} part{'s' if done['added'] != 1 else ''} added")
+            bits.append(f"{_plural(done['added'], 'part', 'parts')} in no assembly added")
         if done["routes"]:
-            bits.append(f"a route (cutting, then rolling or press brake) set on {done['routes']}")
+            bits.append(f"a route (cutting, then rolling or press brake) set on {done['routes']} part{'s' if done['routes'] != 1 else ''}")
+        if done["asm_routes"]:
+            bits.append(f"fitting (N) set as the route of {_plural(done['asm_routes'], 'assembly or sub-assembly', 'assemblies and sub-assemblies')}")
         if done["route_locked"]:
             bits.append(f"{done['route_locked']} kept their route because pieces are already counted on it")
         if done["same"]:
             bits.append(f"{done['same']} already had them")
-        if done["skipped"] and not done["added"]:
+        if done["skipped"] and not done["added"] and not sum(t.values()):
             bits.append(f"{done['skipped']} not in this scope, left out")
-        st.success("Done: " + ", ".join(bits) + ".")
+        st.success("Done: " + ", ".join(bits) + ". Press Generate tasks to see the tasks.")
         if done.get("notes"):
             st.warning("These parts did not get a route:\n\n" + "\n".join(f"- {n}" for n in done["notes"]))
         if st.button("Close", key=f"{k}_close", width="stretch", type="primary"):
@@ -773,46 +794,86 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
             live.release()
             st.rerun()
         return
-    st.caption(f"Scope {scope_name}. Add the part drawings of this scope (PDF). The app reads the title block of every sheet: the drawing number is the part number, "
-               "and it takes the material, thickness, finish and quantity. Nothing is saved until you press Apply. A PDF that is a scan (a picture) has no text to read.")
+    st.caption(f"Scope {scope_name}. Add the drawings of this scope (PDF): the assembly drawings, the part drawings, or both at once. From the assembly drawings the app reads what every "
+               "assembly and sub-assembly is made of and how many; from the part drawings the material, thickness, finish, quantity and bends of every part. Nothing is saved until "
+               "you press Apply. A PDF that is a scan (a picture) has no text to read.")
     if ss.get(f"{k}_err"):
         st.error(ss.pop(f"{k}_err"))
-    files = st.file_uploader("Part drawings", type=["pdf"], accept_multiple_files=True, key=f"{k}_files", label_visibility="collapsed")
+    files = st.file_uploader("Drawings", type=["pdf"], accept_multiple_files=True, key=f"{k}_files", label_visibility="collapsed")
     cache = ss.setdefault(f"{k}_cache", {})
     rows: list[dict] = []
+    sheets: list[dict] = []
     for f in files or []:
         ck = (f.name, f.size)
         if ck not in cache:
             try:
-                cache[ck] = drawings.read_parts(f.getvalue())
+                got_parts, parts_notes = drawings.read_parts(f.getvalue())
+                got_sheets, sheet_notes = drawings.read_assemblies(f.getvalue())
+                cache[ck] = (got_parts, got_sheets, parts_notes + sheet_notes)
             except ValueError as ex:
-                cache[ck] = ([], [str(ex)])
-        got, notes = cache[ck]
-        rows += got
+                cache[ck] = ([], [], [str(ex)])
+        got_parts, got_sheets, notes = cache[ck]
+        rows += got_parts
+        sheets += got_sheets
         for n in notes:
             st.warning(f"{f.name}: {n}")
-        if not got and not notes:
-            st.info(f"{f.name}: no part sheets found. Only the sheets of the PARTS drawings have a material in their title block.")
-    ss[f"{k}_rows"] = rows
-    if not rows:
+        if got_parts or got_sheets:
+            st.caption(f"{f.name}: {_plural(len(got_parts), 'part sheet', 'part sheets')}, {_plural(sum(not x['cover'] for x in got_sheets), 'assembly sheet', 'assembly sheets')}"
+                       + (", a cover with the list of all parts" if any(x["cover"] for x in got_sheets) else "") + ".")
+        elif not notes:
+            st.info(f"{f.name}: nothing to read here. The part drawings have a material in their title block, the assembly drawings a bill of materials.")
+    plan = drawings.build_plan(rows, sheets)
+    ss[f"{k}_rows"], ss[f"{k}_plan"] = plan["rows"], plan
+    if not plan["rows"] and not plan["tree"]:
         return
-    add = st.checkbox("Also add the parts the drawings have and this scope does not", key=f"{k}_add",
-                      help="They are added as parts with the quantity on the drawing. Without this, those sheets are left out.")
-    route = st.checkbox("Also set the route from the bends: cutting, then rolling or press brake", value=True, key=f"{k}_route",
-                        help="The cutting step comes from the cutting rule of the material. A bend with a large inside radius (R 1\" or more, and at least 10 times the thickness) is rolling (C); "
-                             "a tight radius (R 1/8\", R 5/64\") is a press brake bend (K). A part that already has a route keeps it. Flat parts only get the cutting step.")
-    prev = drawings.preview(scope_id, rows, bool(add), bool(route))
+    use_tree = False
+    if plan["tree"]:
+        use_tree = st.checkbox("Build the tree from the assembly drawings", value=True, key=f"{k}_tree",
+                               help="Assemblies at the top with the quantity the notes ask for, what each is made of below it with the quantity in ONE of it. The totals of the parts are calculated.")
+        tp = drawings.tree_preview(scope_id, plan, bool(ss.get(f"{k}_route", True)))
+        counts = {lv: len({r["number"] for r in tp if r["level"] == lv}) for lv in ("assembly", "subassembly", "part")}
+        st.markdown(f"**The tree:** {_plural(counts['assembly'], 'assembly', 'assemblies')}, {_plural(counts['subassembly'], 'sub-assembly', 'sub-assemblies')}, "
+                    f"{_plural(counts['part'], 'part', 'parts')}.")
+        st.dataframe(pd.DataFrame([{"Item": "\u2003" * r["depth"] + ("\u21b3 " if r["depth"] else "") + r["number"], "Level": items.LEVEL_LABEL[r["level"]],
+                                    "In one parent": r["per_parent"] if r["per_parent"] is not None else "", "Needed in the scope": r["needed"], "Route": r["route"] or "–",
+                                    "": r["status"].capitalize()} for r in tp]), hide_index=True, width="stretch", height=min(38 + 35 * len(tp), 420))
+        for n in plan["notes"]:
+            st.warning(n)
+        if not plan["notes"]:
+            st.caption("The totals of the sheets and of the cover list agree.")
+    add = False
+    if plan["loose"]:
+        add = st.checkbox(f"Also add the parts that are in no assembly ({', '.join(plan['loose'][:8])}{'...' if len(plan['loose']) > 8 else ''}) as loose parts",
+                          key=f"{k}_add", help="They are added as parts at the top of the tree, with the quantity of the drawing. Left unticked, they stay out.")
+    elif not plan["tree"]:
+        add = st.checkbox("Also add the parts the drawings have and this scope does not", key=f"{k}_add",
+                          help="They are added as parts with the quantity on the drawing. Without this, those sheets are left out.")
+    route = st.checkbox("Also set the routes: cutting, then rolling or press brake for a part; fitting (N) for an assembly or sub-assembly", value=True, key=f"{k}_route",
+                        help="The cutting step comes from the cutting rule of the material (Setups > Materials). A bend with a large inside radius (R 1\" or more, and at least 10 times the thickness) "
+                             "is rolling (C); a tight radius (R 1/8\", R 5/64\") is a press brake bend (K). Flat parts only get the cutting step. An item that already has a route keeps it.")
+    prev = drawings.preview(scope_id, plan["rows"], bool(add), bool(route), plan["tree"] if use_tree else None)
     job = db.scalar("SELECT j.job_number FROM jobs j JOIN scopes s ON s.job_id = j.id WHERE s.id = :s", s=scope_id)
     other = sorted({r["job"] for r in prev if r["job"] and r["job"] != job})
     if other:
         st.warning(f"These drawings say job {', '.join(other)}, and this scope is in job {job}. Check that they are the right drawings.")
-    table = pd.DataFrame([{"Part": r["part_number"], "Material": r["material"], "Thickness": r["thickness"], "Finish": r["finish"], "On the drawing": r["qty"],
-                           "This scope needs": r["needs"], "Bends": r["bends_text"] or "none", "Route": " → ".join(r["route"]) if r["route"] else (r["route_note"] or "–"), "": ("Quantity differs. " if r["needs"] is not None and r["qty"] not in (None, r["needs"]) else "") + r["status"].capitalize()}
-                          for r in prev])
-    st.dataframe(table, hide_index=True, width="stretch", height=min(38 + 35 * len(table), 460))
-    todo = sum(r["status"] in ("will be set", "will be added") for r in prev)
-    st.button(f"Apply to {todo} part{'s' if todo != 1 else ''}" if todo else "Nothing to change", key=f"{k}_go", type="primary", width="stretch",
-              icon=":material/picture_as_pdf:", disabled=not todo, on_click=_do_drawings, args=(scope_id,))
+    if plan["rows"]:
+        st.markdown("**The parts**")
+        table = pd.DataFrame([{"Part": r["part_number"], "Material": r["material"] + (" (new: not in Setups yet)" if r["new_material"] and r["material"] else ""), "Thickness": r["thickness"],
+                               "Finish": r["finish"], "On the drawing": r["qty"], "This scope needs": r["needs"], "Bends": r["bends_text"] or "none",
+                               "Route": " \u2192 ".join(r["route"]) if r["route"] else (r["route_note"] or "\u2013"),
+                               "": ("Quantity differs. " if r["needs"] is not None and r["qty"] not in (None, r["needs"]) else "") + r["status"].capitalize()}
+                              for r in prev])
+        st.dataframe(table, hide_index=True, width="stretch", height=min(38 + 35 * len(table), 460))
+    if plan["hardware"] and use_tree:
+        shown = "; ".join(f"{h['qty']} \u00d7 {h['text']}" for h in plan["hardware"][:6])
+        st.caption(f"Hardware on the drawings, not made into items or tasks: {shown}{'...' if len(plan['hardware']) > 6 else ''}.")
+    tpv = drawings.tree_preview(scope_id, plan, bool(route)) if use_tree else []
+    todo = sum(r["status"] in ("will be set", "will be added") for r in prev) + sum(r["status"] == "will be added" for r in tpv)
+    asm_todo = sum(bool(r["new_route"]) for r in tpv)
+    label = (f"Apply: build the tree ({_plural(len({r['number'] for r in plan['tree_rows']}), 'item', 'items')}) and set the parts" if use_tree
+             else f"Apply to {_plural(todo, 'part', 'parts')}")
+    st.button(label if (todo or asm_todo) else "Nothing to change", key=f"{k}_go", type="primary", width="stretch",
+              icon=":material/picture_as_pdf:", disabled=not (todo or asm_todo), on_click=_do_drawings, args=(scope_id,))
     if st.button("Close", key=f"{k}_close2", width="stretch"):
         for key in [x for x in list(ss) if str(x).startswith(k + "_")]:
             ss.pop(key, None)

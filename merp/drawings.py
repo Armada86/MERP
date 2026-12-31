@@ -94,8 +94,8 @@ def parse_page(text: str) -> dict | None:
     return {"part_number": number, "material": material, "thickness": thickness, "finish": finish, "qty": qty, "job": job, "bends": parse_bends(text)}
 
 
-def read_parts(data: bytes) -> tuple[list[dict], list[str]]:
-    """Every part sheet of a PDF: ([parsed sheets, each with its page], [what could not be read]). Raises ValueError for a file that is not a readable PDF."""
+def _page_texts(data: bytes) -> list[str]:
+    """The text of every page of a PDF. Raises ValueError for a file that is not a readable PDF, is protected, or is too big."""
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
     if len(data) > MAX_BYTES:
@@ -106,29 +106,227 @@ def read_parts(data: bytes) -> tuple[list[dict], list[str]]:
             raise ValueError("This PDF is protected with a password.")
         if len(reader.pages) > MAX_PAGES:
             raise ValueError(f"This PDF has too many pages ({MAX_PAGES} at most).")
-        out, notes = [], []
-        for n, page in enumerate(reader.pages, 1):
-            info = parse_page(page.extract_text() or "")
-            if info is None:
-                continue
-            info["page"] = n
-            if info["part_number"] is None:
-                notes.append(f"Page {n}: it has a material but no single drawing number, so it was left out.")
-                continue
-            out.append(info)
-        return out, notes
+        return [page.extract_text() or "" for page in reader.pages]
     except (PyPdfError, KeyError, ValueError, OSError, RecursionError) as ex:
         if isinstance(ex, ValueError) and not isinstance(ex, PyPdfError):
             raise
         raise ValueError("This file could not be read as a PDF.") from ex
 
 
-# ---------------------------------------------------------------- putting what was read on the parts of a scope
-def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes: bool = True) -> list[dict]:
-    """What applying the sheets would do, row by row (nothing is written). Each row gets: status, item_id (None when the scope has no such part), needs (what the
-    scope needs of it), and the material and thickness in the spelling the lists already have (so 5052 ALUMINUM becomes the 5052 aluminum already there)."""
+def read_parts(data: bytes) -> tuple[list[dict], list[str]]:
+    """Every part sheet of a PDF: ([parsed sheets, each with its page], [what could not be read]). Raises ValueError for a file that is not a readable PDF."""
+    out, notes = [], []
+    for n, text_ in enumerate(_page_texts(data), 1):
+        info = parse_page(text_)
+        if info is None:
+            continue
+        info["page"] = n
+        if info["part_number"] is None:
+            notes.append(f"Page {n}: it has a material but no single drawing number, so it was left out.")
+            continue
+        out.append(info)
+    return out, notes
+
+
+# ---------------------------------------------------------------- the assembly drawings: what every assembly and sub-assembly is made of
+_REQUIRED = re.compile(r"\[(\d{1,5})\]\s+(SUB-?ASSEMBL(?:Y|IES)|ASSEMBL(?:Y|IES))\s+REQUIRED", re.I)           # THREE [3] SUBASSEMBLIES REQUIRED
+_BOM_ROW = re.compile(r"^([A-Z]{1,3}\d{3,4})\s+(.+?)\s+(\d{1,6})$")                                          # P001 316 STAINLESS STEEL PLATE 1/8" THICK 6
+_HW_ROW = re.compile(r"^(\d+/\d+\"?-\d+|#\d+-\d+|M\d{1,2}(?:\s*x\s*[\d.]+)?)\s+(.+?)\s+(\d{1,6})$", re.I)           # 1/4"-20 18-8 STAINLESS STEEL 3/4" BUTTON HEAD SCREW 90
+_SUB_WORD = re.compile(r"^SUB-?\s?ASSEMBLY$", re.I)
+
+
+def _prefix(number: str) -> str:
+    return re.match(r"[A-Za-z]+", number).group(0).upper()
+
+
+def parse_assembly_page(text_: str) -> dict | None:
+    """The bill of materials of one page, or None when the page has none (a part sheet). {number (the drawing number of an assembly sheet, None on a cover),
+    level ('assembly' | 'subassembly' | None), required (how many the notes say are needed, or None), rows [{number, kind ('part' | 'subassembly' | 'assembly'),
+    qty, material, thickness}], hardware [{text, qty}], job, cover}. The drawing number is the one number of the page that is not in its own bill of materials
+    and not of the kind of what it lists (an assembly sheet lists sub-assemblies: SA001, so its own number is A001)."""
+    lines = [ln.strip() for ln in text_.splitlines() if ln.strip()]
+    start = next((i for i, ln in enumerate(lines) if ln.upper().startswith("BILL OF MATERIALS")), None)
+    if start is None:
+        return None
+    rows, hardware, phase = [], [], "bom"
+    for ln in lines[start + 1:]:
+        if ln.upper().startswith("HARDWARE"):
+            phase = "hardware"
+            continue
+        if phase == "bom":
+            m = _BOM_ROW.match(ln)
+            if m is None:
+                if rows:
+                    phase = "between"                                        # (the rows are over: anything else on the page is the drawing)
+                continue
+            number, middle, qty = m.group(1), " ".join(m.group(2).split()), int(m.group(3))
+            if _SUB_WORD.match(middle):
+                rows.append({"number": number, "kind": "subassembly", "qty": qty, "material": None, "thickness": None})
+            elif middle.upper() == "ASSEMBLY":
+                rows.append({"number": number, "kind": "assembly", "qty": qty, "material": None, "thickness": None})
+            else:
+                mat = parse_material(middle) or (None, None)
+                rows.append({"number": number, "kind": "part", "qty": qty, "material": mat[0], "thickness": mat[1]})
+        elif phase == "hardware":
+            m = _HW_ROW.match(ln)
+            if m:
+                hardware.append({"text": " ".join(f"{m.group(1)} {m.group(2)}".split()), "qty": int(m.group(3))})
+            elif hardware:
+                break
+    req = next((_REQUIRED.search(ln) for ln in lines if _REQUIRED.search(ln)), None)
+    required = int(req.group(1)) if req else None
+    level = None if req is None else ("subassembly" if req.group(2).upper().startswith("SUB") else "assembly")
+    if level is None and any(r["kind"] != "part" for r in rows):
+        level = "assembly"
+    inside = {r["number"] for r in rows}
+    kinds = {_prefix(r["number"]) for r in rows}
+    mine = sorted({ln for ln in lines if _ID.fullmatch(ln) and ln not in inside})
+    if len(mine) > 1:                                                          # (a label of the drawing that is of the same kind as the rows is not the drawing's number)
+        mine = [x for x in mine if _prefix(x) not in kinds]
+    number = mine[0] if len(mine) == 1 else None
+    job = next((m.group(1) for ln in lines for m in [_JOB.search(ln)] if m), None)
+    return {"number": number, "level": level, "required": required, "rows": rows, "hardware": hardware, "job": job, "cover": number is None and required is None}
+
+
+def read_assemblies(data: bytes) -> tuple[list[dict], list[str]]:
+    """Every sheet with a bill of materials of a PDF: ([parse_assembly_page results with their page], [what could not be read]). A cover (the list of every
+    part with its total) comes back with cover True. Raises ValueError for a file that is not a readable PDF."""
+    out, notes = [], []
+    for n, text_ in enumerate(_page_texts(data), 1):
+        info = parse_assembly_page(text_)
+        if info is None or not info["rows"]:
+            continue
+        info["page"] = n
+        if info["number"] is None and not info["cover"]:
+            notes.append(f"Page {n}: it has a bill of materials but its drawing number could not be told, so it was left out.")
+            continue
+        out.append(info)
+    return out, notes
+
+
+def _tree_totals(nodes: list[dict]) -> tuple[list[int], dict[str, int]]:
+    """What each line of a tree needs in all (its quantity times the ones above it), and the total of every item (an item in several places adds up)."""
+    line, item = [0] * len(nodes), {}
+    for i, nd in enumerate(nodes):
+        line[i] = nd["qty"] if nd["parent"] is None else line[nd["parent"]] * nd["qty"]
+        item[nd["number"].lower()] = item.get(nd["number"].lower(), 0) + line[i]
+    return line, item
+
+
+def build_plan(part_rows: list[dict], sheets: list[dict]) -> dict:
+    """Everything the drawings of a scope say, put together. part_rows: read_parts results; sheets: read_assemblies results (of any number of files).
+    {rows: one per part number for preview/apply (the part's own sheet first, else its line in a bill of materials), tree: the lines to give items.add_tree
+    (assemblies at the top with the quantity the notes ask for, then what each is made of per ONE of it), tree_rows: the same for the screen, loose: part numbers on the
+    drawings that are in no assembly, hardware, notes: what to check (a total that does not add up, a sheet that is missing)}."""
+    from merp import items
+    notes: list[str] = []
+    by_number: dict[str, dict] = {}
+    for s in sheets:
+        if s["cover"] or not s["number"]:
+            continue
+        k = s["number"].lower()
+        if k in by_number:
+            notes.append(f"{s['number']} has two sheets (page {by_number[k]['page']} and page {s['page']}). The first one is used.")
+            continue
+        by_number[k] = s
+    cover: dict[str, int] = {}
+    for s in sheets:
+        if s["cover"]:
+            for r in s["rows"]:
+                if r["kind"] == "part":
+                    cover.setdefault(r["number"].lower(), r["qty"])
+    inside = {r["number"].lower() for s in by_number.values() for r in s["rows"]}
+    nodes: list[dict] = []
+
+    def add(number: str, level: str, qty: int, parent: int | None, depth: int, trail: frozenset) -> None:
+        idx = len(nodes)
+        nodes.append({"line": idx + 1, "depth": depth, "number": number, "qty": int(qty), "desc": "", "level": level, "parent": parent})
+        sheet = by_number.get(number.lower())
+        if sheet is None:
+            if level != "part":
+                up = nodes[parent]["number"] if parent is not None else "the top"
+                notes.append(f"{number} is listed in {up} but has no sheet of its own, so it is added with nothing inside.")
+            return
+        for r in sheet["rows"]:
+            if items.RANK[r["kind"]] >= items.RANK[level]:
+                notes.append(f"{r['number']} ({items.LEVEL_LABEL[r['kind']].lower()}) is listed on the sheet of {number} ({items.LEVEL_LABEL[level].lower()}) and was left out: a part goes into a sub-assembly or assembly, a sub-assembly into an assembly.")
+            elif r["number"].lower() in trail:
+                notes.append(f"{r['number']} is inside itself (on the sheet of {number}) and was left out.")
+            else:
+                add(r["number"], r["kind"], r["qty"], idx, depth + 1, trail | {r["number"].lower()})
+
+    for key in sorted(k for k in by_number if k not in inside):
+        s = by_number[key]
+        level = s["level"] or ("assembly" if any(r["kind"] != "part" for r in s["rows"]) else "subassembly")
+        if s["required"] is None:
+            notes.append(f"{s['number']}: the notes do not say how many are needed, so 1 was taken.")
+        add(s["number"], level, s["required"] or 1, None, 0, frozenset({key}))
+    if by_number and not nodes:
+        notes.append("Every assembly sheet is listed inside another one, so there is no top of the tree. Check the bills of materials.")
+    line, total = _tree_totals(nodes)
+    for key, s in sorted(by_number.items()):
+        if s["required"] is not None and key in total and total[key] != s["required"]:
+            notes.append(f"{s['number']}: its sheet says {s['required']} needed, the tree adds up to {total[key]}.")
+    for key, want in sorted(cover.items()):
+        if key in total and total[key] != want:
+            notes.append(f"{key.upper()}: the assembly sheets add up to {total[key]}, the cover list says {want}.")
+    rows = {r["part_number"].lower(): r for r in part_rows}
+    for s in sheets:
+        for r in s["rows"]:
+            if r["kind"] != "part":
+                continue
+            k = r["number"].lower()
+            mine = rows.get(k)
+            if mine is None:
+                rows[k] = {"part_number": r["number"], "material": r["material"] or "", "thickness": r["thickness"] or "", "finish": "", "qty": cover.get(k),
+                           "job": s["job"], "bends": [], "page": s["page"], "source": "assembly"}
+            elif mine.get("source") != "assembly" and r["material"] and (mine["material"].lower(), mine["thickness"].lower()) != (r["material"].lower(), (r["thickness"] or "").lower()):
+                msg = (f"{r['number']}: the bill of materials says {r['material']} {r['thickness']}, its own sheet says {mine['material']} {mine['thickness']}. The part's own sheet is used.")
+                if msg not in notes:
+                    notes.append(msg)
+    where = {n["number"].lower() for n in nodes}
+    hardware = [{"on": "cover" if s["cover"] else s["number"], **h} for s in sheets for h in s["hardware"] if s["cover"]] or \
+               [{"on": s["number"], **h} for s in sheets for h in s["hardware"]]
+    return {"rows": sorted(rows.values(), key=lambda r: r["part_number"]), "tree": nodes, "totals": total,
+            "tree_rows": [{"number": nd["number"], "level": nd["level"], "depth": nd["depth"], "per_parent": None if nd["parent"] is None else nd["qty"], "needed": line[i]}
+                          for i, nd in enumerate(nodes)],
+            "loose": sorted(r["part_number"] for r in rows.values() if r["part_number"].lower() not in where) if nodes else [],
+            "hardware": hardware, "notes": notes}
+
+
+def tree_preview(scope_id: int, plan: dict, set_routes: bool = True) -> list[dict]:
+    """The tree of a plan next to the scope: each line gets status ('will be added', 'already in this scope', or what is in the way) and the route it gets."""
     from merp import generate, items, steps
     have = {r.part_number.lower(): r for r in items.items_df([int(scope_id)]).itertuples()}
+    old = steps.routes([int(r.id) for r in have.values()])
+    active = set(steps.steps_df()["letter"])
+    out = []
+    for r in plan["tree_rows"]:
+        it = have.get(r["number"].lower())
+        row = dict(r)
+        if it is None:
+            row["status"] = "will be added"
+        elif it.level != r["level"]:
+            row["status"] = f"in the way: it is a {items.LEVEL_LABEL[it.level].lower()} in this scope"
+        else:
+            row["status"] = "already in this scope"
+        have_route = old.get(int(it.id), []) if it is not None else []
+        row["route"], row["new_route"] = "", False
+        if r["level"] != "part" and set_routes and generate.DEFAULT_ASSEMBLY_STEP in active:
+            row["route"] = " ".join(have_route) if have_route else generate.DEFAULT_ASSEMBLY_STEP
+            row["new_route"] = not have_route
+        out.append(row)
+    return out
+
+
+# ---------------------------------------------------------------- putting what was read on the parts of a scope
+def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes: bool = True, tree: list[dict] | None = None) -> list[dict]:
+    """What applying the sheets would do, row by row (nothing is written). Each row gets: status, item_id (None when the scope has no such part), needs (what the
+    scope needs of it; for a part the tree is going to add, what the tree calculates), and the material and thickness in the spelling the lists already have
+    (so 5052 ALUMINUM becomes the 5052 aluminum already there). tree: the lines (build_plan) that Apply is going to add first."""
+    from merp import generate, items, steps
+    have = {r.part_number.lower(): r for r in items.items_df([int(scope_id)]).itertuples()}
+    planned = _tree_totals(tree)[1] if tree else {}
     mats, thick = generate.options()
     pick_m = {generate._norm(x): x for x in mats}
     pick_t = {generate._norm(x, True): x for x in thick}
@@ -145,7 +343,8 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
         row["thickness"] = pick_t.get(generate._norm(r["thickness"], True), r["thickness"])
         it = have.get(r["part_number"].lower())
         row["item_id"] = int(it.id) if it is not None else None
-        row["needs"] = int(it.qty_needed) if it is not None else None
+        row["needs"] = int(it.qty_needed) if it is not None else planned.get(r["part_number"].lower())
+        row["new_material"] = generate._norm(r["material"]) not in pick_m
         # the route: the cutting step of the rule that fits, then rolling (C) and / or press brake (K) when the sheet shows bends (none: the cutting step only); a part that has a route keeps it
         row["route"], row["route_note"] = None, ""
         want = bend_steps(r.get("bends") or [], row["thickness"])
@@ -164,7 +363,7 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
         row["bends_text"] = ", ".join(f"{b['dir'].lower()} {b['angle']:g}\u00b0 R{b['radius']:.3g}" for b in (r.get("bends") or []))
         same = it is not None and (generate.util_nn(it.material) or "") == row["material"] and (generate.util_nn(it.thickness) or "") == row["thickness"]
         if it is None:
-            row["status"] = "will be added" if add_missing else "not in this scope"
+            row["status"] = "will be added" if (add_missing or r["part_number"].lower() in planned) else "not in this scope"
         elif same and row["route"] is None:
             row["status"] = "already set"
         else:
@@ -173,11 +372,22 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
     return out
 
 
-def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes: bool = True) -> dict:
+def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes: bool = True, tree: list[dict] | None = None) -> dict:
     """Put the material and thickness of the sheets on the parts of the scope (and add the parts that are not there, with the quantity of the drawing, when asked).
-    A part that has no route gets one from its bends (see preview). Returns {set, added, same, skipped, routes, route_locked, notes} (notes: every part that got no route, and why). ValueError when a rule of items.py refuses."""
-    from merp import items, steps
-    plan = preview(scope_id, rows, add_missing, set_routes)
+    A part that has no route gets one from its bends (see preview). tree (the lines of build_plan): the assemblies, sub-assemblies and parts of the assembly drawings
+    are added first, all or none, linked with the quantity in one of their parent; an assembly or sub-assembly of the tree that has no route gets N (fitting).
+    Returns {set, added, same, skipped, routes, route_locked, notes, tree {assembly, subassembly, part}, linked, asm_routes} (notes: every part that got no route,
+    and why). ValueError when a rule of items.py refuses."""
+    from merp import generate, items, steps
+    made = {"assembly": 0, "subassembly": 0, "part": 0}
+    linked = 0
+    if tree:
+        res = items.add_tree(scope_id, tree)
+        level_of = {nd["number"].lower(): nd["level"] for nd in tree}
+        for number in res["created"]:
+            made[level_of[number.lower()]] += 1
+        linked = res["linked"]
+    plan = preview(scope_id, rows, add_missing, set_routes, tree)
     added = 0
     if add_missing:
         new = [r for r in plan if r["item_id"] is None and r["qty"]]
@@ -202,5 +412,15 @@ def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes
             except ValueError as ex:                             # for example pieces are counted through its steps: the route stays as it is
                 locked += 1
                 notes.append(f"{r['part_number']}: its route stays as it is. {ex}")
+    asm_routes = 0
+    if tree and set_routes and generate.DEFAULT_ASSEMBLY_STEP in set(steps.steps_df()["letter"]):
+        mine = {nd["number"].lower() for nd in tree if nd["level"] != "part"}
+        df = items.items_df([int(scope_id)])
+        old = steps.routes([int(i) for i in df["id"]])
+        for r in df.itertuples():
+            if r.part_number.lower() in mine and not old.get(int(r.id)):
+                steps.set_route(int(r.id), [generate.DEFAULT_ASSEMBLY_STEP])
+                asm_routes += 1
     return {"set": n, "added": added, "same": sum(r["status"] == "already set" for r in plan),
-            "skipped": sum(r["item_id"] is None for r in plan), "routes": routed, "route_locked": locked, "notes": notes}
+            "skipped": sum(r["item_id"] is None for r in plan), "routes": routed, "route_locked": locked, "notes": notes,
+            "tree": made, "linked": linked, "asm_routes": asm_routes}

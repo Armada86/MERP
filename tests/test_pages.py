@@ -1181,3 +1181,18 @@ def test_a_part_gets_its_material_and_thickness_in_the_edit_dialog_and_in_the_st
     assert not at.exception, [e.value for e in at.exception]
     row = items.items_df([sc]).set_index("id").loc[p1]
     assert (row["material"], row["thickness"]) == ("Brass", '1/16"')
+
+
+def test_an_empty_scope_offers_read_drawings_first_and_paste_a_list_and_the_full_list_still_has_both(shop):
+    empty = services.add_scope(shop["job"], "2", "Nothing yet", "")                       # a scope with no parts and assemblies: where the drawings are the quickest start
+    at = signed_in("views/jobs.py", shop["admin"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    keys = {b.key for b in at.button}
+    assert f"items-dw-empty{empty}" in keys and f"items-add-{empty}" in keys
+    assert next(b for b in at.button if b.key == f"items-dw-empty{empty}").proto.type == "primary"
+    f.item(empty, "A-1", 1, level="assembly")                                              # once it has something, the usual row of buttons
+    at.run()
+    keys = {b.key for b in at.button}
+    assert f"items-dw-top-{empty}" in keys and f"items-dw-empty{empty}" not in keys
