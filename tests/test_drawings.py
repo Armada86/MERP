@@ -1,7 +1,7 @@
 """Reading the title blocks of part drawings (PDF) and putting the material and thickness on the parts of a scope."""
 import pytest
 
-from merp import db, drawings, generate, items, steps
+from merp import db, drawings, generate, items, services, steps
 from tests import factories as f
 
 
@@ -114,7 +114,8 @@ def test_parts_the_scope_does_not_have_are_added_only_when_asked_with_the_quanti
     rows, _ = drawings.read_parts(_pdf([_sheet("P001"), _sheet("P002", qty="TEN [10]")]))
     first = drawings.apply(sc, rows)
     assert (first["set"], first["added"], first["skipped"], first["routes"]) == (1, 0, 1, 0)
-    assert first["notes"] == ["P001: no cutting rule fits its material and thickness, so no route."]       # said, so nobody wonders why the Steps column is empty
+    assert first["notes"] == ['P001: no material in Setups has the substrate 316 Stainless Steel and the thickness 1/8" (length and width are not compared), '
+                              'and no cutting rule is typed for them, so no route.']                              # said, so nobody wonders why the Steps column is empty
     second = drawings.apply(sc, rows, add_missing=True)
     assert (second["set"], second["added"], second["same"], second["skipped"]) == (1, 1, 1, 0)
     got = items.items_df([sc]).set_index("part_number")
@@ -178,7 +179,7 @@ def test_a_part_with_bends_but_no_cutting_rule_gets_no_route_and_a_reason():
     f.item(sc, "P007", 6)
     rows, _ = drawings.read_parts(_pdf([_sheet("P007", '316 STAINLESS STEEL PLATE 1/8" THICK', bends=['UP 90° R 1/8"'])]))
     row = drawings.preview(sc, rows)[0]
-    assert row["route"] is None and "no cutting rule fits" in row["route_note"]
+    assert row["route"] is None and row["route_note"].startswith("needs press brake, but no material in Setups has the substrate")
 
 
 def test_a_bending_task_made_later_waits_for_the_cutting_task_that_already_exists():
@@ -343,3 +344,74 @@ def test_a_new_material_is_flagged_in_the_preview_and_the_tree_is_off_without_as
     assert drawings.preview(sc, other)[0]["new_material"] is True
     plan_only_parts = drawings.build_plan(plan["rows"], [])
     assert plan_only_parts["tree"] == [] and plan_only_parts["loose"] == []
+
+
+# ---------------------------------------------------------------- the drawing's material is the substrate of a sheet in Setups, its size the sheet's thickness
+def _sheet_material(name, substrate, thickness, unit="mm", length=2440, width=1220, step=None) -> int:
+    """A material of Setups > Materials: a sheet with a substrate and a thickness (length and width only to prove they are not looked at), and its cutting step."""
+    from sqlalchemy import text
+    with db.get_engine().begin() as conn:
+        t = conn.execute(text("SELECT id FROM material_types WHERE name = 'Raw material'")).scalar() or conn.execute(text("INSERT INTO material_types (name) VALUES ('Raw material') RETURNING id")).scalar()
+        c = conn.execute(text("SELECT id FROM material_categories WHERE type_id = :t AND name = 'Sheet'"), {"t": t}).scalar() or \
+            conn.execute(text("INSERT INTO material_categories (type_id, name) VALUES (:t, 'Sheet') RETURNING id"), {"t": t}).scalar()
+        sub = conn.execute(text("SELECT id FROM material_substrates WHERE category_id = :c AND lower(name) = lower(:n)"), {"c": c, "n": substrate}).scalar() or \
+            conn.execute(text("INSERT INTO material_substrates (category_id, name) VALUES (:c, :n) RETURNING id"), {"c": c, "n": substrate}).scalar()
+    mid = services.create_material(name, "sheet", 0, 0, t, c, sub, thickness, length, width, size_unit=unit)
+    if step:
+        generate.set_material_rule(name, step)
+    return mid
+
+
+def test_a_drawing_matches_the_sheet_with_its_substrate_and_thickness_whatever_its_length_and_width():
+    for letter in "LJ":
+        steps.set_department(letter, f.department("D" + letter))
+    _sheet_material("316SS 1/8 48x96", "316 Stainless Steel", 3.175, "mm", 2440, 1220, "L")
+    _sheet_material("316SS 1/8 60x120", "316 Stainless Steel", 0.125, "in", 120, 60, "L")            # the same sheet in inches, another size
+    _sheet_material("5052 3/4 sheet", "5052 Aluminum", 19.05, "mm", 3000, 1500, "J")
+    mats, rules = generate.sheet_materials(), generate.rules_df()
+    assert round(float(mats["inches"].iloc[0]), 4) == 0.125 and round(float(mats["inches"].iloc[2]), 4) == 0.75
+    assert [h["name"] for h in generate.setups_match("316 STAINLESS STEEL", '1/8"', mats)] == ["316SS 1/8 48x96", "316SS 1/8 60x120"]
+    assert generate.rule_step("316 Stainless Steel", '1/8"', rules, mats) == "L"
+    assert generate.rule_step("5052 aluminum", '3/4"', rules, mats) == "J" and generate.rule_step("5052 aluminum", ".75", rules, mats) == "J"
+    assert generate.setups_match("316 Stainless Steel", '1/4"', mats) == []                           # another thickness: another sheet
+    assert generate.setups_match("304 Stainless Steel", '1/8"', mats) == [] and generate.setups_match("316 Stainless Steel", None, mats) == []
+    assert generate.rule_step("316 Stainless Steel", '1/8"', rules) is None                            # (without the sheets, as before: the rules typed with a material only)
+
+
+def test_a_sheet_without_a_cutting_rule_is_named_in_the_reason_and_a_missing_sheet_says_so():
+    _sheet_material("316SS 1/8", "316 Stainless Steel", 3.175, step=None)
+    mats = generate.sheet_materials()
+    assert generate.rule_step("316 Stainless Steel", '1/8"', generate.rules_df(), mats) is None
+    assert generate.why_no_rule("316 Stainless Steel", '1/8"', mats) == "the material 316SS 1/8 in Setups has no cutting rule (choose its step in Setups > Materials)"
+    assert generate.why_no_rule("A36 Steel", '1/8"', mats).startswith('no material in Setups has the substrate A36 Steel and the thickness 1/8"')
+    assert generate.why_no_rule("A36 Steel", None, mats) == "the drawing gives no material or thickness"
+
+
+def test_a_substrate_with_fewer_words_matches_and_the_one_that_says_the_most_wins():
+    _sheet_material("Steel 1/8", "Steel", 3.175, step="J")
+    _sheet_material("Stainless 1/8", "Stainless steel", 3.175, step="L")
+    _sheet_material("Stainless 1/4", "Stainless steel", 6.35, step="J")
+    mats, rules = generate.sheet_materials(), generate.rules_df()
+    assert [h["name"] for h in generate.setups_match("316 Stainless Steel", '1/8"', mats)] == ["Stainless 1/8"]      # (Steel also fits, but says less)
+    assert generate.rule_step("316 Stainless Steel", '1/8"', rules, mats) == "L"
+    assert generate.rule_step("A36 Steel", '1/8"', rules, mats) == "J"
+    assert generate.setups_match("Stainless Steel 316", '1/8"', mats)[0]["name"] == "Stainless 1/8"                  # the order of the words does not matter
+    assert generate.setups_match("Stainless steel", '1/8"', mats)[0]["exact"] is True
+
+
+def test_reading_the_drawings_finds_the_cutting_rule_in_the_setups_materials_and_the_generator_makes_the_tasks():
+    for letter in "LJCKFWN":
+        steps.set_department(letter, f.department("D" + letter))
+    _sheet_material("316SS 1/8 48x96", "316 Stainless Steel", 3.175, "mm", 2440, 1220, "L")
+    _sheet_material("5052AL 3/4 60x120", "5052 Aluminum", 0.75, "in", 120, 60, "J")                      # no rule typed anywhere else
+    job, sc = _scope()
+    rows, _ = drawings.read_parts(_drawings_pdf())
+    sheets, _ = drawings.read_assemblies(_drawings_pdf())
+    plan = drawings.build_plan(rows, sheets)
+    prev = {r["part_number"]: r for r in drawings.preview(sc, plan["rows"], False, True, plan["tree"])}
+    assert prev["P001"]["setups"] == "316SS 1/8 48x96" and prev["P001"]["route"] == ["L"] and prev["P004"]["route"] == ["J"] and prev["P004"]["setups"] == "5052AL 3/4 60x120"
+    assert prev["P001"]["new_material"] is False
+    drawings.apply(sc, plan["rows"], False, True, plan["tree"])
+    assert {t["step"] for t in generate.plan(sc)["tasks"]} == {"L", "J", "N"}
+    other = [dict(plan["rows"][0], part_number="P099", material="Titanium", thickness='1/4"')]
+    assert drawings.preview(sc, other)[0]["new_material"] is True
