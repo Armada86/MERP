@@ -254,3 +254,48 @@ def test_deleting_items_is_one_audit_record_each_and_an_empty_list_does_nothing(
     assert items.delete_items([]) == []
     items.delete_items([x["a"]])
     assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'item.delete'") == 1
+
+
+# ---------------------------------------------------------------- an administrator can delete items together with their history
+def _counted_item():
+    """A loose part that a task makes and has counted a piece of: the task, a counted entry and a label link all hang on it."""
+    x = _frame()
+    free = f.item(x["scope"], "FREE", 5)
+    t = f.task(x["job"], x["dept"], "Cut", scope=x["scope"], inputs={}, outputs={free: 5})
+    f.start(t)
+    items.record(t, free, "made", 3)
+    return x, free, t
+
+
+def test_an_administrator_can_erase_the_counted_history_with_the_items_and_the_task_stays():
+    x, free, t = _counted_item()
+    boss = f.employee("boss", "admin", dept=None, shop_floor=False)
+    assert items.delete_blockers([free])                                                          # (refused as before without the history)
+    assert items.delete_blockers([free], erase_history=True) == []
+    assert items.history_summary([free]) == {"counts": 1, "task_lines": 1, "labels": 0}
+    assert items.delete_items([free], erase_history=True, by=boss) == ["FREE"]
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=free) == 0
+    assert db.scalar("SELECT COUNT(*) FROM item_movements WHERE item_id = :i", i=free) == 0
+    assert db.scalar("SELECT COUNT(*) FROM task_items WHERE item_id = :i", i=free) == 0
+    assert db.scalar("SELECT COUNT(*) FROM tasks WHERE id = :t", t=t) == 1                       # the task itself is not touched
+    assert items.violations() == []
+    rec = db.df_fresh("SELECT detail FROM audit_log WHERE action = 'item.delete' ORDER BY id DESC LIMIT 1").iloc[0]["detail"]
+    assert rec["part_number"] == "FREE" and rec["history_erased"] == {"counts": 1, "task_lines": 1}
+
+
+def test_only_an_administrator_can_erase_history_and_nothing_goes_when_somebody_else_tries():
+    x, free, t = _counted_item()
+    sue = f.employee("sue", "supervisor", dept=x["dept"])
+    for who in (sue, None):
+        with pytest.raises(ValueError, match="Only an administrator"):
+            items.delete_items([free], erase_history=True, by=who)
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=free) == 1
+    assert db.scalar("SELECT COUNT(*) FROM item_movements WHERE item_id = :i", i=free) == 1
+
+
+def test_erasing_history_does_not_let_an_item_go_while_the_recipe_of_another_item_needs_it():
+    x = _frame()
+    boss = f.employee("boss", "admin", dept=None, shop_floor=False)
+    with pytest.raises(ValueError, match="recipe of SA-01"):
+        items.delete_items([x["p1"]], erase_history=True, by=boss)                               # SA-01 is not being deleted and needs P001
+    assert items.delete_items([x["a"], x["sa"], x["p1"]], erase_history=True, by=boss) == ["A-1", "P001", "SA-01"]

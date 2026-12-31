@@ -446,6 +446,23 @@ def test_items_are_ticked_in_the_tree_and_the_delete_button_counts_them_and_says
     assert delete().label == "Delete ticked (3)"
 
 
+def test_a_supervisor_is_told_to_ask_an_administrator_and_an_administrator_is_asked_about_the_history(shop):
+    sc, sa = shop["scope"], shop["items"]["sa"]                                           # SA-1 is made by a task: not in any recipe, so only its history stops the delete
+    at = signed_in("views/jobs.py", shop["supervisor"])
+    at.session_state["job_forced"] = shop["job"]
+    at.run()
+    at.button(key=f"items-edit-tree-{sc}").click().run()
+    at.checkbox(key=f"dsel{sc}_0_{sa}").check().run()
+    next(b for b in at.button if b.key == f"ddel{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("An administrator can delete them together with their history." in e.value for e in at.error), [e.value for e in at.error]
+    at = _open_tree_editor(shop)                                                          # the administrator: no refusal, a question (the dialog) instead
+    at.checkbox(key=f"dsel{sc}_0_{sa}").check().run()
+    next(b for b in at.button if b.key == f"ddel{sc}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error and db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=sa) == 1      # nothing goes until the question is answered
+
+
 def test_the_delete_of_one_item_says_why_it_is_refused_and_does_not_crash(shop):
     sc, sa, p1 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"]
     db.run("INSERT INTO item_movements (item_id, task_id, kind, qty) VALUES (:i, :t, 'made', 1)", i=p1, t=shop["tasks"][0])    # (a piece of P-1 was counted)

@@ -303,15 +303,16 @@ def blocked_message(why: list[str]) -> str:
     return text_
 
 
-def delete_blockers(item_ids, conn=None) -> list[str]:
+def delete_blockers(item_ids, conn=None, erase_history: bool = False) -> list[str]:
     """Why these items cannot all be deleted together: one sentence for each item that is stuck, empty when they can all go. An item is stuck while an item
-    that is NOT being deleted needs it in its recipe, while a task makes or uses it, or when pieces of it have been counted (made, used or scrapped)."""
+    that is NOT being deleted needs it in its recipe, while a task makes or uses it, or when pieces of it have been counted (made, used or scrapped).
+    With erase_history (an administrator who accepts that the counts and the task lines of the items go with them) only the recipes of other items stop a delete."""
     ids = sorted({int(i) for i in item_ids})
     if not ids:
         return []
     if conn is None:
         with db.get_engine().connect() as c:
-            return delete_blockers(ids, c)
+            return delete_blockers(ids, c, erase_history)
     out = []
     for iid, number in conn.execute(text("SELECT id, part_number FROM scope_items WHERE id = ANY(:i) ORDER BY part_number"), {"i": ids}).all():
         where = []
@@ -319,36 +320,52 @@ def delete_blockers(item_ids, conn=None) -> list[str]:
                                                    "WHERE c.component_id = :x AND NOT (c.item_id = ANY(:i)) ORDER BY 1"), {"x": iid, "i": ids})]
         if recipes:
             where.append("the recipe of " + ", ".join(recipes))
-        tasks = conn.execute(text("SELECT t.sequence, t.name FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE ti.item_id = :x ORDER BY t.sequence"), {"x": iid}).all()
+        tasks = [] if erase_history else conn.execute(text("SELECT t.sequence, t.name FROM task_items ti JOIN tasks t ON t.id = ti.task_id WHERE ti.item_id = :x ORDER BY t.sequence"), {"x": iid}).all()
         if tasks:
             where.append("the tasks " + ", ".join(f"{int(t[0])}. {t[1]}" for t in tasks))
         why = ["it is still used in " + " and in ".join(where)] if where else []
-        if conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_movements WHERE item_id = :x)"), {"x": iid}).scalar():
+        if not erase_history and conn.execute(text("SELECT EXISTS (SELECT 1 FROM item_movements WHERE item_id = :x)"), {"x": iid}).scalar():
             why.append("pieces of it have been counted (made, used or scrapped)")
         if why:
             out.append(f"{number}: " + ", and ".join(why))
     return out
 
 
-def delete_items(item_ids) -> list[str]:
+def history_summary(item_ids) -> dict[str, int]:
+    """What deleting these items together with their history would erase: the counted entries (made, used, scrapped, through a step), the lines of the tasks that
+    make or use them and the links of printed labels to them (the labels themselves stay)."""
+    ids = sorted({int(i) for i in item_ids})
+    one = lambda sql: int(db.df_fresh(sql, i=ids).iloc[0, 0])                                          # noqa: E731
+    return {"counts": one("SELECT COUNT(*) FROM item_movements WHERE item_id = ANY(:i)"), "task_lines": one("SELECT COUNT(*) FROM task_items WHERE item_id = ANY(:i)"),
+            "labels": one("SELECT COUNT(DISTINCT skid_id) FROM skid_items WHERE item_id = ANY(:i)")} if ids else {"counts": 0, "task_lines": 0, "labels": 0}
+
+
+def delete_items(item_ids, erase_history: bool = False, by: int | None = None) -> list[str]:
     """Delete several items together, all or none (a recipe that uses an item goes with it when that item is deleted too; what was inside a deleted item
     and is not deleted stays, at the top of the tree, with the quantity it had). Returns the part numbers deleted. ValueError, naming each item that is
-    stuck, when any of them cannot go: nothing is deleted then."""
+    stuck, when any of them cannot go: nothing is deleted then. erase_history (administrators only, checked here) deletes the items although pieces of them have
+    been counted or tasks still make or use them: the counts, the task lines and the label links go with them (it is in the audit log), nothing is put back."""
     ids = sorted({int(i) for i in item_ids})
     if not ids:
         return []
+    if erase_history and (by is None or db.scalar("SELECT role FROM employees WHERE id = :b", b=int(by)) != "admin"):
+        raise ValueError("Only an administrator can erase the counted history of an item.")
     with db.get_engine().begin() as conn:
         scopes = sorted({r[0] for r in conn.execute(text("SELECT scope_id FROM scope_items WHERE id = ANY(:i)"), {"i": ids}) if r[0] is not None})
         for s in scopes:
             conn.execute(text("SELECT id FROM scopes WHERE id = :s FOR UPDATE"), {"s": s})      # (one writer at a time per scope, in the same order everywhere)
-        why = delete_blockers(ids, conn)
+        why = delete_blockers(ids, conn, erase_history)
         if why:
             raise ValueError(blocked_message(why))
+        erased = {}
+        if erase_history:
+            erased = {"counts": conn.execute(text("SELECT COUNT(*) FROM item_movements WHERE item_id = ANY(:i)"), {"i": ids}).scalar(),
+                      "task_lines": conn.execute(text("DELETE FROM task_items WHERE item_id = ANY(:i)"), {"i": ids}).rowcount}          # (the counts and label links go with the items)
         rows = conn.execute(text("DELETE FROM scope_items WHERE id = ANY(:i) RETURNING scope_id, part_number"), {"i": ids}).all()
         for s in scopes:
             _recalc(conn, s)
         for s, number in sorted(rows, key=lambda r: r[1]):
-            audit.record("item.delete", "scope", s, {"part_number": number, "deleted_together": len(rows)}, conn=conn)
+            audit.record("item.delete", "scope", s, {"part_number": number, "deleted_together": len(rows), **({"history_erased": erased} if erased else {})}, conn=conn)
     return sorted(number for _, number in rows)
 
 
