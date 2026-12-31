@@ -106,16 +106,32 @@ def stock_df(include_unmade: bool = False) -> pd.DataFrame:
                    FROM item_movements GROUP BY item_id) m ON m.item_id = i.id
         {"" if include_unmade else "WHERE COALESCE(m.made, 0) <> 0 OR COALESCE(m.used, 0) <> 0 OR COALESCE(m.scrap, 0) <> 0 OR COALESCE(m.thru, 0) <> 0"}
         ORDER BY m.last_at DESC NULLS LAST, j.job_number, lower(sc.number), {_LEVEL_ORDER}, lower(i.part_number)""")
-    d["in_process"], d["progress"] = 0, ""
-    moving = d[d["thru"] != 0]
-    if not moving.empty:
-        ids = [int(i) for i in moving["id"]]
+    moving = d["thru"] != 0
+    in_process, progress = [0] * len(d), [""] * len(d)
+    if moving.any():
+        ids = [int(i) for i in d.loc[moving, "id"]]
         route, done = steps.routes(ids), step_progress(ids)
-        for ix, i in zip(moving.index, ids):
+        at = {i: n for n, i in enumerate(int(x) for x in d["id"])}
+        for i in ids:
             r, c = route.get(i, []), done.get(i, {})
-            d.at[ix, "in_process"] = sum(max(0, c.get(r[k], 0) - c.get(r[k + 1], 0)) for k in range(len(r) - 1))      # counted at a step, not yet at the next one
-            d.at[ix, "progress"] = " · ".join(f"{k} {c[k]}" for k in r if c.get(k))
+            n = at[i]
+            in_process[n] = sum(max(0, c.get(r[k], 0) - c.get(r[k + 1], 0)) for k in range(len(r) - 1))      # counted at a step, not yet at the next one
+            progress[n] = " · ".join(f"{k} {c[k]}" for k in r if c.get(k))
+    d["in_process"], d["progress"] = in_process, progress      # (assigned once: one cell at a time is slow on a list of tens of thousands)
     return d
+
+
+def level_counts() -> dict[str, int]:
+    """How many items of each level somebody has counted: the numbers on the Parts, Sub-assemblies and Assemblies tabs of Materials, read without building the
+    list itself (stock_df reads every item of every scope; the tabs need only these three numbers until one is opened)."""
+    d = db.df("""
+        SELECT i.level, COUNT(*) AS n FROM scope_items i
+        JOIN (SELECT item_id FROM item_movements GROUP BY item_id
+              HAVING COALESCE(SUM(qty) FILTER (WHERE kind = 'made'), 0) <> 0 OR COALESCE(SUM(qty) FILTER (WHERE kind = 'used'), 0) <> 0
+                  OR COALESCE(SUM(qty) FILTER (WHERE kind = 'scrap'), 0) <> 0 OR COALESCE(SUM(qty) FILTER (WHERE kind = 'step'), 0) <> 0) m ON m.item_id = i.id
+        GROUP BY i.level""")
+    c = dict(zip(d["level"], d["n"]))
+    return {lv: int(c.get(lv, 0)) for lv in LEVELS}
 
 
 def made_by(item_id: int) -> pd.DataFrame:

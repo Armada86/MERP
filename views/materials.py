@@ -15,9 +15,9 @@ ss = st.session_state
 ss.setdefault("mat_kind", "raw")
 if ss.get("mat_forced") is not None or ss.get("mat_mode") is not None:
     ss["mat_kind"] = "raw"                                            # a material was opened (from the overview or a notification)
-made = items.stock_df(include_unmade=bool(ss.get("mitem_all_v")))
+# The list of what was made (every item of every scope, with its counts) is read only when one of its tabs is open; the tabs' numbers are three small counts.
 if all(ss.get(k) is None for k in ("mat_forced", "mat_mode", "mitem_forced", "mitem_mode", "mlabel_forced", "mlabel_mode")):
-    n = stock_ui.level_counts(made) | {"labels": label_book.count()}
+    n = items.level_counts() | {"labels": label_book.count()}
     st.segmented_control("Kind", list(stock_ui.KINDS), default=ss["mat_kind"], key="mat_kind_w", label_visibility="collapsed",
                          format_func=lambda k: stock_ui.KINDS[k] + ("" if k == "raw" else f" ({n[k]})"),
                          on_change=lambda: ss.update(mat_kind=ss.get("mat_kind_w") or ss["mat_kind"]))
@@ -25,7 +25,7 @@ if ss["mat_kind"] == "labels":
     label_book.view()
     st.stop()
 if ss["mat_kind"] != "raw":
-    stock_ui.view(ss["mat_kind"], made)
+    stock_ui.view(ss["mat_kind"], items.stock_df(include_unmade=bool(ss.get("mitem_all_v"))))
     st.stop()
 
 mats = db.df("""

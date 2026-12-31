@@ -1196,3 +1196,67 @@ def test_an_empty_scope_offers_read_drawings_first_and_paste_a_list_and_the_full
     at.run()
     keys = {b.key for b in at.button}
     assert f"items-dw-top-{empty}" in keys and f"items-dw-empty{empty}" not in keys
+
+
+# ----------------------------------------------------------------------------------------------- speed: only what is on screen is built
+def test_the_materials_tab_numbers_come_from_a_small_query_and_match_the_made_list(shop):
+    """The tabs of Materials show how many items of each level were counted. That is now a small count; it must equal what the full list would say."""
+    p1, p2, sa = shop["items"]["p1"], shop["items"]["p2"], shop["items"]["sa"]
+    db.run("INSERT INTO item_movements (item_id, kind, qty) VALUES (:i, 'scrap', 2)", i=p2)              # only scrap: still counted
+    db.run("INSERT INTO item_movements (item_id, kind, qty) VALUES (:i, 'step', 3)", i=sa)               # only between steps: still counted
+    db.run("INSERT INTO item_movements (item_id, kind, qty) VALUES (:i, 'made', 4), (:i, 'made', -4)", i=shop["items"]["p1"])      # nets to zero: not counted
+    other = f.item(shop["scope"], "P-3", 5)                                                              # never counted
+    assert other and p1
+    from merp import stock_ui
+    assert items.level_counts() == stock_ui.level_counts(items.stock_df())
+    assert items.level_counts() == {"part": 1, "subassembly": 1, "assembly": 0}
+
+
+def test_the_materials_page_does_not_read_the_made_list_while_the_raw_tab_is_open(shop, monkeypatch):
+    calls = []
+    real = items.stock_df
+    monkeypatch.setattr(items, "stock_df", lambda *a, **k: calls.append(1) or real(*a, **k))
+    at = signed_in("views/materials.py", shop["admin"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert calls == []
+    at.session_state["mat_kind"] = "part"
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert calls                       # the Parts tab does need it
+
+
+def test_a_long_department_queue_shows_the_first_tasks_and_a_button_for_more(shop):
+    dept = db.scalar("SELECT department_id FROM employee_departments WHERE employee_id = :i", i=shop["operator"])
+    for n in range(45):
+        f.task(shop["job"], dept, f"Queue task {n:02d}")
+    at = signed_in("views/my_tasks.py", shop["operator"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    claim = [b for b in at.button if b.key and b.key.startswith("claim_")]
+    assert len(claim) == 20                                                       # the first 20 of the 45, not all of them
+    html = lambda: [e.proto.body for e in at.get("html")]                          # noqa: E731
+    assert any("Showing 20 of 45" in h for h in html())
+    assert any("Department queue (45)" in h for h in html())                      # the heading still says how many there are
+    more = next(b for b in at.button if b.key == "mw_queue_more")
+    more.click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert len([b for b in at.button if b.key and b.key.startswith("claim_")]) == 40
+    next(b for b in at.button if b.key == "mw_queue_more").click().run()
+    assert len([b for b in at.button if b.key and b.key.startswith("claim_")]) == 45
+    assert not any(b.key == "mw_queue_more" for b in at.button)                   # nothing left to show
+
+
+def test_a_list_builds_the_cells_of_the_rows_on_screen_only():
+    script = """
+import pandas as pd
+import streamlit as st
+from merp import ui
+
+built = []
+col = ui.Col("Name", kind="html", fmt=lambda r: built.append(r["name"]) or r["name"])
+df = pd.DataFrame({"id": range(200), "name": [f"row {n}" for n in range(200)]})
+ui.item_list("t", df, df["id"], [col], ("none", "none"))
+st.session_state["built"] = len(built)
+"""
+    at = AppTest.from_string(script, default_timeout=TIMEOUT).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["built"] == 30                                        # one page of rows, not the 200

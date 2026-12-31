@@ -89,3 +89,19 @@ def test_migration_005_deletes_job_titles_and_numbers_the_scopes_that_already_ex
     assert db.scalar("SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'jobs' AND column_name = 'title'") == 0
     got = [(int(r.job_id), r.number, r.title) for r in db.df_fresh("SELECT job_id, number, title FROM scopes ORDER BY job_id, sequence").itertuples()]
     assert got == [(j1, "1", "First made"), (j1, "2", "Second made"), (j2, "1", "Other job")]        # numbered in the order they were made, per job
+
+
+# Columns that point at another table and are left without an index on purpose: who did it (read one row at a time, never searched by) and tiny reference tables.
+NOT_INDEXED = {c for c in ("created_by", "received_by", "voided_by", "completed_by", "added_by", "updated_by")} | {
+    "raw_materials.type_id", "raw_materials.category_id", "raw_materials.substrate_id", "process_steps.department_id", "employees.department_id",
+    "step_rules.step", "skids.step", "item_movements.step"}
+
+
+def test_every_column_that_points_at_another_table_has_an_index_unless_it_is_left_out_on_purpose(clean):
+    with clean.connect() as c:
+        rows = c.exec_driver_sql("""
+            SELECT con.conrelid::regclass::text, a.attname FROM pg_constraint con
+            JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
+            WHERE con.contype = 'f' AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = con.conrelid AND i.indkey[0] = con.conkey[1])""").fetchall()
+    missing = sorted(f"{t}.{col}" for t, col in rows if col not in NOT_INDEXED and f"{t}.{col}" not in NOT_INDEXED)
+    assert not missing, "add an index (a new numbered migration) or list it in NOT_INDEXED with the reason: " + ", ".join(missing)
