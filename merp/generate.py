@@ -10,7 +10,7 @@ import re
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db, items, services, steps
+from merp import audit, db, items, services, shop_layout_ui, steps
 
 LEVEL_PLURAL = {"part": "parts", "subassembly": "sub-assemblies", "assembly": "assemblies"}
 
@@ -224,6 +224,110 @@ def rule_step(material: str | None, thickness: str | None, rules: pd.DataFrame, 
     return best[1] if best else None
 
 
+# ---------------------------------------------------------------- the station of a task
+def station_loads() -> dict[str, tuple[int, float]]:
+    """{station id: (open tasks, their estimated hours)} for the stations that have tasks not completed yet. A task with no station (any station) counts nowhere."""
+    d = db.df_fresh("SELECT station_id, COUNT(*) AS n, COALESCE(SUM(estimated_hours), 0) AS h FROM tasks WHERE status <> 'completed' AND station_id IS NOT NULL GROUP BY station_id")
+    return {r.station_id: (int(r.n), float(r.h)) for r in d.itertuples()}
+
+
+def station_candidates(step: str | None, dept_id) -> list[str]:
+    """The stations (shapes of the plan) where a task of this step of this department can be done: the stations the step is assigned to (Setups > Assignment) that
+    belong to the department, in the order of the plan. Empty when the step is at no station (the task then stays on any station)."""
+    if not step or dept_id is None:
+        return []
+    mine = set(steps.station_ids(step))
+    return [sid for sid in shop_layout_ui.stations(int(dept_id)) if sid in mine]
+
+
+def pick_station(candidates: list[str], load: dict[str, tuple[int, float]]) -> str | None:
+    """The only station when there is one; of several, a free one (no open task), otherwise the one with the least work: the fewest open tasks, then the fewest
+    estimated hours, then the first in the plan. Counts the pick in load, so the next task goes to another station."""
+    return _least_busy(candidates, load)
+
+
+def _least_busy(candidates: list, load: dict) -> object | None:
+    """The candidate with no open task, else the fewest open tasks, then the fewest estimated hours, then the first listed; None without candidates. The pick is added
+    to load (one more open task) so the next call goes to another candidate."""
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda s: (load.get(s, (0, 0.0))[0], load.get(s, (0, 0.0))[1]))      # (min keeps the first of equals)
+    n, h = load.get(best, (0, 0.0))
+    load[best] = (n + 1, h)
+    return best
+
+
+# ---------------------------------------------------------------- the operator of a task
+def operator_loads() -> dict[int, tuple[int, float]]:
+    """{employee id: (open tasks, their estimated hours)}: the tasks a person is assigned to that are not completed."""
+    d = db.df_fresh("SELECT ta.employee_id, COUNT(*) AS n, COALESCE(SUM(t.estimated_hours), 0) AS h FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id "
+                    "WHERE t.status <> 'completed' GROUP BY ta.employee_id")
+    return {int(r.employee_id): (int(r.n), float(r.h)) for r in d.itertuples()}
+
+
+def department_operators(dept_id) -> list[int]:
+    """The people a task of this department can go to: active shop-floor people who work in the department (Setups > Employees), by name."""
+    if dept_id is None:
+        return []
+    d = db.df_fresh("SELECT e.id FROM employees e JOIN employee_departments ed ON ed.employee_id = e.id WHERE e.active AND e.shop_floor AND ed.department_id = :d ORDER BY e.full_name, e.id",
+                    d=int(dept_id))
+    return [int(x) for x in d["id"]]
+
+
+def pick_operator(candidates: list[int], load: dict[int, tuple[int, float]]) -> int | None:
+    """The person of the department with no open task; when all are busy, the one with the fewest open tasks, then the fewest estimated hours (the one who comes free
+    first). Counts the pick in load."""
+    return _least_busy(candidates, load)
+
+
+def assign_operators(scope_id: int) -> int:
+    """Give each open task of the scope that has a department but nobody assigned an operator by the same rule. Returns how many tasks got one."""
+    with db.get_engine().begin() as conn:
+        conn.execute(text("SELECT 1 FROM scopes WHERE id = :s FOR UPDATE"), {"s": int(scope_id)})
+        rows = conn.execute(text("SELECT t.id, t.department_id FROM tasks t WHERE t.scope_id = :s AND t.status <> 'completed' AND t.department_id IS NOT NULL "
+                                 "AND NOT EXISTS (SELECT 1 FROM task_assignments ta WHERE ta.task_id = t.id) ORDER BY t.id"), {"s": int(scope_id)}).fetchall()
+        load, done = operator_loads(), []
+        for tid, dep in rows:
+            eid = pick_operator(department_operators(dep), load)
+            if eid is not None:
+                conn.execute(text("INSERT INTO task_assignments VALUES (:t, :e) ON CONFLICT DO NOTHING"), {"t": tid, "e": eid})
+                done.append((tid, eid))
+        if done:
+            audit.record("tasks.operators", "scope", int(scope_id), {"tasks": [t for t, _ in done]}, conn=conn)
+        return len(done)
+
+
+def tasks_without_operator(scope_id: int) -> int:
+    """How many open tasks of the scope have nobody assigned while their department has people (what assign_operators would give one to)."""
+    d = db.df_fresh("SELECT t.department_id FROM tasks t WHERE t.scope_id = :s AND t.status <> 'completed' AND t.department_id IS NOT NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM task_assignments ta WHERE ta.task_id = t.id)", s=int(scope_id))
+    return sum(bool(department_operators(x)) for x in d["department_id"])
+
+
+def assign_stations(scope_id: int) -> int:
+    """Give the open tasks of the scope that have a step but no station the station they would have been given: the only one that does the step, or of several the free
+    one or the one with the least work. Returns how many tasks got a station. Tasks that are completed, have no step, or whose step is at no station are left."""
+    with db.get_engine().begin() as conn:
+        conn.execute(text("SELECT 1 FROM scopes WHERE id = :s FOR UPDATE"), {"s": int(scope_id)})
+        rows = conn.execute(text("SELECT id, step, department_id FROM tasks WHERE scope_id = :s AND status <> 'completed' AND step IS NOT NULL AND station_id IS NULL ORDER BY id"),
+                            {"s": int(scope_id)}).fetchall()
+        load, done = station_loads(), []
+        for tid, step, dep in rows:
+            sid = pick_station(station_candidates(step, dep), load)
+            if sid is not None:
+                conn.execute(text("UPDATE tasks SET station_id = :st WHERE id = :t AND station_id IS NULL"), {"st": sid, "t": tid})
+                done.append((tid, sid))
+        if done:
+            audit.record("tasks.stations", "scope", int(scope_id), {"tasks": [t for t, _ in done]}, conn=conn)
+        return len(done)
+
+
+def tasks_without_station(scope_id: int) -> int:
+    """How many open tasks of the scope have a step that is done at a station but no station yet (what assign_stations would give one to)."""
+    d = db.df_fresh("SELECT step, department_id FROM tasks WHERE scope_id = :s AND status <> 'completed' AND step IS NOT NULL AND station_id IS NULL", s=int(scope_id))
+    return sum(bool(station_candidates(r.step, r.department_id)) for r in d.itertuples())
+
+
 # ---------------------------------------------------------------- the plan
 def plan(scope_id: int) -> dict:
     """What generating the tasks of this scope would do, without doing it.
@@ -302,6 +406,8 @@ def plan(scope_id: int) -> dict:
     order = sorted(groups.values(), key=lambda g: (items.RANK[g["level"]], len(g["key"][2]), sdf.index.get_loc(g["step"]) if g["step"] in sdf.index else 99, g["material"]))
     index = {g["key"]: n for n, g in enumerate(order)}
     missing = set()
+    load, people = station_loads(), operator_loads()                 # (the tasks made here count too, so the next one goes to another station or person)
+    names_of = {}
     for n, g in enumerate(order):
         st_ = sdf.loc[g["step"]] if g["step"] in sdf.index else None
         dep_id = int(st_["department_id"]) if st_ is not None and pd.notna(st_["department_id"]) else None
@@ -309,7 +415,12 @@ def plan(scope_id: int) -> dict:
             missing.add(g["step"])
         what = LEVEL_PLURAL[g["level"]]
         title = f"{names.get(g['step'], g['step'])} · {g['material']}" if g["material"] else f"{names.get(g['step'], g['step'])} · {what}"
-        out["tasks"].append({"key": n, "step": g["step"], "name": title, "department_id": dep_id,
+        sid = pick_station(station_candidates(g["step"], dep_id), load)
+        eid = pick_operator(department_operators(dep_id), people)
+        if eid is not None and eid not in names_of:
+            names_of[eid] = db.scalar("SELECT full_name FROM employees WHERE id = :i", i=eid)
+        out["tasks"].append({"key": n, "step": g["step"], "name": title, "department_id": dep_id, "station_id": sid,
+                             "station": (shop_layout_ui.stations(dep_id).get(sid) if sid else None), "employee_id": eid, "employee": names_of.get(eid),
                              "department": (st_["department"] if st_ is not None and pd.notna(st_["department"]) else None),
                              "level": g["level"], "material": g["material"], "outputs": g["outputs"], "inputs": g["inputs"],
                              "waits": sorted(index[k] for k in g["waits"] if k in index), "after": sorted(g["after"]), "numbers": g["numbers"]})
@@ -337,7 +448,7 @@ def create(scope_id: int, wanted: dict | None = None) -> list[int]:
         ids: list[int] = []
         for t in p["tasks"]:
             desc = "Made by the task generator: " + ", ".join(t["numbers"])
-            ids.append(services.add_task_in(conn, job_id, t["name"], desc, t["department_id"], None, None, None, [], [],
-                                            prereq_ids=[ids[w] for w in t["waits"]] + list(t["after"]), scope_id=scope_id, inputs=t["inputs"], outputs=t["outputs"], step=t["step"]))
+            ids.append(services.add_task_in(conn, job_id, t["name"], desc, t["department_id"], None, None, None, [t["employee_id"]] if t["employee_id"] else [], [],
+                                            prereq_ids=[ids[w] for w in t["waits"]] + list(t["after"]), station_id=t["station_id"], scope_id=scope_id, inputs=t["inputs"], outputs=t["outputs"], step=t["step"]))
         audit.record("tasks.generate", "scope", scope_id, {"tasks": len(ids)}, conn=conn)
         return ids
