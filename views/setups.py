@@ -3,7 +3,7 @@ The other pages show status; jobs and tasks are managed on the Jobs & tasks page
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, catalog, db, live, services, ui, util
+from merp import audit, auth, catalog, db, health, live, services, ui, util
 from merp import generate
 from merp import steps as steps_mod
 from merp import shop_layout_ui
@@ -17,7 +17,7 @@ if user["role"] not in ui.SETUP_AREAS:
 st.title("Setups")
 st.caption("Add and change employees, materials, departments, the stations of the shop plan, steps and assignments. Jobs and tasks are on the Jobs & tasks page.")
 
-AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Stations": "map", "Steps": "pin", "Assignment": "account_tree"}
+AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Stations": "map", "Steps": "pin", "Assignment": "account_tree", "Health": "checklist"}
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
@@ -510,4 +510,38 @@ def assignment_area():
                          disabled=not ss.get(rm_key))
 
 
-{"Employees": employees_area, "Materials": materials_area, "Departments": departments_area, "Stations": shop_layout_area, "Steps": steps_area, "Assignment": assignment_area}[area]()
+def _health_go(area_name: str) -> None:
+    """Callback of Fix it: open the Setups section where the issue is fixed."""
+    ss["_setups_area_pref"] = area_name
+
+
+def health_area():
+    """What is missing or wrong in the setup, so that work does not stop at a message nobody understands. Read only; each issue says where to fix it."""
+    st.caption("What the app needs to work by itself: generate tasks, route parts from the drawings, choose a station and an operator. Nothing here is saved. "
+               "Fix an issue in its section, then come back: this list is made again every time.")
+    issues = health.check()
+    n = health.counts(issues)
+    if not issues:
+        st.success("Everything the app needs is set up.")
+        return
+    a, b, c = st.columns(3)
+    a.metric("Block work", n[health.BLOCKS], help="The app cannot do something until these are fixed.")
+    b.metric("To check", n[health.CHECK], help="It works, but gives a worse result, or a number looks wrong.")
+    c.metric("Good to know", n[health.INFO])
+    if not n[health.BLOCKS]:
+        st.success("Nothing blocks the work.")
+    cls = {health.BLOCKS: "blocked", health.CHECK: "paused", health.INFO: "pending"}
+    for i in issues:
+        with st.container(border=True):
+            st.html(f'<span class="chip chip-{cls[i["severity"]]}">{ui.e(health.LABEL[i["severity"]])}</span> <strong>{ui.e(i["title"])}</strong>')
+            st.caption(i["why"])
+            if i["items"]:
+                shown = i["items"][:8]
+                more = f"<li>… and {len(i['items']) - len(shown)} more</li>" if len(i["items"]) > len(shown) else ""
+                st.html("<ul>" + "".join(f"<li>{ui.e(x)}</li>" for x in shown) + more + "</ul>")
+            st.caption(i["fix"])
+            if i["area"] in areas:
+                st.button(f"Open {i['area']}", key=f"health-{i['key']}", on_click=_health_go, args=(i["area"],), icon=":material/arrow_forward:")
+
+
+{"Employees": employees_area, "Materials": materials_area, "Departments": departments_area, "Stations": shop_layout_area, "Steps": steps_area, "Assignment": assignment_area, "Health": health_area}[area]()
