@@ -1,20 +1,21 @@
 import pandas as pd
 import streamlit as st
 
-from merp import auth, boards, items, shop_layout_ui, steps, ui, util
+from merp import auth, boards, items, shop_plan, steps, util
+from screens import ui
 
 user = auth.current_user()
 is_office = user["role"] in ("admin", "supervisor")
 st.title("Station board")
 st.caption("One station's queue in the order to work it. To start or finish a task, open it.")
 
-stations = shop_layout_ui.all_stations()
+stations = shop_plan.all_stations()
 if not stations:
     ui.empty_state("No stations yet", "A station is a shape of the shop plan that belongs to a department. Set them up in Setups > Assignment.")
     st.stop()
 ss = st.session_state
 if ss.get("sb_station") not in stations:          # first visit (or the station was taken out of the plan): an operator starts at a station of their department
-    links = shop_layout_ui.station_departments()
+    links = shop_plan.station_departments()
     mine = [sid for sid in stations if set(links.get(sid, [])) & set(user["department_ids"])]
     ss["sb_station"] = (mine or list(stations))[0]
 st.selectbox("Station", list(stations), format_func=stations.get, key="sb_station")

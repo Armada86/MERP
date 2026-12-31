@@ -66,7 +66,7 @@ When an operator presses **Mark as done** (My work, or the job page), the page o
 - If the task belongs to a **scope**, the form has a *Scope* box (filled in) and the label prints a **SCOPE** line (*number · title*); a task without a scope has neither.
 - The *Skid* box prints the same skid again (the barcode does not change) or makes the label of another skid from the same task. A skid belongs to one job.
 - The employee who finished a task is now stored with the task (`tasks.completed_by`; tasks finished before have none, the label then shows the person
-  who prints it). The barcode is made by `merp/barcode.py` (library `python-barcode`), the label is `merp/labels.py`, the dialog `merp/label_ui.py`.
+  who prints it). The barcode is made by `merp/barcode.py` (library `python-barcode`), the label is `merp/labels.py`, the dialog `screens/label_ui.py`.
 - **Total at the bottom:** under the part numbers the label prints **TOTAL, the pieces added up, and how many part numbers** (*100 pcs · 12 part numbers*; each line's quantity is the number after the *x*). If a line has no quantity, only the number of
   part numbers is printed (a total of only some of them would mislead). A long list is set in smaller text, by the label itself, until all of it fits above the total (the same on every copy).
 - **Labels (Materials):** every label that was made, skid labels (SK...) and the labels of received material (LT...), is in **Materials > Labels**, newest first, with the job and project (or material and supplier), the task or delivery note,
@@ -173,7 +173,7 @@ and `views/late_jobs.py`.
 - Stored in the table `shop_layout` (one row: the shapes as JSON; no row = the original shapes). The drawing is `assets/shop_layout_bg.svg`, the original
   shapes `assets/shop_layout_shapes.json`, both made from `assets/source/shop_station_layout_rev_A.pdf` by `python tools/build_shop_layout.py`
   (needs `pdftocairo`; the PDF has no text, so the labels are typed in that script). The editor is `components/shop_editor/index.html`
-  (plain HTML and JavaScript, no build step), wrapped by `merp/shop_editor.py`.
+  (plain HTML and JavaScript, no build step), wrapped by `screens/shop_editor.py`.
 - To come: the real machines and outer dimensions, rooms and the other texts as editable objects, and the stored material on the plan.
 
 ## Jobs & tasks: Cards and Tree
@@ -418,7 +418,7 @@ reason or reference** (delivery note, count ...). An administrator sees a warnin
   is now below zero and that the count should be checked; the Materials list marks it *Below zero* and the Overview counts it as low stock.
 - **Reopen task** (administrators; *More* on a finished task): undoes *Mark as done*. The task becomes **Paused** with its time kept, and the material it used goes back into
   stock (a `task_reopen` movement); finish it again when it is really done.
-  - **What happens to the parts and the labels is asked** (`merp/reopen_ui.py`) when the task counted parts or assemblies, or made a skid label; a task with neither gets the plain question as before.
+  - **What happens to the parts and the labels is asked** (`screens/reopen_ui.py`) when the task counted parts or assemblies, or made a skid label; a task with neither gets the plain question as before.
     The dialog lists what the task counted (made, scrapped, used, and the stock of each now and if taken back) and its live skid labels, and asks two things:
     - **The counts: keep or take back.** *Keep* (the default) leaves the pieces in stock and the task goes on from those counts when it is finished again (only the difference is written, so nothing counts twice).
       *Take back* cancels every count of the task with new cancelling rows in `item_movements` (the old rows stay, like every correction), so the stock of those items is what it was before the task, and the
@@ -435,7 +435,7 @@ reason or reference** (delivery note, count ...). An administrator sees a warnin
 
 ## Material lots (receiving and scanning)
 **Materials > Receive material** records a delivery: material, quantity (the whole delivery: a crate of 100 sheets is 100), supplier, delivery note or PO, notes. It becomes a **lot** with its
-own code (`LT000123`) and barcode label (`merp/lots_ui.py`, `labels.lot_label_html`), and goes into stock at the same time. One label per delivery, whatever its size.
+own code (`LT000123`) and barcode label (`screens/lots_ui.py`, `labels.lot_label_html`), and goes into stock at the same time. One label per delivery, whatever its size.
 - **Taking material:** on **My work > Materials > Take from a lot** the task holder scans the label (a keyboard-style scanner types the code; or type it), says how much they take, and it
   comes out of that lot and the material's stock **at that moment**, before or after the task has started. A material the task did not list is added to it as the person's own addition.
   A lot may go below zero (the work was done); the person is told. **Put some back** undoes a scan. Only people assigned to the task, and not once it is finished.
@@ -478,7 +478,12 @@ Alternatively set the `DATABASE_URL` environment variable. On Streamlit Communit
 same `[database]` block in the app's Secrets.
 
 ## Layout
-- `app.py` – login + role-based navigation (the menu of each role is the `MENU` literal; a test reads it)
-- `merp/` – `db.py` (connection, migrations), `auth.py`, `services.py` (business logic), `notifications.py`, `export.py`, `schema.sql`, `migrations/`
-- `tests/` – pytest suite; `static/fonts/` – the font; `merp/audit.py` – the audit log
-- `views/` – one file per page (`accounts.py`: the admin's account control; `merp/shop_layout_ui.py`: the shop plan editor, drawn by Setups)
+- `app.py`: sign-in and the role-based menu (the menu of each role is the `MENU` literal; a test reads it).
+- `merp/`: the logic. It never draws and never imports `screens/` or `views/` (`tests/test_structure.py` checks it). `db.py` (connection, migrations), `auth.py`,
+  `permissions.py`, `audit.py`, `live.py`, `notifications.py`, `services.py` (jobs, tasks, stock, labels), `items.py`, `steps.py`, `generate.py`, `drawings.py`, `boards.py`, `health.py`,
+  `backup.py`, `skid.py`, `labels.py`, `label_book.py` (the list of labels), `catalog.py` (material levels and substrates), `shop_plan.py` (the plan and its stations as data),
+  `export.py`, `schema.sql`, `migrations/`. A few of them read the signed-in person, the secrets or the cache from Streamlit (listed in the structure test); the rest work without it.
+- `screens/`: everything that draws and is used by more than one page: `ui.py` (helpers every page uses), `items_ui.py` (the tree and counting), `lots_ui.py`, `label_ui.py`, `label_book_ui.py`,
+  `reopen_ui.py`, `stock_ui.py`, `catalog_ui.py`, `shop_layout_ui.py` (the plan editor and the Overview plan), `shop_editor.py` (its component, in `components/shop_editor/`).
+- `views/`: one file per page.
+- `tests/`: the pytest suite. `static/fonts/`: the font. `assets/`: the shop plan drawing. `tools/`: the restore tool and the plan builder.

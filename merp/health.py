@@ -8,7 +8,7 @@ import logging
 
 import pandas as pd
 
-from merp import backup, db, generate, services, shop_layout_ui, steps, util
+from merp import backup, db, generate, services, shop_plan, steps, util
 from merp.util import nn
 
 log = logging.getLogger(__name__)
@@ -155,7 +155,7 @@ def people_without_department() -> list[dict]:
 
 def stations_and_steps() -> list[dict]:
     """The plan: stations linked to a department, and which steps are done at each."""
-    links = shop_layout_ui.station_departments(fresh=True)
+    links = shop_plan.station_departments(fresh=True)
     if not links:
         return [_issue("no_stations", INFO, "No shape of the plan is a station of a department yet",
                        "Tasks stay on any station and the Overview plan does not colour anything.", [], "Assignment",
@@ -166,7 +166,7 @@ def stations_and_steps() -> list[dict]:
     for sid, dept_ids in links.items():
         if sid not in at:
             for d in dept_ids:
-                out_idle.append(f"{shop_layout_ui.stations(d).get(sid, sid)} ({depts.get(d, '?')})")
+                out_idle.append(f"{shop_plan.stations(d).get(sid, sid)} ({depts.get(d, '?')})")
     sdf = steps.steps_df().dropna(subset=["department_id"])
     for r in sdf.itertuples():
         mine = [s for s, ds in links.items() if int(r.department_id) in ds]

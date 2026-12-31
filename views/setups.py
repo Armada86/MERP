@@ -3,11 +3,11 @@ The other pages show status; jobs and tasks are managed on the Jobs & tasks page
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, backup, catalog, db, health, live, permissions, services, ui, util
+from merp import audit, auth, backup, catalog, db, health, live, permissions, services, shop_plan, util
+from screens import catalog_ui, ui
 from merp import generate
 from merp import steps as steps_mod
-from merp import shop_layout_ui
-from merp.shop_layout_ui import shop_layout_area
+from screens.shop_layout_ui import shop_layout_area
 
 user = auth.current_user()
 if user["role"] not in ui.SETUP_AREAS:
@@ -267,8 +267,8 @@ def materials_area():
 
     @st.dialog("Add material")
     def add_dialog():
-        tid, cid, sid = catalog.pick("add_mat")
-        catalog.manage("add_mat")
+        tid, cid, sid = catalog_ui.pick("add_mat")
+        catalog_ui.manage("add_mat")
         size_unit = size_unit_pick("add_mat_size_unit")
         with st.form("add_mat"):
             name = st.text_input("Name", placeholder="Mild steel plate 10 mm")
@@ -304,10 +304,10 @@ def materials_area():
     if mat_id is not None:
         row = mats.set_index("id").loc[mat_id]
         ui.detail_header("su_mat", row["name"], "Receive or issue stock on the Materials page.")
-        tid, cid, sid = catalog.pick(f"edit_mat_{mat_id}", util.nn(row["type_id"]) and int(row["type_id"]),
+        tid, cid, sid = catalog_ui.pick(f"edit_mat_{mat_id}", util.nn(row["type_id"]) and int(row["type_id"]),
                                      util.nn(row["category_id"]) and int(row["category_id"]),
                                      util.nn(row["substrate_id"]) and int(row["substrate_id"]))
-        catalog.manage(f"edit_mat_{mat_id}", fragment_rerun=False)
+        catalog_ui.manage(f"edit_mat_{mat_id}", fragment_rerun=False)
         size_unit = size_unit_pick(f"edit_mat_size_unit_{mat_id}", util.nn(row["size_unit"]) or "mm")
         with st.form(f"edit_mat_{mat_id}"):
             name = st.text_input("Name", row["name"])
@@ -445,7 +445,7 @@ def assignment_area():
         ui.empty_state("No departments yet", "Add departments first (Departments area).")
         return
     placed = steps_mod.station_steps()
-    links = shop_layout_ui.station_departments(fresh=True)
+    links = shop_plan.station_departments(fresh=True)
     home = {r.letter: (int(r.department_id) if pd.notna(r.department_id) else None) for r in sdf.itertuples()}
     dnames = {int(r.id): r.name for r in depts.itertuples()}
     at_a_station = {x for xs in placed.values() for x in xs}         # the steps that are done at some station of the plan
@@ -453,8 +453,8 @@ def assignment_area():
     if loose_steps:
         st.info("Steps with no department yet: " + ", ".join(label(x) for x in loose_steps) + ". Put them at a station below.")
     for dept in depts.itertuples():
-        stns = shop_layout_ui.stations(int(dept.id))
-        free = shop_layout_ui.addable_shapes(int(dept.id))
+        stns = shop_plan.stations(int(dept.id))
+        free = shop_plan.addable_shapes(int(dept.id))
         mine = {x for x, h in home.items() if h == int(dept.id)}
         with st.expander(f"{dept.name} · {len(stns)} station{'s' if len(stns) != 1 else ''}", icon=":material/apartment:", key=f"asg-exp-{dept.id}"):
             if stns:

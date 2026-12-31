@@ -3,7 +3,7 @@ in order), and the step of a task. Counting at each step is in items.py (pieces 
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db, permissions
+from merp import audit, db, permissions, shop_plan
 
 
 ROLES = {"roll": "Rolling", "brake": "Press brake", "assembly": "Assembly (fitting)"}        # what a step can be for, whatever its letter (Setups > Steps)
@@ -246,17 +246,15 @@ def set_employee_departments(employee_id: int, department_ids: list[int], conn=N
 # ---------------------------------------------------------------- stations: the steps done at each station of a department (Setups > Assignment)
 def _plan_depts() -> dict[str, list[int]]:
     """{station id: [the departments it belongs to]} for every shape of the shop plan that is a station of a department (Setups > Assignment)."""
-    from merp import shop_layout_ui
-    return dict(shop_layout_ui.station_departments(fresh=True))
+    return dict(shop_plan.station_departments(fresh=True))
 
 
 @permissions.guard("setup.stations")
 def add_station(department_id: int, station_id: str) -> None:
     """Make a shape of the shop plan (Setups > Stations) a station of a department. A shape can be a station of several departments. ValueError when the shape is
     not in the plan or the department is gone; nothing changes when it is a station of this department already."""
-    from merp import shop_layout_ui
     station_id = str(station_id)
-    shapes = {str(x["id"]): x for x in shop_layout_ui.plan_shapes()}
+    shapes = {str(x["id"]): x for x in shop_plan.plan_shapes()}
     if station_id not in shapes:
         raise ValueError("This shape is no longer in the shop plan.")
     with db.get_engine().begin() as conn:
@@ -267,7 +265,7 @@ def add_station(department_id: int, station_id: str) -> None:
         if conn.execute(text("SELECT 1 FROM station_departments WHERE station_id = :s AND department_id = :d"), {"s": station_id, "d": int(department_id)}).scalar():
             return
         conn.execute(text("INSERT INTO station_departments (station_id, department_id) VALUES (:s, :d)"), {"s": station_id, "d": int(department_id)})
-        audit.record("station.add", "station", None, {"station": station_id, "department": int(department_id), "name": shop_layout_ui._name(shapes[station_id].get("label"))}, conn=conn)
+        audit.record("station.add", "station", None, {"station": station_id, "department": int(department_id), "name": shop_plan._name(shapes[station_id].get("label"))}, conn=conn)
 
 
 @permissions.guard("setup.stations")

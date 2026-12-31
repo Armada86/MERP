@@ -2,7 +2,8 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import auth, db, items, items_ui, label_ui, live, reopen_ui, services, shop_layout_ui, steps, ui, util
+from merp import auth, db, items, live, services, shop_plan, steps, util
+from screens import items_ui, label_ui, reopen_ui, ui
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
@@ -161,7 +162,7 @@ def step_pick(dep, current, key, locked=False):
 def station_pick(dep, current, key):
     """The station of the department (a shape of the shop plan) the task is done at; shown only when the department has
     stations in the plan. Kept outside the form so it follows the department without reloading the page."""
-    opts = shop_layout_ui.stations(dep)
+    opts = shop_plan.stations(dep)
     if not opts:
         return None
     ids = [None] + list(opts)

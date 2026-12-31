@@ -2,7 +2,8 @@
 The menu shows how many are not read yet. Written by merp/notifications.py."""
 import streamlit as st
 
-from merp import auth, notifications, ui, util
+from merp import auth, notifications, util
+from screens import ui
 
 user = auth.current_user()
 if user["role"] not in notifications.OFFICE:

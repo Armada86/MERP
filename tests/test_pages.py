@@ -1080,7 +1080,7 @@ def test_the_steps_editor_is_one_fragment_so_a_click_needs_no_database_read(shop
     """What makes a click instant: the editor is a fragment that takes everything it needs as arguments and never reads the database itself."""
     import inspect
 
-    from merp import items_ui
+    from screens import items_ui
     src = inspect.getsource(items_ui._steps_editor)
     assert "db." not in src and "steps.steps_df" not in src and "steps.routes" not in src and "steps.locked" not in src
     assert items_ui._steps_editor.__class__.__name__ != "function" or hasattr(items_ui._steps_editor, "__wrapped__")   # (decorated with st.fragment)
@@ -1207,7 +1207,7 @@ def test_the_materials_tab_numbers_come_from_a_small_query_and_match_the_made_li
     db.run("INSERT INTO item_movements (item_id, kind, qty) VALUES (:i, 'made', 4), (:i, 'made', -4)", i=shop["items"]["p1"])      # nets to zero: not counted
     other = f.item(shop["scope"], "P-3", 5)                                                              # never counted
     assert other and p1
-    from merp import stock_ui
+    from screens import stock_ui
     assert items.level_counts() == stock_ui.level_counts(items.stock_df())
     assert items.level_counts() == {"part": 1, "subassembly": 1, "assembly": 0}
 
@@ -1249,7 +1249,7 @@ def test_a_list_builds_the_cells_of_the_rows_on_screen_only():
     script = """
 import pandas as pd
 import streamlit as st
-from merp import ui
+from screens import ui
 
 built = []
 col = ui.Col("Name", kind="html", fmt=lambda r: built.append(r["name"]) or r["name"])

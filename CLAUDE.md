@@ -18,17 +18,17 @@ MERP is a Streamlit + PostgreSQL (Neon) app for a metal fabricator. It is used o
 ## Commands
 
 ```
-ruff check app.py merp views tests tools
+ruff check app.py merp screens views tests tools
 export TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/merp_test   # the database name must end in _test
 python -m pytest -q                                   # about 5 minutes
 streamlit run app.py                                  # needs DATABASE_URL or .streamlit/secrets.toml
 ```
 
-In a sandbox without Postgres, start a local cluster on another port and point `TEST_DATABASE_URL` at it. Streamlit does not hot-reload imported `merp/*.py` modules: restart the app after editing them.
+In a sandbox without Postgres, start a local cluster on another port and point `TEST_DATABASE_URL` at it. Streamlit does not hot-reload imported `merp/*.py` and `screens/*.py` modules: restart the app after editing them.
 
 ## Where things are
 
-- `app.py` navigation, sign-in gate, live refresh. `views/` the pages. `merp/` the logic: `services.py` (jobs, tasks, stock, labels), `items.py` and `items_ui.py` (parts, assemblies, recipes, counting, the tree), `steps.py` (manufacturing steps), `skid.py` and `labels.py` (labels), `lots.py` and `lots_ui.py` (material lots), `auth.py`, `permissions.py` (who may do what, checked in the logic layer), `backup.py` (the backup file and the restore), `audit.py`, `live.py`, `db.py`, `ui.py`.
+- `app.py` navigation, sign-in gate, live refresh. `views/` the pages. `screens/` what draws and is shared by several pages (`ui.py`, `items_ui.py`, `lots_ui.py`, `label_ui.py`, `label_book_ui.py`, `reopen_ui.py`, `stock_ui.py`, `catalog_ui.py`, `shop_layout_ui.py`). `merp/` the logic, which never imports `screens/` (a test checks it): `services.py` (jobs, tasks, stock, labels), `items.py` (parts, assemblies, recipes, counting, the tree), `steps.py` (manufacturing steps), `skid.py` and `labels.py` (labels), lots are in `services.py`, `auth.py`, `permissions.py` (who may do what, checked in the logic layer), `backup.py` (the backup file and the restore), `audit.py`, `live.py`, `db.py`.
 - `merp/schema.sql` is the baseline. Every later schema change is a **new numbered file** in `merp/migrations/` (never edit one that has run). Migrations run once, in order, at start-up.
 - `README.md` documents every feature. Update it in the same change.
 - The `*.skill` files are packaged copies of the user's skills (`app-security`, `streamlit-ui`, `app-testing`, `app-data-integrity`). Use those skills for security, UI, testing and data-integrity work.

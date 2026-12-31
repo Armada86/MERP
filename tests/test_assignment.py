@@ -1,7 +1,7 @@
 """Setups > Assignment: department -> its stations (shapes of the shop plan) -> the steps done at each station; and a step's letter can be changed."""
 import pytest
 
-from merp import db, items, shop_layout_ui as sl, steps
+from merp import db, items, shop_plan as sl, steps
 from tests import factories as f
 from tests.test_pages import signed_in
 from tests.test_shop_layout import _save, _shape

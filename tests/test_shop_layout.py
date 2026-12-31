@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from merp import db, shop_layout_ui as sl
+from merp import db, shop_plan as sl
 from tests import factories as f
 from tests.test_pages import signed_in
 

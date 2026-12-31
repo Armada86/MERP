@@ -1,7 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from merp import auth, db, items, items_ui, label_ui, services, steps, ui, util
+from merp import auth, db, items, services, steps, util
+from screens import items_ui, label_ui, ui
 
 user = auth.current_user()
 st.title("My work")

@@ -11,7 +11,7 @@ from html import escape
 import pandas as pd
 import streamlit as st
 
-from . import export, live, util
+from merp import export, live, util
 
 STATUS_LABEL = {
     "pending": "Not started", "in_progress": "In progress", "paused": "Paused", "blocked": "Blocked",

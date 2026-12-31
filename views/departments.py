@@ -1,6 +1,7 @@
 import streamlit as st
 
-from merp import db, services, ui, util
+from merp import db, services, util
+from screens import ui
 
 st.title("Departments")
 st.caption("What is running in each department. Tap one to see its tasks and people.")

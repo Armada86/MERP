@@ -2,7 +2,8 @@
 import streamlit as st
 import streamlit.components.v1 as components
 
-from merp import auth, catalog, db, labels, live, services, ui, util
+from merp import auth, catalog, db, labels, live, services, util
+from screens import ui
 
 
 def _label(lot_id: int, size: str, copies: int, key: str) -> None:

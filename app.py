@@ -4,7 +4,8 @@ import time
 import streamlit as st
 from PIL import Image
 
-from merp import auth, live, notifications, ui, util
+from merp import auth, live, notifications, util
+from screens import ui
 
 st.set_page_config(page_title="MERP", page_icon=Image.open("assets/favicon.png"), layout="wide")
 ui.inject()

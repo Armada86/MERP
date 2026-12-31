@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from merp import db, shop_layout_ui, util
+from merp import db, shop_plan, util
 
 AT_RISK_DAYS = 7           # a job due within this many days counts as at risk when less than AT_RISK_DONE of its estimated hours are done
 AT_RISK_DONE = 0.5
@@ -21,7 +21,7 @@ def station_tasks(station_id: str) -> dict[str, pd.DataFrame]:
     working (started or paused), next_up (not started and nothing to wait for), waiting (waits for an earlier task, or was reported blocked) and
     unplaced (tasks of the station's department or departments that have no station chosen yet, so any station of the department could take them).
     A task with a station belongs to that station only; one whose station was taken out of its department counts as having none (like the plan on the Overview)."""
-    links = shop_layout_ui.station_departments()
+    links = shop_plan.station_departments()
     depts = links.get(station_id, [])
     empty = {k: pd.DataFrame() for k in ("working", "next_up", "waiting", "unplaced")}
     if not depts:
@@ -85,7 +85,7 @@ def late_view() -> dict[str, pd.DataFrame]:
         WHERE t.status <> 'completed' AND j.status IN ('pending', 'in_progress')
           AND (t.due_date < :today OR t.status = 'blocked')
         ORDER BY t.due_date NULLS LAST, j.id, t.sequence""", today=today)
-    names = shop_layout_ui.all_stations()
+    names = shop_plan.all_stations()
     jobs["done"] = [(r.hours_done / r.hours_total) if r.hours_total > 0 else ((r.done_tasks / r.tasks) if r.tasks else 0.0) for r in jobs.itertuples()]
     tasks["late"] = tasks["late"].astype(bool)          # an empty result has an untyped column, which pandas would read as a list of column names
     by_job_late = {j: g for j, g in tasks[tasks["late"]].groupby("job_id")}

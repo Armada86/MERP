@@ -3,7 +3,8 @@ full code (part number - scope number - job number) so the same part number in a
 import pandas as pd
 import streamlit as st
 
-from merp import items, ui, util
+from merp import items, util
+from screens import ui
 
 KINDS = {"raw": "Raw material", "part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies", "labels": "Labels"}     # the tabs of Materials, in this order
 PLURAL = {"part": "parts", "subassembly": "sub-assemblies", "assembly": "assemblies"}

@@ -15,7 +15,7 @@ if URL:
 
 needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")
 
-from merp import db  # noqa: E402  (after DATABASE_URL is set)
+from merp import db
 
 import re  # noqa: E402
 
