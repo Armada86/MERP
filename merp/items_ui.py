@@ -288,11 +288,12 @@ def _tick_all(sid: int, on: bool) -> None:
         st.session_state[k] = on
 
 
-def _delete_many(sid: int, ids: list[int]) -> None:
-    """Confirm action: delete the items together (all or none). What was refused is told in the message above the tree."""
+def _delete_many(sid: int, ids: list[int], erase: bool = False) -> None:
+    """Confirm action: delete the items together (all or none), with their counted history when an administrator accepted that. What was refused is told in the
+    message above the tree."""
     ss = st.session_state
     try:
-        gone = items.delete_items(ids)
+        gone = items.delete_items(ids, erase_history=erase, by=(ss.get("user") or {}).get("id"))
     except ValueError as ex:
         ss[f"_items_err_{sid}"] = str(ex)
         return
@@ -308,16 +309,45 @@ def _delete_bar(sid: int) -> None:
         b.button("Untick all", key=f"duntick{sid}", icon=":material/check_box_outline_blank:", on_click=_tick_all, args=(sid, False), width="stretch")
         if c.button(f"Delete ticked ({n})", key=f"ddel{sid}", icon=":material/delete:", disabled=not n, width="stretch",
                     help="Tick the boxes beside the items to delete, then press this. It asks first."):
-            ids = _ticked(sid)
-            why = items.delete_blockers(ids)
-            if why:
-                st.error(items.blocked_message(why))
-            else:
-                names = db.df("SELECT part_number FROM scope_items WHERE id = ANY(:i) ORDER BY part_number", i=ids)["part_number"].tolist()
-                shown = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
-                ui.confirm(f"Delete {len(ids)} item{'s' if len(ids) != 1 else ''}?",
-                           f"{shown}. They are removed from the scope's list, together (all or none). What is inside a deleted item and is not ticked stays, at the top of the tree.",
-                           f"Yes, delete {'them' if len(ids) != 1 else 'it'}", lambda i=ids, s=sid: _delete_many(s, i), keep_label="No, keep them")
+            _ask_delete(sid, _ticked(sid), show=True)
+
+
+def _ask_delete(sid: int, ids: list[int], show: bool = False) -> None:
+    """Delete these items after asking. Nothing stands in the way: one question. Pieces counted or tasks that make or use them: an administrator is asked whether to
+    erase that history too (it says how much); anybody else is told why not. A recipe of an item that is not being deleted always stops it (tick that item too)."""
+    ss = st.session_state
+    ids = [int(i) for i in ids]
+    why = items.delete_blockers(ids)
+    names = db.df("SELECT part_number FROM scope_items WHERE id = ANY(:i) ORDER BY part_number", i=ids)["part_number"].tolist()
+    shown = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+    n = len(ids)
+    keep = "No, keep them" if n != 1 else "No, keep it"
+    if not why:
+        ui.confirm(f"Delete {n} item{'s' if n != 1 else ''}?",
+                   f"{shown}. {'They are' if n != 1 else 'It is'} removed from the scope's list, together (all or none). What is inside a deleted item and is not ticked stays, at the top of the tree.",
+                   f"Yes, delete {'them' if n != 1 else 'it'}", lambda i=ids, s=sid: _delete_many(s, i), keep_label=keep)
+        return
+    hard = items.delete_blockers(ids, erase_history=True)
+    admin = (ss.get("user") or {}).get("role") == "admin"
+    if hard or not admin:
+        msg = items.blocked_message(why)
+        if not hard:
+            msg += " An administrator can delete them together with their history."
+        if show:
+            st.error(msg)                                              # (the top button: this run's messages above the tree were drawn already)
+        else:
+            ss[f"_items_err_{sid}"] = msg                              # (a row's menu: the messages under the rows are drawn after it)
+        return
+    h = items.history_summary(ids)
+    bits = [f"{h['counts']} counted entr{'ies' if h['counts'] != 1 else 'y'} (made, used or scrapped)"] if h["counts"] else []
+    if h["task_lines"]:
+        bits.append(f"{h['task_lines']} line{'s' if h['task_lines'] != 1 else ''} of tasks that make or use {'them' if n != 1 else 'it'}")
+    if h["labels"]:
+        bits.append(f"the links of {h['labels']} label{'s' if h['labels'] != 1 else ''} to {'them' if n != 1 else 'it'}")
+    ui.confirm(f"Delete {n} item{'s' if n != 1 else ''} and erase {'their' if n != 1 else 'its'} history?",
+               f"{shown}.\n\n" + "; ".join(why) + f".\n\nDeleting {'them' if n != 1 else 'it'} erases {', '.join(bits) or 'their history'}. The counted pieces disappear from the made-parts lists, "
+               "nothing is put back into stock, and it cannot be undone. The printed labels stay in Labels made. It is written in the audit log.",
+               "Yes, erase the history and delete", lambda i=ids, s=sid: _delete_many(s, i, True), keep_label=keep)
 
 
 def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[str] | None = None) -> None:
@@ -361,12 +391,7 @@ def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[st
                            f"{r.part_number} stays in the scope. If it goes into no other item it is at the top of the tree again, keeping the quantity it had; "
                            "you can put it under another item or delete it.", "Yes, take it out", lambda p=par, i=rid: _unlink(p, i), keep_label="No, keep it")
             if st.button("Delete", key=f"danger-id{sid}_{par or 0}_{rid}{sfx}", icon=":material/delete:", width="stretch"):
-                why = items.delete_blockers([rid])
-                if why:
-                    st.session_state[f"_items_err_{sid}"] = items.blocked_message(why)
-                else:
-                    ui.confirm(f"Delete {r.part_number}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
-                               lambda i=rid, sid=sid: _delete_many(sid, [i]), keep_label="No, keep it")
+                _ask_delete(sid, [rid])
 
 
 def _add_form(sid: int, depth: int, by_id: dict) -> None:
