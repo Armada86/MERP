@@ -18,6 +18,8 @@ PAGES = {
     "jobs": st.Page("views/jobs.py", title="Jobs & tasks", icon=":material/assignment:"),
     "my_tasks": st.Page("views/my_tasks.py", title="My work", icon=":material/construction:",
                         default=user["role"] == "operator"),
+    "station_board": st.Page("views/station_board.py", title="Station board", icon=":material/view_kanban:"),
+    "late_jobs": st.Page("views/late_jobs.py", title="Late jobs", icon=":material/schedule:"),
     "employees": st.Page("views/employees.py", title="Employees", icon=":material/badge:"),
     "departments": st.Page("views/departments.py", title="Departments", icon=":material/domain:"),
     "materials": st.Page("views/materials.py", title="Materials", icon=":material/inventory_2:"),
@@ -36,11 +38,11 @@ if user["role"] in notifications.OFFICE:
                                      icon=":material/notifications:", url_path="notifications")
 # The menu has two groups: what you do all day, and the reference lists behind it.
 MENU = {
-    "admin": {"Work": ["overview", "jobs", "my_tasks", "notifications"],
+    "admin": {"Work": ["overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
               "Reference": ["employees", "departments", "materials", "reports", "setups", "accounts", "audit"]},
-    "supervisor": {"Work": ["overview", "jobs", "my_tasks", "notifications"],
+    "supervisor": {"Work": ["overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
                    "Reference": ["employees", "departments", "materials", "reports"]},
-    "operator": {"": ["my_tasks"]},
+    "operator": {"": ["my_tasks", "station_board"]},
 }
 
 st.session_state["_last_run"] = time.time()

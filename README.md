@@ -97,6 +97,30 @@ not started and late (red), started but late (orange), not started on schedule (
 legend order. The code lives in one place, `ui.PLAN_STATES` (also sent to the plan), so the two cannot differ. Late = the task's due date has passed;
 the bars do not blink. **Every bar uses the full width** (it used to be shorter for a department with fewer tasks): a department with one colour fills the whole bar, with several colours the width is shared in proportion to the number of tasks of each colour. The departments are sorted like the legend: the one with the most serious state first (then the one with more tasks in that state, then more tasks, then the name).
 
+## Station board and Late jobs
+Two read-only pages in the **Work** group of the menu. They change nothing: the rules are in `merp/boards.py` (so they can be tested), the pages are `views/station_board.py`
+and `views/late_jobs.py`.
+- **Station board** (everyone, including operators): pick a **station** (a shape of the shop plan that belongs to a department, Setups > Assignment). It remembers the choice; an
+  operator starts at a station of their department. Four tiles (working now, next up with the hours estimated, waiting, late), then cards in four blocks, each in the order
+  to work them (started before paused; then the job's priority, due date, job, and the task's place in the job):
+  - **Working now**: started or paused, with the live timer and who is on it.
+  - **Next up**: not started and nothing to wait for.
+  - **Waiting**: waits for an earlier task of the job (named on the card), or someone reported a problem (blocked).
+  - **No station chosen yet**: tasks of the station's department (or departments: a station can be in several) that have no station, or whose station is no longer one of the department's
+    (the same rule as the shop plan on the Overview). Any station of the department can take them, so they show at each of its stations. They are never counted in the tiles.
+  A task with a station belongs to that station only. A card shows the job, task, serial, step letter, due date (red when late), estimate, people, and what the task makes (full codes).
+  Long lists show 10 cards at a time with **Show 10 more**. The board is **view only**: **Open** takes the office to the task on its job page, and an operator to My work (only for a task
+  that is theirs, or nobody's yet in their department, because My work shows nothing else). It needs a signed-in browser, like every page: for a screen on the wall, sign in once and
+  leave it open (it refreshes by itself). There is no link that works without signing in, so job data is never on an open address.
+- **Late jobs** (administrators and supervisors): tiles (late jobs, at risk, late tasks, blocked), **late tasks by department**, then three lists you tap to open the job.
+  - **Late**: the job's due date has passed, or an open task's has. *How late* is the larger of the two; the list starts with the most days late. *Held up in* counts the late tasks by
+    department and station ("Laser · LASER 1 (2), Welding (1)"). *Done* is the share of the estimated hours worked (a finished task counts all of its estimate, a running task what it has run,
+    never more than its estimate); a job whose tasks have no estimate uses the share of tasks finished.
+  - **At risk**: not late yet, but due within 7 days (`boards.AT_RISK_DAYS`) with less than half (`boards.AT_RISK_DONE`) of the estimated hours done. A job with no due date is never at risk.
+    There is no "waits for a late task" rule: a task waits only for tasks of its own job, so that job is already in the late list.
+  - **Blocked**: tasks someone reported as a problem, with department and station.
+  Finished and cancelled jobs are never shown. The hours rule does not know shifts or days off, only the estimates; a rule that checks the hours left against the people available can be added.
+
 ## Assignment (department, stations, steps)
 **Employees and departments:** in **Setups > Employees** (and on the Accounts page) a person can be put in **several departments**. **People belong to a whole department, not to a station or a step:** anybody who works in a department can do any station and any step of it, so Setups > Assignment only says which stations a department has and which steps are done at each one. The people lists (task assignment, My work's department queue, the Departments page) use all the departments of a person. Table `employee_departments` (migration 015: everybody keeps the department they had; `employees.department_id` is no longer used). **Who a task can be given to:** the people of the task's department (Add task and the *Assign operators* list on the job page). *Show everyone* lists every employee, and people already on a task stay in its list so saving does not drop them. My work's department queue is not narrowed: anybody of the department can claim a task. (Migration 016 removed the short-lived table that chose people per step.)
 
@@ -454,7 +478,7 @@ Alternatively set the `DATABASE_URL` environment variable. On Streamlit Communit
 same `[database]` block in the app's Secrets.
 
 ## Layout
-- `app.py` – login + role-based navigation
+- `app.py` – login + role-based navigation (the menu of each role is the `MENU` literal; a test reads it)
 - `merp/` – `db.py` (connection, migrations), `auth.py`, `services.py` (business logic), `notifications.py`, `export.py`, `schema.sql`, `migrations/`
 - `tests/` – pytest suite; `static/fonts/` – the font; `merp/audit.py` – the audit log
 - `views/` – one file per page (`accounts.py`: the admin's account control; `merp/shop_layout_ui.py`: the shop plan editor, drawn by Setups)
