@@ -27,6 +27,7 @@ def counted(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def level_counts(df: pd.DataFrame) -> dict[str, int]:
+    """The same numbers as items.level_counts(), from a list that is already built."""
     c = counted(df)["level"].value_counts()
     return {lv: int(c.get(lv, 0)) for lv in items.LEVELS}
 

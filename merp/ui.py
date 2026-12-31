@@ -570,21 +570,29 @@ def item_list(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], empty
     if df.empty:
         empty_state(*empty)
         return None
-    records = df.reset_index(drop=True).to_dict("records")
+    df = df.reset_index(drop=True)
+    total = len(df)
     idl = [int(i) for i in ids.reset_index(drop=True)]
-    prios = [None] * len(records) if priority is None else list(priority.reset_index(drop=True))
-    cells = [[c.render(r) for c in cols] for r in records]
-    keep = list(range(len(records)))
-    if search and len(records) > 8:
+    prios = [None] * total if priority is None else list(priority.reset_index(drop=True))
+    q = ""
+    if search and total > 8:
         q = st.text_input("Search", key=f"{key}_q", placeholder="Search", label_visibility="collapsed",
                           icon=":material/search:").strip().lower()
-        if q:
-            keep = [i for i in keep if q in " ".join(cells[i]).lower() or q in " ".join(
-                str(v) for v in records[i].values()).lower()]
-            if not keep:
-                empty_state("Nothing matches", "Try a different word or clear the search box.")
-                return None
+    # Only the rows on screen are turned into cells: a list of tens of thousands (the made parts of every job) costs the same as one of thirty, until a word is typed
+    # in the search box, which has to look at every row.
+    if q:
+        records = df.to_dict("records")
+        cells = [[c.render(r) for c in cols] for r in records]
+        keep = [i for i in range(total) if q in " ".join(cells[i]).lower() or q in " ".join(str(v) for v in records[i].values()).lower()]
+        if not keep:
+            empty_state("Nothing matches", "Try a different word or clear the search box.")
+            return None
+    else:
+        keep = range(total)
     shown = min(len(keep), ss.get(f"{key}_limit", limit))
+    if not q:
+        records = df.iloc[:shown].to_dict("records")
+        cells = [[c.render(r) for c in cols] for r in records]
     st.html(f'<div class="il-head" style="--cols:{" ".join(c.width for c in cols)}">'
             + "".join(f'<div>{e(c.label)}</div>' for c in cols) + "</div>")
     clicked = None

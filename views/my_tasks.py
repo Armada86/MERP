@@ -1,3 +1,4 @@
+import pandas as pd
 import streamlit as st
 
 from merp import auth, db, items, items_ui, label_ui, services, steps, ui, util
@@ -33,8 +34,16 @@ tasks = db.df("""
              t.due_date NULLS LAST, j.id, t.sequence""",
     uid=user["id"], depts=list(user["department_ids"]))
 catalog = db.df("SELECT id, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
-# the materials of all the tasks on the page and who is on each clock: one query each (it used to be one per task)
-task_ids = [int(i) for i in tasks["id"]]
+is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
+mine = tasks[is_mine]
+queue_all = tasks[~is_mine]
+# The department queue can be hundreds of tasks: the first QUEUE_STEP are drawn (they are the most urgent, the list is in that order) and a button shows more.
+# Only the tasks drawn are looked up below, so a long queue costs the same as a short one.
+QUEUE_STEP = 20
+queue_shown = min(len(queue_all), st.session_state.get("mw_queue_limit", QUEUE_STEP))
+queue = queue_all.iloc[:queue_shown]
+task_ids = [int(i) for i in pd.concat([mine["id"], queue["id"]])]
+# the materials of the tasks on the page and who is on each clock: one query each (it used to be one per task)
 tm_all = db.df("""SELECT tm.task_id, tm.id, tm.material_id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
                   FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
                   WHERE tm.task_id = ANY(:ids) ORDER BY m.name""", ids=task_ids)
@@ -44,9 +53,6 @@ item_counts = items.counts_df(task_ids)                            # what each t
 item_tot = items.item_totals(task_io["item_id"].tolist())          # made / used of those items over all tasks (for "available")
 draws_all = services.lot_draws(task_ids)                           # what each task has taken from lots (the labels that were scanned)
 
-is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
-mine = tasks[is_mine]
-queue = tasks[~is_mine]
 running = int((mine["status"] == "in_progress").sum())
 if st.session_state.get("_flash_err"):
     st.error(st.session_state.pop("_flash_err"))
@@ -59,6 +65,10 @@ st.caption(f"{len(mine)} assigned to you" + (f", {running} running" if running e
 
 # The actions run as button callbacks: Streamlit runs a callback BEFORE it runs the page again, so a tap runs the page once and shows the
 # result. (Doing the work after the click and then calling st.rerun() ran the whole page twice: the screen blinked twice and took seconds.)
+def _more_queue(n: int) -> None:
+    st.session_state["mw_queue_limit"] = n
+
+
 def _flash(msg: str) -> None:
     st.session_state["_flash_err"] = msg
 
@@ -283,11 +293,14 @@ if not up_next.empty:
         card(t, is_queue=False)
 
 if user["department_ids"]:
-    st.html(f'<p class="sec">Department queue ({len(queue)})</p>'
+    st.html(f'<p class="sec">Department queue ({len(queue_all)})</p>'
             '<p class="section-note">Unassigned tasks in your departments. Claim one to add it to your list.</p>')
     if queue.empty:
         ui.empty_state("The queue is empty", "New unassigned tasks for your department appear here.")
     for t in queue.itertuples():
         card(t, is_queue=True)
+    if len(queue_all) > queue_shown:
+        st.html(f'<div class="il-more">Showing {queue_shown} of {len(queue_all)} in the queue, the most urgent first.</div>')
+        st.button(f"Show {min(QUEUE_STEP, len(queue_all) - queue_shown)} more", key="mw_queue_more", on_click=_more_queue, args=(queue_shown + QUEUE_STEP,))
 elif user["role"] == "operator":
     st.warning("You have no department yet. Ask an administrator to add your departments (Setups > Employees) so your queue shows tasks.")

@@ -41,9 +41,11 @@ jobs = db.df("""
              CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
              j.due_date NULLS LAST, j.created_at DESC""")
 
-all_customers = db.df("SELECT name FROM customers ORDER BY name")["name"].tolist()
-all_projects = db.df("SELECT p.name, c.name AS customer FROM projects p JOIN customers c ON c.id = p.customer_id ORDER BY p.name")
-project_customer = dict(zip(all_projects["name"], all_projects["customer"]))
+def customers_and_projects():
+    """(customer names, project names, {project: its customer}) for the Add job and Edit job forms. Read when a form opens, not on every run of the page."""
+    customers = db.df("SELECT name FROM customers ORDER BY name")["name"].tolist()
+    projects = db.df("SELECT p.name, c.name AS customer FROM projects p JOIN customers c ON c.id = p.customer_id ORDER BY p.name")
+    return customers, projects["name"].tolist(), dict(zip(projects["name"], projects["customer"]))
 
 
 # ------------------------------------------------------------------------------ shared form pieces
@@ -53,7 +55,7 @@ def job_fields(d: dict | None = None):
     tag = d.get("id", "new")
     number = st.text_input("Job number", d.get("job_number", ""), help="Your own job number. It must be unique.")
     c1, c2 = st.columns(2)
-    names = all_projects["name"].tolist()
+    all_customers, names, _ = customers_and_projects()
     project = c1.selectbox("Project", names, accept_new_options=True, placeholder="Pick one or type a new project",
                            index=names.index(d["project"]) if d.get("project") in names else None, key=f"jf_project_{tag}")
     customer = c2.selectbox("Customer", all_customers, accept_new_options=True,
@@ -70,7 +72,7 @@ def job_error(number, project, customer, job_id=None):
         return "Enter a job number."
     if not project:
         return "Choose or enter a project."
-    if project not in project_customer and not customer:
+    if project not in customers_and_projects()[2] and not customer:
         return "Enter the customer for this new project."
     taken = db.scalar("SELECT 1 FROM jobs WHERE lower(job_number) = lower(:n) AND id IS DISTINCT FROM :j",
                       n=number, j=job_id)

@@ -343,6 +343,16 @@ Every tap on a Streamlit page runs the whole script again, and each database rea
   after its last use) is **run once more on a fresh one** (`db._read`), so nobody sees an error for it. Writes are unchanged (`get_engine().begin()`: one transaction, rolled back as a whole). Measured with a proxy that adds 40 ms per trip:
   opening a job 2.4-3.5 s before, about 1.0 s now; back to all jobs 1.9 s, now 0.44 s. `pd.read_sql` is also `pd.read_sql_query` now (the first one runs an extra catalog query to check whether the text is a table name).
   Rules for new code: a read that runs on every tap uses `db.df`, `db.df_fresh` or `db.read_scalar`, never `db.scalar` / `db.one` (those open a transaction); do not add `pool_pre_ping`.
+- **Big lists (measured on a database with 200 jobs, 4,800 tasks, 24,000 parts and 120,000 counts):** a page costs what it draws, so the lists only draw what is on screen.
+  - **Materials** reads the made list (`items.stock_df`, every counted part of every scope) **only when its Parts, Sub-assemblies or Assemblies tab is open**; the numbers on the tabs
+    come from `items.level_counts()`, one small query. Opening the raw-material tab went from 1.6 s to 0.14 s. `stock_df` also fills its in-process columns in one go (it used to set
+    one cell at a time), so the Parts tab went from 1.9 s to 0.6 s.
+  - **`ui.item_list`** builds the cells of the rows on screen only (30 at a time, "Show more" for the rest); the whole list is read only to search it.
+  - **My work** draws the department queue 20 tasks at a time ("Show 20 more", most urgent first) and looks up the materials, pieces and clocks of those tasks only. With a long queue it went from 1.9 s to 1.0 s.
+  - **Jobs & tasks** reads the customer and project lists when the Add job / Edit job form opens, not on every run.
+  - **Indexes** (migration 020) on every column that points at another table and had none (the tasks of a scope, the tasks of a person, the labels of a job, the notifications of a task, who did it in the audit log ...).
+    A test (`tests/test_migrations.py`) fails when a new reference column has no index and is not listed as left out on purpose.
+  - Rules for new code: do not build the cells or run a heavy query for a tab or a section the person has not opened; pandas `df.at[...]` in a loop over thousands of rows is slow, build a list and assign the column once.
 - **Actions run once (no double blink):** Start, Pause, Resume, Mark as done, Claim, Save assignees, material add/remove, Reopen job, Open job and the rows of the lists are
   button **callbacks** (`on_click`). Streamlit runs a callback *before* it draws the page again, so a tap runs the page once and shows the result. The old way (do the work
   after the click, then `st.rerun()`) ran the whole page twice: two blinks, and seconds on a slow database. A message for a refused action (a task before this one is not
