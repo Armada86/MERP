@@ -482,8 +482,9 @@ same `[database]` block in the app's Secrets.
 - `merp/`: the logic. It never draws and never imports `screens/` or `views/` (`tests/test_structure.py` checks it). `db.py` (connection, migrations), `auth.py`,
   `permissions.py`, `audit.py`, `live.py`, `notifications.py`, `services.py` (jobs, tasks, stock, labels), `items.py`, `steps.py`, `generate.py`, `drawings.py`, `boards.py`, `health.py`,
   `backup.py`, `skid.py`, `labels.py`, `label_book.py` (the list of labels), `catalog.py` (material levels and substrates), `shop_plan.py` (the plan and its stations as data),
+  `people.py` (the saves of accounts, employees and departments, each behind a guard), `queries/` (every question a page asks the database, one module per topic; it only reads),
   `export.py`, `schema.sql`, `migrations/`. A few of them read the signed-in person, the secrets or the cache from Streamlit (listed in the structure test); the rest work without it.
 - `screens/`: everything that draws and is used by more than one page: `ui.py` (helpers every page uses), `items_ui.py` (the tree and counting), `lots_ui.py`, `label_ui.py`, `label_book_ui.py`,
   `reopen_ui.py`, `stock_ui.py`, `catalog_ui.py`, `shop_layout_ui.py` (the plan editor and the Overview plan), `shop_editor.py` (its component, in `components/shop_editor/`).
-- `views/`: one file per page.
+- `views/`: one file per page. A page draws and calls functions; it does not write SQL (a test checks it): reads come from `merp.queries`, saves from the logic modules.
 - `tests/`: the pytest suite. `static/fonts/`: the font. `assets/`: the shop plan drawing. `tools/`: the restore tool and the plan builder.

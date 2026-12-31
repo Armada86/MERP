@@ -57,6 +57,29 @@ def create_material(name: str, unit: str, stock: float, reorder: float, type_id,
     return mid
 
 
+@permissions.guard("setup.materials")
+def update_material(material_id: int, name: str, unit: str, reorder: float, active: bool, type_id, category_id, substrate_id, thickness, length, width,
+                    size_unit: str = "mm", by: int | None = None) -> None:
+    """Save a material's details (its stock is not changed here). The cutting rules inside it follow a new name. ValueError for any size unit but mm or in."""
+    from merp import generate
+    if size_unit not in ("mm", "in"):
+        raise ValueError("The size unit is millimeters (mm) or inches (in).")
+    before = db.df_fresh("SELECT name, unit, reorder_level, active, size_unit FROM raw_materials WHERE id = :i", i=int(material_id))
+    if before.empty:
+        raise ValueError("That material does not exist any more.")
+    b = before.iloc[0]
+    unit = unit.strip() or "pcs"
+    db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, type_id=:t, category_id=:c, "
+           "substrate_id=:s, thickness=:th, length=:ln, width=:wd, size_unit=:su WHERE id=:i",
+           n=name.strip(), u=unit, r=reorder, a=active, t=type_id, c=category_id, s=substrate_id,
+           th=thickness, ln=length, wd=width, su=size_unit, i=int(material_id))
+    audit.record("material.edit", "material", int(material_id), {"before": {"name": b["name"], "unit": b["unit"], "reorder_level": float(b["reorder_level"]),
+                                                                           "active": bool(b["active"]), "size_unit": util.nn(b["size_unit"]) or "mm"},
+                                                                 "after": {"name": name.strip(), "unit": unit, "reorder_level": reorder, "active": active,
+                                                                           "size_unit": size_unit}})
+    generate.rename_material(b["name"], name.strip())
+
+
 def stock_mismatches():
     """Materials whose stock_qty is not the sum of their ledger rows (someone changed the number outside the app)."""
     return db.df_fresh("""SELECT m.id, m.name, m.unit, m.stock_qty, COALESCE(SUM(s.qty), 0) AS ledger_qty
@@ -797,6 +820,7 @@ def finish_defaults(rows, drawn: dict) -> tuple[dict, dict]:
     return start, covered
 
 
+@permissions.guard("setup.people")
 def import_employees(rows: list[tuple[str, str]]) -> tuple[int, list[str]]:
     """rows: (employee_no, full_name). Username = employee number, role = operator.
     Existing employee numbers / usernames are skipped. Imported accounts get a random
