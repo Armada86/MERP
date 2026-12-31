@@ -10,7 +10,7 @@ import bcrypt
 import streamlit as st
 from sqlalchemy import text
 
-from . import audit, db
+from . import audit, db, permissions
 
 ROLES = ["admin", "supervisor", "operator"]
 MAX_ATTEMPTS = 5       # every 5th wrong password in a row locks the account; the lock doubles each time: 1, 2, 4, 8, then 15 minutes
@@ -45,7 +45,8 @@ def password_problems(password: str) -> list[str]:
 
 
 def set_password(employee_id: int, password: str, must_change: bool = False) -> None:
-    """A new password; a lock and the wrong-password count are cleared and every device is signed out."""
+    """A new password; a lock and the wrong-password count are cleared and every device is signed out. A person may set their own; anybody else's is for an administrator."""
+    permissions.require_self_or("account.password", employee_id)
     db.run("UPDATE employees SET password_hash = :p, must_change = :m, failed_attempts = 0, locked_until = NULL WHERE id = :i",
            p=hash_password(password), m=must_change, i=employee_id)
     revoke_sessions(employee_id)

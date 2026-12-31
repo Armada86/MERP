@@ -28,7 +28,7 @@ In a sandbox without Postgres, start a local cluster on another port and point `
 
 ## Where things are
 
-- `app.py` navigation, sign-in gate, live refresh. `views/` the pages. `merp/` the logic: `services.py` (jobs, tasks, stock, labels), `items.py` and `items_ui.py` (parts, assemblies, recipes, counting, the tree), `steps.py` (manufacturing steps), `skid.py` and `labels.py` (labels), `lots.py` and `lots_ui.py` (material lots), `auth.py`, `audit.py`, `live.py`, `db.py`, `ui.py`.
+- `app.py` navigation, sign-in gate, live refresh. `views/` the pages. `merp/` the logic: `services.py` (jobs, tasks, stock, labels), `items.py` and `items_ui.py` (parts, assemblies, recipes, counting, the tree), `steps.py` (manufacturing steps), `skid.py` and `labels.py` (labels), `lots.py` and `lots_ui.py` (material lots), `auth.py`, `permissions.py` (who may do what, checked in the logic layer), `backup.py` (the backup file and the restore), `audit.py`, `live.py`, `db.py`, `ui.py`.
 - `merp/schema.sql` is the baseline. Every later schema change is a **new numbered file** in `merp/migrations/` (never edit one that has run). Migrations run once, in order, at start-up.
 - `README.md` documents every feature. Update it in the same change.
 - The `*.skill` files are packaged copies of the user's skills (`app-security`, `streamlit-ui`, `app-testing`, `app-data-integrity`). Use those skills for security, UI, testing and data-integrity work.
@@ -42,5 +42,6 @@ In a sandbox without Postgres, start a local cluster on another port and point `
 - **Voiding a label** keeps it in the list (a barcode may already be on a skid); reopening or deleting a task asks what to do with its parts and labels.
 - **Dialogs:** opening one holds the live refresh (`live.hold`), and a dialog that shows a result after saving must keep the hold. Releasing it closes the dialog a few seconds later.
 - **Streamlit:** buttons act through callbacks; a fragment does not read the database per click; `st.html` removes inline SVG; `NaN` counts as true; a widget key must be unique.
+- **Permissions are checked twice:** the page hides the button and the function refuses (`@permissions.guard("action")`, rules in `merp/permissions.py`). A new destructive or setup function gets a guard and a line in `tests/test_permissions.py`. What cannot be undone asks for typed confirmation (`ui.confirm(..., type_to_confirm=...)`).
 - **Time zone** is Toronto; "today" means Toronto's today.
 - **Sign-in:** the session token lives in a cookie and in browser storage, because Community Cloud hides cookies from the app. The database keeps only its hash.

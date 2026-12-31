@@ -1,7 +1,7 @@
 """Setup health (Setups > Health): what stops the app from working by itself, in words for the person."""
 import pytest
 
-from merp import db, generate, health, steps
+from merp import backup, db, generate, health, steps
 from tests import factories as f
 from tests.test_drawings import _sheet_material
 from tests.test_pages import signed_in
@@ -128,6 +128,8 @@ def test_a_shop_with_everything_set_up_has_no_issue_and_one_failing_check_does_n
     steps.set_employee_departments(f.employee("ann"), [d])
     _save([_shape(1, "BENCH", d)])
     steps.set_station_steps("s1", [r.letter for r in steps.steps_df().itertuples()])
+    assert [i["key"] for i in health.check()] == ["backup_old"]                                        # (the one thing left: nobody has made a backup yet)
+    backup.record_download({"tables": {"jobs": {"rows": 1}}}, 10)
     assert health.check() == []
     assert health.counts([]) == {"blocks": 0, "check": 0, "info": 0}
 
@@ -137,6 +139,16 @@ def test_a_shop_with_everything_set_up_has_no_issue_and_one_failing_check_does_n
     db.run("UPDATE process_steps SET department_id = NULL WHERE letter = 'L'")
     got = health.check()
     assert [i["severity"] for i in got] == ["blocks", "check"] and got[1]["title"] == "A check could not run" and "broken" in got[1]["why"]
+
+
+def test_a_backup_older_than_thirty_days_or_none_is_a_check_and_a_fresh_one_is_not():
+    got = _by_key()["backup_old"]
+    assert got["severity"] == "check" and got["area"] == "Backup" and got["items"] == ["No backup has been made in the app yet"]
+    backup.record_download({"tables": {"jobs": {"rows": 1}}}, 10)
+    assert "backup_old" not in _by_key()
+    db.run("UPDATE audit_log SET at = now() - interval '45 days' WHERE action = 'backup.download'")
+    got = _by_key()["backup_old"]
+    assert got["items"][0].startswith("Last backup: ") and "45 days ago" in got["items"][0]
 
 
 def test_issues_come_most_serious_first_with_their_counts():
@@ -162,6 +174,7 @@ def test_the_health_area_opens_for_an_admin_shows_the_counts_and_its_button_goes
     steps.set_employee_departments(admin, [dept])
     _save([_shape(1, "BENCH", dept)])
     steps.set_station_steps("s1", [r.letter for r in steps.steps_df().itertuples()])
+    backup.record_download({"tables": {"jobs": {"rows": 1}}}, 10)
     ok.session_state["setups_area"] = "Health"
     ok.run()
     assert not ok.exception and any("Everything the app needs is set up" in s.value for s in ok.success)

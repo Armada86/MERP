@@ -354,7 +354,7 @@ def _ask_delete(sid: int, ids: list[int], show: bool = False) -> None:
     ui.confirm(f"Delete {n} item{'s' if n != 1 else ''} and erase {'their' if n != 1 else 'its'} history?",
                f"{shown}.\n\n" + "; ".join(why) + f".\n\nDeleting {'them' if n != 1 else 'it'} erases {', '.join(bits) or 'their history'}. The counted pieces disappear from the made-parts lists, "
                "nothing is put back into stock, and it cannot be undone. The printed labels stay in Labels made. It is written in the audit log.",
-               "Yes, erase the history and delete", lambda i=ids, s=sid: _delete_many(s, i, True), keep_label=keep)
+               "Yes, erase the history and delete", lambda i=ids, s=sid: _delete_many(s, i, True), keep_label=keep, type_to_confirm="erase")
 
 
 def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[str] | None = None) -> None:

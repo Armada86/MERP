@@ -512,7 +512,7 @@ with st.container(key="jobactions"):         # two columns on a phone (CSS in ui
             if st.button("Delete job", key=f"danger-delete-{job_id}", icon=":material/delete:", width="stretch"):
                 ui.confirm("Delete this job?", "The job and all of its tasks are permanently removed. This cannot be undone. "
                            "Material that its finished tasks took out of stock is put back.",
-                           "Yes, delete the job", _delete, keep_label="No, keep it")
+                           "Yes, delete the job", _delete, keep_label="No, keep it", type_to_confirm=str(job["job_number"]))
 if cancelled and not is_admin:
     st.caption("This job is cancelled. Only an administrator can reopen it.")
 

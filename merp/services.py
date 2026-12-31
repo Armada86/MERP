@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import text
 
-from . import audit, db, items, notifications, skid, util
+from . import audit, db, items, notifications, permissions, skid, util
 
 TASK_STATUSES = ["pending", "in_progress", "paused", "blocked", "completed"]
 
@@ -40,6 +40,7 @@ def adjust_stock(material_id: int, delta: float, note: str, by: int | None) -> f
         return move_stock(conn, material_id, delta, "receipt" if delta > 0 else "issue", note=note.strip(), by=by)
 
 
+@permissions.guard("setup.materials")
 def create_material(name: str, unit: str, stock: float, reorder: float, type_id, category_id, substrate_id, thickness, length, width,
                     by: int | None = None, size_unit: str = "mm") -> int:
     """Add a material. thickness, length and width are typed in size_unit ('mm' or 'in'). ValueError for any other unit."""
@@ -268,6 +269,7 @@ def update_scope(scope_id: int, number: str, title: str, description: str = "") 
            num=number.strip(), t=title.strip(), d=description or None, s=scope_id)
 
 
+@permissions.guard("scope.delete")
 def delete_scope(scope_id: int) -> None:
     """The tasks of the scope are kept: they go back directly under the job. Its parts and recipes are deleted, and the tasks lose
     their lines of what they made and used."""
@@ -276,6 +278,7 @@ def delete_scope(scope_id: int) -> None:
         conn.execute(text("DELETE FROM scopes WHERE id = :s"), {"s": scope_id})
 
 
+@permissions.guard("task.delete")
 def delete_task(task_id: int, by: int | None = None, parts: str = "keep", labels: str = "keep", reason: str = "") -> None:
     """Delete a task. The material it used, or took from a lot, goes back into stock (and the ledger says so).
     parts: 'keep' leaves the pieces it counted in stock (they stay, no longer tied to a task); 'take_back' cancels every count of the task first.
@@ -300,6 +303,7 @@ def delete_task(task_id: int, by: int | None = None, parts: str = "keep", labels
                                                           "labels_voided": sorted(voided), "reason": reason or None}, conn=conn)
 
 
+@permissions.guard("job.delete")
 def delete_job(job_id: int, by: int | None = None) -> None:
     """Delete a job with its tasks and scopes. Material used by its finished tasks goes back into stock."""
     with db.get_engine().begin() as conn:
@@ -313,6 +317,7 @@ def delete_job(job_id: int, by: int | None = None) -> None:
         audit.record("job.delete", "job", job_id, {"job_number": info[0], "project": info[1], "materials_returned_to_stock": restored}, conn=conn)
 
 
+@permissions.guard("job.reopen")
 def reopen_job(job_id: int) -> None:
     with db.get_engine().begin() as conn:
         conn.execute(text("UPDATE jobs SET status = 'pending' WHERE id = :j"), {"j": job_id})
@@ -339,6 +344,7 @@ def reopen_preview(task_id: int) -> dict:
     return {"parts": parts, "skids": skids}
 
 
+@permissions.guard("task.reopen")
 def reopen_task(task_id: int, by: int | None = None, parts: str = "keep", labels: str = "keep", reason: str = "") -> bool:
     """Undo 'Mark as done' (administrators): the task goes back to Paused with its time kept, and the material it used goes back into stock.
     parts: 'keep' leaves the pieces it counted in stock (it continues from those counts); 'take_back' cancels every count of the task (stock goes
@@ -486,6 +492,7 @@ def set_task_status(task_id: int, status: str, by: int | None = None, crew: bool
     return job_id is not None
 
 
+@permissions.guard("job.cancel")
 def cancel_job(job_id: int) -> None:
     """Cancel a job and stop the clocks of its running tasks, so reopening it later does not
     count the time it sat cancelled as worked."""

@@ -3,7 +3,7 @@ in order), and the step of a task. Counting at each step is in items.py (pieces 
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db
+from merp import audit, db, permissions
 
 
 ROLES = {"roll": "Rolling", "brake": "Press brake", "assembly": "Assembly (fitting)"}        # what a step can be for, whatever its letter (Setups > Steps)
@@ -16,6 +16,7 @@ def role_letter(role: str, active_only: bool = True) -> str | None:
     return found[0] if found else None
 
 
+@permissions.guard("setup.steps")
 def set_role(letter: str, role: str | None, conn=None) -> None:
     """Say what a step is for (roll, brake, assembly; None: nothing special). A role belongs to one step: it is taken off the step that had it.
     ValueError for an unknown role or step."""
@@ -49,6 +50,7 @@ def steps_df(active_only: bool = True) -> pd.DataFrame:
                  "LEFT JOIN departments d ON d.id = s.department_id" + (" WHERE s.active" if active_only else "") + " ORDER BY s.sequence, s.letter")
 
 
+@permissions.guard("setup.steps")
 def set_department(letter: str, department_id: int | None, conn=None) -> None:
     """Choose the department that does a step (None: none). The task generator puts the tasks of the step there.
     Refused (ValueError) while the step is assigned to a station that does not belong to the new department: that is changed in Setups > Assignment."""
@@ -216,6 +218,7 @@ def employee_departments() -> dict[int, list[int]]:
     return out
 
 
+@permissions.guard("setup.people")
 def set_employee_departments(employee_id: int, department_ids: list[int], conn=None) -> list[int]:
     """Say in which departments a person works (all of them, replacing the old list). ValueError for an unknown person or department, or a switched-off
     department the person was not in already."""
@@ -247,6 +250,7 @@ def _plan_depts() -> dict[str, list[int]]:
     return dict(shop_layout_ui.station_departments(fresh=True))
 
 
+@permissions.guard("setup.stations")
 def add_station(department_id: int, station_id: str) -> None:
     """Make a shape of the shop plan (Setups > Stations) a station of a department. A shape can be a station of several departments. ValueError when the shape is
     not in the plan or the department is gone; nothing changes when it is a station of this department already."""
@@ -266,6 +270,7 @@ def add_station(department_id: int, station_id: str) -> None:
         audit.record("station.add", "station", None, {"station": station_id, "department": int(department_id), "name": shop_layout_ui._name(shapes[station_id].get("label"))}, conn=conn)
 
 
+@permissions.guard("setup.stations")
 def remove_station(station_id: str, department_id: int | None = None) -> None:
     """Take a station off a department (off every department when none is given). The steps of that department done at it are taken off it too (a step keeps its
     department); the steps of the station's other departments stay. Tasks that name it keep their department."""
@@ -302,6 +307,7 @@ def station_steps() -> dict[str, list[str]]:
     return out
 
 
+@permissions.guard("setup.stations")
 def set_station_steps(station_id: str, letters: list[str], department_id: int | None = None) -> list[str]:
     """Say which steps of a department are done at a station. The station must be a shape of the plan linked to that department (the department can be left out
     for a station that belongs to one only); every step put there becomes a step of that department (the tasks of the step go to it). A station of several
@@ -348,6 +354,7 @@ def set_station_steps(station_id: str, letters: list[str], department_id: int | 
     return letters
 
 
+@permissions.guard("setup.steps")
 def save_step(letter: str, name: str, active: bool = True) -> None:
     """Add a step (a new letter) or rename / switch off an existing one (to change its letter: rename)."""
     letter, name = str(letter).strip().upper(), " ".join(str(name).split())

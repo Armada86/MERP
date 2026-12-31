@@ -8,7 +8,7 @@ import logging
 
 import pandas as pd
 
-from merp import db, generate, services, shop_layout_ui, steps
+from merp import backup, db, generate, services, shop_layout_ui, steps, util
 from merp.util import nn
 
 log = logging.getLogger(__name__)
@@ -203,7 +203,22 @@ def open_tasks_without_station_or_operator() -> list[dict]:
     return out
 
 
-CHECKS = [steps_without_department, steps_without_role, rules_on_switched_off_steps, materials_for_drawings, ambiguous_materials, rules_in_no_material,
+# ---------------------------------------------------------------- the backup
+def backup_is_old() -> list[dict]:
+    last = backup.last_download()
+    if last is not None and str(last) != "NaT":
+        days = (util.today() - util.local(last).date()).days
+        if days <= backup.STALE_DAYS:
+            return []
+        when = f"Last backup: {util.local(last):%b %d, %Y} ({days} days ago)"
+    else:
+        when = "No backup has been made in the app yet"
+    return [_issue("backup_old", CHECK, f"No backup in the last {backup.STALE_DAYS} days",
+                   "If the database is lost or something is deleted for good, a recent backup is the way back. The database host's own history is the first way, "
+                   "and the file is the second.", [when], "Backup", "Open Backup and press Prepare a backup, then download the file and keep it somewhere private.")]
+
+
+CHECKS = [backup_is_old, steps_without_department, steps_without_role, rules_on_switched_off_steps, materials_for_drawings, ambiguous_materials, rules_in_no_material,
           stock_not_matching_history, departments_without_people, people_without_department, stations_and_steps, open_tasks_without_station_or_operator]
 
 
