@@ -248,13 +248,22 @@ def materials_area():
                              "Changing it does not convert the numbers already typed.")
 
     def dim_inputs(box, unit, row=None, tag="new"):
+        """The three size boxes (text, so a fraction can be typed: 1/8, 1 1/2). Returns what was typed; read_dims turns it into numbers."""
         get = (lambda k: None) if row is None else (lambda k: util.nn(row[k]))
         out = []
         for col, (label, k) in zip(box, [("Thickness", "thickness"), ("Length", "length"), ("Width", "width")]):
-            v = get(k)
-            out.append(col.number_input(f"{label} ({unit})", min_value=0.0, value=None if v is None else float(v), step=0.1 if unit == "mm" else 0.125,
-                                        format="%.3f" if unit == "mm" else "%.4f", key=f"dim_{k}_{tag}"))
+            out.append(col.text_input(f"{label} ({unit})", util.format_size(get(k), unit), key=f"dim_{k}_{tag}", max_chars=20,
+                                      placeholder="0.125 or 1/8" if unit == "in" else "3 or 12.5",
+                                      help="A number or a fraction: 0.125, 1/8, 1 1/2." if unit == "in" else "A number, or a fraction such as 1/2."))
         return out
+
+    def read_dims(*typed):
+        """(thickness, length, width) as numbers from what was typed, or None after showing what is wrong."""
+        try:
+            return tuple(util.parse_size(t) for t in typed)
+        except ValueError as ex:
+            st.error(str(ex))
+            return None
 
     @st.dialog("Add material")
     def add_dialog():
@@ -270,9 +279,11 @@ def materials_area():
             reorder = b.number_input("Reorder level", min_value=0.0, step=1.0, format="%.3f",
                                      help="You get a low-stock warning at or below this amount.")
             if st.form_submit_button("Add material", type="primary"):
+                dims = read_dims(th, ln, wd)
                 if not name.strip():
                     st.error("Enter a name.")
-                else:
+                elif dims is not None:
+                    th, ln, wd = dims
                     ui.open_item("su_mat", services.create_material(
                         name.strip(), unit.strip() or "pcs", stock, reorder, tid, cid, sid, th, ln, wd, by=user["id"], size_unit=size_unit))
                     live.release()
@@ -306,7 +317,11 @@ def materials_area():
             reorder = a.number_input("Reorder level", min_value=0.0, value=float(row["reorder_level"]),
                                      step=1.0, format="%.3f")
             active = b.checkbox("Active", bool(row["active"]))
+            dims = None
             if st.form_submit_button("Save changes", type="primary"):
+                dims = read_dims(th, ln, wd)
+            if dims is not None:
+                th, ln, wd = dims
                 db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, type_id=:t, category_id=:c, "
                        "substrate_id=:s, thickness=:th, length=:ln, width=:wd, size_unit=:su WHERE id=:i",
                        n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, t=tid, c=cid, s=sid,
