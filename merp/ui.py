@@ -513,13 +513,18 @@ def task_list(df: pd.DataFrame, show_job: bool = True) -> None:
         st.markdown('<hr class="hair">', unsafe_allow_html=True)
 
 
-def confirm(title: str, body: str, confirm_label: str, action, keep_label: str = "Keep working") -> None:
-    """Open a modal that asks before running `action`. Call it from the button's click handler."""
+def confirm(title: str, body: str, confirm_label: str, action, keep_label: str = "Keep working", type_to_confirm: str | None = None) -> None:
+    """Open a modal that asks before running `action`. Call it from the button's click handler.
+    type_to_confirm: for what cannot be undone, the confirm button stays off until that text is typed (capitals and spaces at the ends do not matter)."""
     @st.dialog(title)
     def _dialog():
         st.write(body)
+        wait = False
+        if type_to_confirm:
+            typed = st.text_input(f"Type {type_to_confirm} to confirm", key=f"typed-confirm-{title}", placeholder=type_to_confirm)
+            wait = " ".join(typed.split()).casefold() != " ".join(type_to_confirm.split()).casefold()
         a, b = st.columns(2)
-        if a.button(confirm_label, type="primary", width="stretch"):
+        if a.button(confirm_label, type="primary", width="stretch", disabled=wait):
             live.release()
             action()
             st.rerun()
@@ -692,7 +697,7 @@ def close_detail(key: str) -> None:
 
 
 # Which Setups sections each role may open, and the list key each section uses.
-SETUP_AREAS = {"admin": ["Materials", "Departments", "Stations", "Steps", "Employees", "Assignment", "Health"]}
+SETUP_AREAS = {"admin": ["Materials", "Departments", "Stations", "Steps", "Employees", "Assignment", "Health", "Backup"]}
 SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat"}
 
 

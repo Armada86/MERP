@@ -1,0 +1,23 @@
+# Dependabot proposes updates as pull requests; the tests run on each one. Nothing merges by itself: every pull request waits for a person.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      python-patches:
+        update-types: ["patch"]
+    ignore:
+      # The page CSS reaches into Streamlit's own markup, so a new minor or major version is tried in a copy of the app first (see requirements.txt).
+      - dependency-name: "streamlit"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+    labels: ["dependencies"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    labels: ["dependencies"]

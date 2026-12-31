@@ -10,7 +10,7 @@ import re
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db, items, services, shop_layout_ui, steps
+from merp import audit, db, items, permissions, services, shop_layout_ui, steps
 
 LEVEL_PLURAL = {"part": "parts", "subassembly": "sub-assemblies", "assembly": "assemblies"}
 
@@ -60,6 +60,7 @@ def rules_outside(material_names, rules: pd.DataFrame | None = None) -> pd.DataF
     return rules[pd.Series([(not _norm(util_nn(m))) or _norm(util_nn(m)) not in known for m in rules["material"]], index=rules.index, dtype=bool)]
 
 
+@permissions.guard("setup.rules")
 def rename_material(old: str, new: str) -> int:
     """A material was renamed in Setups > Materials: the rules inside it follow the new name. Returns how many rules moved."""
     if _norm(old) == _norm(new) and util_nn(old) == util_nn(new):
@@ -84,6 +85,7 @@ def rule_text(r) -> str:
     return util_nn(r.pattern) or "?"
 
 
+@permissions.guard("setup.rules")
 def add_rule(material: str | None, thickness: str | None, step: str) -> None:
     """A rule: a part of this material (empty: any) and this thickness (empty: any) starts at this step. At least one of the two is needed."""
     material, thickness = items.clean_material(material), items.clean_material(thickness, "thickness")
@@ -109,6 +111,7 @@ def material_rule(material: str | None, rules: pd.DataFrame | None = None):
     return None if mine.empty else mine.iloc[0]
 
 
+@permissions.guard("setup.rules")
 def set_material_rule(material: str, step: str) -> None:
     """Say at which step the parts of a material start (the material page has only the step: its thickness is part of the material). Replaces the step of the
     material's rule when it has one. ValueError for a material with no name or a step that is not active."""
@@ -133,6 +136,7 @@ def set_material_rule(material: str, step: str) -> None:
         audit.record("step_rule.set", "step", None, {"material": material, "before": None if old is None else old[2], "after": step}, conn=conn)
 
 
+@permissions.guard("setup.rules")
 def delete_rule(rule_id: int) -> None:
     with db.get_engine().begin() as conn:
         row = conn.execute(text("DELETE FROM step_rules WHERE id = :i RETURNING material, thickness, pattern, step"), {"i": int(rule_id)}).first()

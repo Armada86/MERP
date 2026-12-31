@@ -8,7 +8,7 @@ import re
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db, steps
+from merp import audit, db, permissions, steps
 
 LEVELS = ["part", "subassembly", "assembly"]
 LEVEL_LABEL = {"part": "Part", "subassembly": "Sub-assembly", "assembly": "Assembly"}
@@ -348,6 +348,7 @@ def delete_items(item_ids, erase_history: bool = False, by: int | None = None) -
     ids = sorted({int(i) for i in item_ids})
     if not ids:
         return []
+    permissions.require("item.delete", by)
     if erase_history and (by is None or db.scalar("SELECT role FROM employees WHERE id = :b", b=int(by)) != "admin"):
         raise ValueError("Only an administrator can erase the counted history of an item.")
     with db.get_engine().begin() as conn:

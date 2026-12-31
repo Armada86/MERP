@@ -4,7 +4,7 @@ A label is made from part-number lines ("P001-01-24-003 x10"); every line that n
 import pandas as pd
 from sqlalchemy import text
 
-from merp import audit, db, items, labels
+from merp import audit, db, items, labels, permissions
 
 
 def resolve(conn, task_id: int | None, job_id: int, part_text: str) -> tuple[dict[int, int], list[str]]:
@@ -95,6 +95,7 @@ def preview(skid_id: int) -> dict | None:
             "unlinked": unlinked}
 
 
+@permissions.guard("label.void")
 def void(skid_id: int, by: int | None, parts: str = "take_back", reason: str = "") -> bool:
     """Void a label (it stays in the list, marked voided, and is not printed again) and, with parts='take_back', take back the pieces it carries from
     the stock of made parts (new rows: the old ones stay). parts='keep' voids only the label. False if the label is unknown or already voided."""

@@ -1,12 +1,14 @@
-# Ranges that include the versions the test suite runs on (tests/). The page CSS reaches into Streamlit's own markup (data-testid, st-key-*),
-# so a new Streamlit minor version is tried here and in a copy of the app before it is allowed: raise the upper limit only after that.
-streamlit>=1.55,<1.70
-sqlalchemy>=2.0,<2.2
-psycopg[binary]>=3.2,<3.4
-bcrypt>=4.0,<6
-pandas>=2.0,<4
-openpyxl>=3.1,<4
-python-barcode>=0.15,<0.17
-pillow>=10,<14          # app.py opens the favicon with it (Streamlit brings it in too)
-tzdata>=2024.1          # time zone data for America/Toronto where the system has none
-pypdf>=5,<8             # reads the title blocks of part drawings (PDF)
+# Exact versions: the ones the test suite runs on (the same file installs in GitHub's test run and on Community Cloud), so a deploy cannot pick up a newer
+# release by surprise. They are raised through Dependabot's pull requests (.github/dependabot.yml): the tests run on each, and Streamlit is raised only after
+# the pages were looked at in a copy of the app, because the page CSS reaches into Streamlit's own markup (data-testid, st-key-*).
+# Only the libraries the app uses itself are listed; what they bring in (numpy, altair, ...) is chosen by pip.
+streamlit==1.68.0
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.9
+bcrypt==5.1.0
+pandas==3.0.5
+openpyxl==3.1.5
+python-barcode==0.16.1
+pillow==13.0.0          # app.py opens the favicon with it (Streamlit brings it in too)
+tzdata>=2024.1          # time zone data for America/Toronto where the system has none (a data file, no code: left open)
+pypdf==6.17.0           # reads the title blocks of part drawings (PDF)

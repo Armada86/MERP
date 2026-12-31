@@ -3,7 +3,7 @@ The other pages show status; jobs and tasks are managed on the Jobs & tasks page
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, catalog, db, health, live, services, ui, util
+from merp import audit, auth, backup, catalog, db, health, live, permissions, services, ui, util
 from merp import generate
 from merp import steps as steps_mod
 from merp import shop_layout_ui
@@ -17,7 +17,7 @@ if user["role"] not in ui.SETUP_AREAS:
 st.title("Setups")
 st.caption("Add and change employees, materials, departments, the stations of the shop plan, steps and assignments. Jobs and tasks are on the Jobs & tasks page.")
 
-AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Stations": "map", "Steps": "pin", "Assignment": "account_tree", "Health": "checklist"}
+AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Stations": "map", "Steps": "pin", "Assignment": "account_tree", "Health": "checklist", "Backup": "download"}
 areas = ui.SETUP_AREAS[user["role"]]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
@@ -544,4 +544,43 @@ def health_area():
                 st.button(f"Open {i['area']}", key=f"health-{i['key']}", on_click=_health_go, args=(i["area"],), icon=":material/arrow_forward:")
 
 
-{"Employees": employees_area, "Materials": materials_area, "Departments": departments_area, "Stations": shop_layout_area, "Steps": steps_area, "Assignment": assignment_area, "Health": health_area}[area]()
+def _prepare_backup() -> None:
+    """Callback of Prepare a backup: read the whole database into one file (kept for this session) and write who did it in the audit log."""
+    permissions.require("backup.download")
+    data, manifest = backup.export()
+    backup.record_download(manifest, len(data))
+    ss["_backup"] = {"name": f"merp-backup-{util.today():%Y-%m-%d}.zip", "data": data, "rows": sum(t["rows"] for t in manifest["tables"].values()),
+                     "tables": len(manifest["tables"])}
+
+
+def backup_area():
+    """A safety copy of every job, task, stock figure and name, as one file the administrator keeps. No passwords and no sign-in sessions are in it."""
+    st.caption("A safety copy of everything in the app: jobs, tasks, parts, stock, lots, labels, people's names and the audit log. It has no passwords and no sign-in sessions. "
+               "Keep the file somewhere private. Do not post it in a chat or an e-mail to people who should not see your jobs.")
+    last = backup.last_download()
+    if last is None or str(last) == "NaT":
+        st.warning("No backup has been made in the app yet.")
+    else:
+        days = (util.today() - util.local(last).date()).days
+        when = f"{util.local(last):%b %d, %Y}"
+        ago = "today" if days == 0 else f"{days} day{'s' if days != 1 else ''} ago"
+        (st.warning if days > backup.STALE_DAYS else st.success)(f"The last backup was made on {when} ({ago})."
+                                                                 + (f" That is more than {backup.STALE_DAYS} days." if days > backup.STALE_DAYS else ""))
+    st.button("Prepare a backup", key="backup-prepare", on_click=_prepare_backup, icon=":material/inventory:", type="primary",
+              help="Reads the whole database. It takes a few seconds and changes nothing.")
+    made = ss.get("_backup")
+    if made:
+        st.download_button(f"Download {made['name']}", made["data"], file_name=made["name"], mime="application/zip", key="backup-download", icon=":material/download:",
+                           help="The file of the backup just prepared.")
+        kb = len(made["data"]) / 1024
+        st.caption(f"{made['rows']:,} rows from {made['tables']} tables, " + (f"{kb:.0f} KB." if kb < 1024 else f"{kb / 1024:.1f} MB."))
+    with st.expander("If something goes wrong"):
+        st.markdown("**To undo the last hours or days** (a wrong delete, a bad import), use the database host's own history first: "
+                    "in the Neon console choose the project, then *Restore* (or *Branches*), and pick a time before the mistake. "
+                    "How far back it can go depends on your Neon plan: please look it up there once and write it down.\n\n"
+                    "**To use a backup file** (the host's history does not reach back far enough, or the host is gone): ask for it to be restored with "
+                    "`tools/restore_backup.py` (the README explains it). It replaces everything in the database by the file, so it is a decision for you, not a routine. "
+                    "After it, everybody signs in again, and one administrator gets a temporary password.")
+
+
+{"Employees": employees_area, "Materials": materials_area, "Departments": departments_area, "Stations": shop_layout_area, "Steps": steps_area, "Assignment": assignment_area, "Health": health_area, "Backup": backup_area}[area]()
