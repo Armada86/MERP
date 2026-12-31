@@ -1,5 +1,7 @@
 """Screens for the parts and assemblies of a scope (rules and data: items.py): the list in a scope, the add and edit dialogs,
 and the "makes / uses" part of the task dialogs."""
+import re
+
 import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
@@ -273,6 +275,51 @@ def _discard_changes(sid: int) -> None:
     st.session_state[f"_items_ok_{sid}"] = "Step changes discarded."
 
 
+def _ticked(sid: int) -> list[int]:
+    """The items whose tick box is ticked in this scope's tree (an item listed in two places counts once)."""
+    ss = st.session_state
+    rx = re.compile(rf"^dsel{sid}_\d+_(\d+)(?:_o\d+)?$")
+    return sorted({int(m[1]) for k, v in ss.items() if isinstance(k, str) and v and (m := rx.match(k))})
+
+
+def _tick_all(sid: int, on: bool) -> None:
+    """Callback of Tick all / Untick all."""
+    for k in st.session_state.get(f"_dkeys{sid}", []):
+        st.session_state[k] = on
+
+
+def _delete_many(sid: int, ids: list[int]) -> None:
+    """Confirm action: delete the items together (all or none). What was refused is told in the message above the tree."""
+    ss = st.session_state
+    try:
+        gone = items.delete_items(ids)
+    except ValueError as ex:
+        ss[f"_items_err_{sid}"] = str(ex)
+        return
+    ss[f"_items_ok_{sid}"] = f"Deleted {', '.join(gone[:8])}{' ...' if len(gone) > 8 else ''}." if len(gone) != 1 else f"Deleted {gone[0]}."
+
+
+def _delete_bar(sid: int) -> None:
+    """Above the tree: tick all / untick all, and Delete ticked (n), which asks first."""
+    n = len(_ticked(sid))
+    with st.container(key=f"tselbar-{sid}"):
+        a, b, c = st.columns([1, 1, 1.6], vertical_alignment="center")
+        a.button("Tick all", key=f"dtick{sid}", icon=":material/check_box:", on_click=_tick_all, args=(sid, True), width="stretch")
+        b.button("Untick all", key=f"duntick{sid}", icon=":material/check_box_outline_blank:", on_click=_tick_all, args=(sid, False), width="stretch")
+        if c.button(f"Delete ticked ({n})", key=f"ddel{sid}", icon=":material/delete:", disabled=not n, width="stretch",
+                    help="Tick the boxes beside the items to delete, then press this. It asks first."):
+            ids = _ticked(sid)
+            why = items.delete_blockers(ids)
+            if why:
+                st.error(items.blocked_message(why))
+            else:
+                names = db.df("SELECT part_number FROM scope_items WHERE id = ANY(:i) ORDER BY part_number", i=ids)["part_number"].tolist()
+                shown = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+                ui.confirm(f"Delete {len(ids)} item{'s' if len(ids) != 1 else ''}?",
+                           f"{shown}. They are removed from the scope's list, together (all or none). What is inside a deleted item and is not ticked stays, at the top of the tree.",
+                           f"Yes, delete {'them' if len(ids) != 1 else 'it'}", lambda i=ids, s=sid: _delete_many(s, i), keep_label="No, keep them")
+
+
 def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[str] | None = None) -> None:
     """One line of the interactive tree: the item, its quantity boxes, a plus button (add inside it) and a menu (edit, take out, delete)."""
     r, d, par, first = x["row"], x["depth"], x["parent"], x["first"]
@@ -281,9 +328,14 @@ def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[st
     desc = util.nn(r.description) or ""
     with st.container(key=f"trow-{sid}-{par or 0}-{rid}{sfx}"):
         c = st.columns([6, 2, 2, 2.4], vertical_alignment="center")
-        c[0].html(f'<div class="tri" style="padding-left:{d * 1.1:.1f}rem">{"<span class=arr>↳</span>" if d else ""}<b>{ui.e(r.part_number)}</b>'
-                  f'<span class="lvl">{ui.e(LABEL[r.level])}</span>' + (f'<span class="rt" title="Steps: Edit steps changes them">{ui.e(steps.route_text(route))}</span>' if route else "")
-                  + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + (f'<div class="d">{ui.e(items.spec(r.material, r.thickness))}</div>' if items.spec(r.material, r.thickness) else "") + "</div>")
+        with c[0], st.container(key=f"tsel-{sid}-{par or 0}-{rid}{sfx}"):               # a tick box, then the item
+            tick = f"dsel{sid}_{par or 0}_{rid}{sfx}"
+            st.session_state.setdefault(f"_dkeys{sid}", []).append(tick)
+            cc = st.columns([1, 12], vertical_alignment="center")
+            cc[0].checkbox(f"Tick {r.part_number} to delete it with others", key=tick, label_visibility="collapsed")
+            cc[1].html(f'<div class="tri" style="padding-left:{d * 1.1:.1f}rem">{"<span class=arr>↳</span>" if d else ""}<b>{ui.e(r.part_number)}</b>'
+                       f'<span class="lvl">{ui.e(LABEL[r.level])}</span>' + (f'<span class="rt" title="Steps: Edit steps changes them">{ui.e(steps.route_text(route))}</span>' if route else "")
+                       + (f'<div class="d">{ui.e(desc)}</div>' if desc else "") + (f'<div class="d">{ui.e(items.spec(r.material, r.thickness))}</div>' if items.spec(r.material, r.thickness) else "") + "</div>")
         if par:
             per = int(x["qty_per"])
             k = f"q{sid}_{par}_{rid}_{per}{sfx}"                 # the value is part of the key: a change from elsewhere shows up as a fresh box
@@ -309,12 +361,12 @@ def _row(sid: int, x: dict, number: dict[int, str], occ: int = 0, route: list[st
                            f"{r.part_number} stays in the scope. If it goes into no other item it is at the top of the tree again, keeping the quantity it had; "
                            "you can put it under another item or delete it.", "Yes, take it out", lambda p=par, i=rid: _unlink(p, i), keep_label="No, keep it")
             if st.button("Delete", key=f"danger-id{sid}_{par or 0}_{rid}{sfx}", icon=":material/delete:", width="stretch"):
-                where = items.usage(rid)
-                if where:
-                    st.session_state[f"_items_err_{sid}"] = f"{r.part_number} is still used in " + " and in ".join(where) + ". Take it out there first."
+                why = items.delete_blockers([rid])
+                if why:
+                    st.session_state[f"_items_err_{sid}"] = items.blocked_message(why)
                 else:
                     ui.confirm(f"Delete {r.part_number}?", "It is removed from the scope's list (what is inside it stays, at the top of the tree).", "Yes, delete it",
-                               lambda i=rid: items.delete_item(i), keep_label="No, keep it")
+                               lambda i=rid, sid=sid: _delete_many(sid, [i]), keep_label="No, keep it")
 
 
 def _add_form(sid: int, depth: int, by_id: dict) -> None:
@@ -442,10 +494,12 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
     ia = ss.get(f"ia{sid}")
     rows = items.tree_order(df, links)
     routes = steps.routes(df["id"]) if not df.empty else {}
+    ss[f"_dkeys{sid}"] = []                                  # (the tick boxes of this run: Tick all / Untick all set them)
     if rows:
+        _delete_bar(sid)
         with st.container(key=f"trow-head-{sid}"):                 # a row container too: the headings stay on one line on a phone
             for col, t in zip(st.columns([6, 2, 2, 2.4]), ("Item", "In one", "Needed", "")):
-                col.html(f'<div class="tri-h">{t}</div>')
+                col.html(f'<div class="tri-h" style="padding-left:{1.95 if t == "Item" else 0}rem">{t}</div>')
     pending = None                                          # depth of the item the open form belongs to: the form goes after everything inside it
     seen: dict[tuple, int] = {}
     for x in rows:

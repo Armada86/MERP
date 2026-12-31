@@ -200,3 +200,57 @@ def test_the_rule_checks_catch_a_row_that_gets_past_the_service():
     db.run("DELETE FROM task_items")
     db.run("UPDATE scope_items SET level = 'part' WHERE id = :i", i=x["sa"])                      # SA-01 becomes a part but is still in A-1's recipe and has its own
     assert "a recipe uses an item of the same or a higher level" in items.violations()
+
+
+# ---------------------------------------------------------------- deleting several items together
+def test_several_items_are_deleted_together_and_what_was_inside_them_stays_at_the_top_with_its_quantity():
+    x = _frame()
+    gone = items.delete_items([x["a"], x["sa"]])                                                  # the assembly and the sub-assembly it holds, in one go
+    assert gone == ["A-1", "SA-01"]
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE scope_id = :s", s=x["scope"]) == 2
+    assert db.scalar("SELECT COUNT(*) FROM item_components WHERE scope_id = :s", s=x["scope"]) == 0   # their recipes went with them
+    assert db.scalar("SELECT qty_needed FROM scope_items WHERE id = :i", i=x["p1"]) == 4         # what was inside is at the top with the quantity it had: 2 SA-01 x 2
+    assert db.scalar("SELECT qty_needed FROM scope_items WHERE id = :i", i=x["p2"]) == 6         # 2 SA-01 x 1 + 4 in A-1
+    assert items.violations() == []
+
+
+def test_one_stuck_item_stops_the_whole_delete_and_each_stuck_item_is_named_with_its_reason():
+    x = _frame()
+    t = f.task(x["job"], x["dept"], "Weld", scope=x["scope"], inputs={x["p1"]: 10}, outputs={})
+    with pytest.raises(ValueError) as e:
+        items.delete_items([x["a"], x["p1"], x["p2"]])
+    msg = str(e.value)
+    assert msg.startswith("Nothing was deleted.") and "P001: it is still used in the recipe of SA-01 and in the tasks 1. Weld" in msg
+    assert "P002" in msg and "the recipe of SA-01" in msg                                        # SA-01 is not being deleted and still needs P002
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE scope_id = :s", s=x["scope"]) == 4  # nothing at all went, not even A-1
+    assert t
+
+
+def test_a_recipe_that_uses_an_item_does_not_stop_the_delete_when_that_recipe_goes_too():
+    x = _frame()
+    assert items.delete_blockers([x["sa"]]) == ["SA-01: it is still used in the recipe of A-1"]
+    assert items.delete_blockers([x["sa"], x["a"]]) == []
+    assert items.delete_blockers([]) == []
+
+
+def test_counted_pieces_stop_a_delete_with_a_sentence_that_says_how_to_take_them_back():
+    x = _frame()
+    t = f.task(x["job"], x["dept"], "Cut", scope=x["scope"], inputs={}, outputs={x["p1"]: 10})
+    f.start(t)
+    items.record(t, x["p1"], "made", 4)
+    why = items.delete_blockers([x["p1"]])
+    assert len(why) == 1 and "pieces of it have been counted" in why[0]
+    with pytest.raises(ValueError, match="Undo in Count pieces"):
+        items.delete_items([x["p1"]])
+    db.run("DELETE FROM task_items WHERE item_id = :i", i=x["p1"])                              # (a task whose lines are gone: only the counts are left)
+    db.run("DELETE FROM item_components WHERE component_id = :i", i=x["p1"])
+    assert items.delete_blockers([x["p1"]]) == ["P001: pieces of it have been counted (made, used or scrapped)"]
+    with pytest.raises(ValueError, match="have been counted"):
+        items.delete_item(x["p1"])
+
+
+def test_deleting_items_is_one_audit_record_each_and_an_empty_list_does_nothing():
+    x = _frame()
+    assert items.delete_items([]) == []
+    items.delete_items([x["a"]])
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'item.delete'") == 1

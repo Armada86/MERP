@@ -428,6 +428,34 @@ def test_the_tree_is_edited_in_place_a_quantity_box_changes_what_goes_into_one_a
     assert items.violations() == []
 
 
+def test_items_are_ticked_in_the_tree_and_the_delete_button_counts_them_and_says_which_one_is_stuck(shop):
+    sc, sa, p1, p2 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"], shop["items"]["p2"]
+    at = _open_tree_editor(shop)
+    delete = lambda: next(b for b in at.button if b.key == f"ddel{sc}")
+    assert delete().label == "Delete ticked (0)" and delete().disabled                    # nothing ticked: nothing to press
+    at.checkbox(key=f"dsel{sc}_{sa}_{p1}").check().run()
+    at.checkbox(key=f"dsel{sc}_{sa}_{p2}").check().run()
+    assert delete().label == "Delete ticked (2)" and not delete().disabled
+    delete().click().run()                                                                 # P-1 is still on tasks: refused in words, nothing opens, nothing goes
+    assert not at.exception, [e.value for e in at.exception]
+    assert any(e.value.startswith("Nothing was deleted.") and "P-1: it is still used in" in e.value for e in at.error), [e.value for e in at.error]
+    assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE scope_id = :s", s=sc) == 3
+    at.button(key=f"duntick{sc}").click().run()                                            # Untick all
+    assert delete().label == "Delete ticked (0)"
+    at.button(key=f"dtick{sc}").click().run()                                              # Tick all
+    assert delete().label == "Delete ticked (3)"
+
+
+def test_the_delete_of_one_item_says_why_it_is_refused_and_does_not_crash(shop):
+    sc, sa, p1 = shop["scope"], shop["items"]["sa"], shop["items"]["p1"]
+    db.run("INSERT INTO item_movements (item_id, task_id, kind, qty) VALUES (:i, :t, 'made', 1)", i=p1, t=shop["tasks"][0])    # (a piece of P-1 was counted)
+    at = _open_tree_editor(shop)
+    at.button(key=f"danger-id{sc}_{sa}_{p1}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    msg = " ".join(e.value for e in at.error)
+    assert "Nothing was deleted." in msg and "pieces of it have been counted" in msg and "Undo in Count pieces" in msg
+
+
 def test_a_new_item_is_added_with_the_plus_button_inside_the_item_and_the_form_stays_for_the_next_one(shop):
     sc, sa = shop["scope"], shop["items"]["sa"]
     at = _open_tree_editor(shop)
@@ -478,7 +506,7 @@ def test_the_item_menu_refuses_to_delete_an_item_that_is_in_use(shop):
     at = _open_tree_editor(shop)
     assert any(b.label == "Edit" and b.key == f"ie{sc}_{sa}_{p1}" for b in at.button)
     at.button(key=f"danger-id{sc}_{sa}_{p1}").click().run()
-    assert any("P-1 is still used in" in e.value for e in at.error)
+    assert any(e.value.startswith("Nothing was deleted.") and "P-1: it is still used in" in e.value for e in at.error)
     assert db.scalar("SELECT COUNT(*) FROM scope_items WHERE id = :i", i=p1) == 1
 
 
