@@ -778,7 +778,7 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
         if done["routes"]:
             bits.append(f"a route (cutting, then rolling or press brake) set on {done['routes']} part{'s' if done['routes'] != 1 else ''}")
         if done["asm_routes"]:
-            bits.append(f"fitting (N) set as the route of {_plural(done['asm_routes'], 'assembly or sub-assembly', 'assemblies and sub-assemblies')}")
+            bits.append(f"fitting ({steps.role_letter('assembly') or 'the Assembly step'}) set as the route of {_plural(done['asm_routes'], 'assembly or sub-assembly', 'assemblies and sub-assemblies')}")
         if done["route_locked"]:
             bits.append(f"{done['route_locked']} kept their route because pieces are already counted on it")
         if done["same"]:
@@ -848,7 +848,7 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
     elif not plan["tree"]:
         add = st.checkbox("Also add the parts the drawings have and this scope does not", key=f"{k}_add",
                           help="They are added as parts with the quantity on the drawing. Without this, those sheets are left out.")
-    route = st.checkbox("Also set the routes: cutting, then rolling or press brake for a part; fitting (N) for an assembly or sub-assembly", value=True, key=f"{k}_route",
+    route = st.checkbox("Also set the routes: cutting, then rolling or press brake for a part; fitting for an assembly or sub-assembly", value=True, key=f"{k}_route",
                         help="The cutting step comes from the cutting rule of the material (Setups > Materials). A bend with a large inside radius (R 1\" or more, and at least 10 times the thickness) "
                              "is rolling (C); a tight radius (R 1/8\", R 5/64\") is a press brake bend (K). Flat parts only get the cutting step. An item that already has a route keeps it.")
     prev = drawings.preview(scope_id, plan["rows"], bool(add), bool(route), plan["tree"] if use_tree else None)

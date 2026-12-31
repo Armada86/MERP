@@ -339,6 +339,7 @@ def materials_area():
 def steps_area():
     st.caption("The manufacturing steps, one letter each. In a scope's tree each part, sub-assembly and assembly gets the steps it goes through, in order, and a "
                "task has one step. The label made at a task prints its letter big. A step is never deleted, only switched off. "
+               "Open a step to say what it is used for: Rolling, Press brake or Assembly (fitting), so Read drawings and Generate tasks find them whatever the letters. "
                "Cutting rules are inside the materials (Setups > Materials).")
     sdf = steps_mod.steps_df(active_only=False)
 
@@ -360,8 +361,10 @@ def steps_area():
                     st.rerun()
 
     step_id, mode = ui.master_detail(
-        "su_step", sdf.assign(state=sdf["active"].map(yes_no), dept_label=sdf["department"].fillna("none")), sdf["letter"].map(steps_mod.code),                # (lists open a row by a number: the number of the letter)
-        [ui.Col("Letter", "letter", width=".5fr"), ui.Col("Name", "name", width="2fr"), ui.Col("Department", "dept_label", width="1.5fr"), ui.Col("Status", "state", width=".7fr")],
+        "su_step", sdf.assign(state=sdf["active"].map(yes_no), dept_label=sdf["department"].fillna("none"),
+                              role_label=sdf["role"].map(lambda r: steps_mod.ROLES.get(r, "") if isinstance(r, str) else "")), sdf["letter"].map(steps_mod.code),                # (lists open a row by a number: the number of the letter)
+        [ui.Col("Letter", "letter", width=".5fr"), ui.Col("Name", "name", width="2fr"), ui.Col("Department", "dept_label", width="1.5fr"), ui.Col("Used for", "role_label", width="1.3fr"),
+         ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add step", lambda: ui.show_dialog(add_dialog))},
         empty=("No steps yet", "Use Add step to create the first one."), back="All steps")
     if step_id is not None:
@@ -380,11 +383,19 @@ def steps_area():
             cur = int(row["department_id"]) if pd.notna(row["department_id"]) else None
             dep = st.selectbox("Department", dep_ids, index=dep_ids.index(cur) if cur in dep_ids else 0, format_func=dep_names.get,
                                help="The tasks the generator makes for this step go to this department.")
+            role_ids = [None, *steps_mod.ROLES]
+            role_names = {None: "Nothing special"} | steps_mod.ROLES
+            cur_role = row["role"] if isinstance(row["role"], str) else None
+            role = st.selectbox("Used for", role_ids, index=role_ids.index(cur_role) if cur_role in role_ids else 0, format_func=role_names.get,
+                                help="Tell the app which step does what, whatever its letter. Rolling: parts with a large bend (a half cylinder). Press brake: parts with a tight bend. "
+                                     "Assembly (fitting): assemblies and sub-assemblies, which get this step when they have no route. Read drawings and Generate tasks use these. "
+                                     "Only one step can have each; choosing it here takes it off the step that had it.")
             if st.form_submit_button("Save changes", type="primary"):
                 try:
                     letter = steps_mod.rename(step_id, new_letter)
                     steps_mod.save_step(letter, name, active)
                     steps_mod.set_department(letter, dep)
+                    steps_mod.set_role(letter, role)
                     if letter != step_id:
                         ui.open_item("su_step", steps_mod.code(letter))
                     st.rerun()

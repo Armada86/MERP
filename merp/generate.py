@@ -1,7 +1,7 @@
 """Task generator: from a scope's tree (what is needed, the route of every item, the material and thickness of the parts) to the tasks of the departments.
 
 One task per step and material group: the parts that go through the same steps up to this one and are made of the same material share a task, so a cutting
-task is one nesting run. Sub-assemblies and assemblies not given a route go through N (fitting), the step of every assembly process. A part with no route
+task is one nesting run. Sub-assemblies and assemblies not given a route go through the step that is Assembly (fitting) in Setups > Steps, the step of every assembly process. A part with no route
 starts at the step of the cutting rule that fits its material and thickness best, and a part with neither is left out and listed. Each task makes the items of its group
 (the quantity the scope needs), uses what the recipes ask for (at the first step of its route only), waits for the task of the step before and for the tasks that make what it uses.
 plan() only reads; create() makes all the tasks or none, and never makes a task again for an item and step that a task of the scope already makes."""
@@ -12,7 +12,6 @@ from sqlalchemy import text
 
 from merp import audit, db, items, services, steps
 
-DEFAULT_ASSEMBLY_STEP = "N"
 LEVEL_PLURAL = {"part": "parts", "subassembly": "sub-assemblies", "assembly": "assemblies"}
 
 
@@ -249,12 +248,17 @@ def plan(scope_id: int) -> dict:
     last_key: dict[int, tuple] = {}                    # item -> the group of its last step
     skipped: list[str] = []                            # no steps and no rule fits their material
     unspecified: list[str] = []                        # no steps and no material at all
+    no_asm: list[str] = []                             # sub-assemblies and assemblies with no steps, while no step is the Assembly step
+    asm = steps.role_letter("assembly")
     for r in df.itertuples():
         iid = int(r.id)
         route = list(routes.get(iid, []))
         if not route:
-            first = rule_step(util_nn(r.material), util_nn(r.thickness), rules, mats) if r.level == "part" else DEFAULT_ASSEMBLY_STEP
+            first = rule_step(util_nn(r.material), util_nn(r.thickness), rules, mats) if r.level == "part" else asm
             if first is None:
+                if r.level != "part":
+                    no_asm.append(r.part_number)
+                    continue
                 (skipped if util_nn(r.material) or util_nn(r.thickness) else unspecified).append(r.part_number)
                 continue
             route = [first]
@@ -278,6 +282,9 @@ def plan(scope_id: int) -> dict:
             prev = key
         if prev is not None:
             last_key[iid] = prev
+    if no_asm:
+        out["notes"].append("Left out, because they have no steps and no step is marked as Assembly (fitting): " + ", ".join(no_asm)
+                            + ". Open the fitting step in Setups > Steps and choose Assembly (fitting), then generate again.")
     if unspecified:
         out["notes"].append("Left out, because they have no steps and no material: " + ", ".join(unspecified)
                             + ". Read the materials from the drawings (Read drawings), or choose them in Edit steps (Set material), then generate again.")
