@@ -10,7 +10,6 @@ _JOB = re.compile(r"(?<![0-9])(\d{2}-\d{3})(?![0-9])")
 _THICK = re.compile(r"^(?P<mat>.+?)\s+(?P<t>(?:\d+(?:\.\d+)?|\.\d+)(?:[ -]\d+/\d+|/\d+)?\s*(?:\"|\u201d|\u2033|MM|IN|INCH)?)\s*THICK(?:NESS)?\s*$", re.I)
 _FORM = re.compile(r"\s+(PLATE|SHEET|BAR|COIL|STOCK)$", re.I)
 _BEND = re.compile(r"(UP|DOWN)\s+(\d+(?:\.\d+)?)\s*\u00b0\s*R\s*(\d+(?:\s+\d+/\d+|/\d+|\.\d+)?|\.\d+)", re.I)     # UP 180 deg R 14 7/8"
-ROLL_STEP, BRAKE_STEP = "C", "K"
 ROLL_RADIUS_IN = 1.0                                                        # an inside radius of at least this, and 10 times the thickness: rolled
 _QTY = re.compile(r"\[(\d{1,7})\]")
 _QTY_LINE = re.compile(r"^[A-Z][A-Z \-]*\[\d{1,7}\]$")                    # SIX [6]
@@ -41,11 +40,26 @@ def bend_kind(radius: float, thickness: float | None) -> str:
     return "roll" if radius >= max(ROLL_RADIUS_IN, 10 * (thickness or 0)) else "brake"
 
 
-def bend_steps(bends: list[dict], thickness: str | None) -> list[str]:
-    """The steps the bends of a part need, in the order of the work: rolling (C) then press brake (K); each once."""
+def bend_kinds(bends: list[dict], thickness: str | None) -> list[str]:
+    """What the bends of a part need, in the order of the work: rolling ('roll') then press brake ('brake'); each once."""
     t = inches(thickness)
     kinds = {bend_kind(b["radius"], t) for b in bends}
-    return ([ROLL_STEP] if "roll" in kinds else []) + ([BRAKE_STEP] if "brake" in kinds else [])
+    return [k for k in ("roll", "brake") if k in kinds]
+
+
+def bend_steps(bends: list[dict], thickness: str | None) -> list[str]:
+    """The steps the bends of a part need, in the order of the work: the step that is Rolling, then the one that is Press brake (Setups > Steps, whatever their
+    letters). A kind that no active step has is left out."""
+    from merp import steps
+    return [s for s in (steps.role_letter(k) for k in bend_kinds(bends, thickness)) if s]
+
+
+def _role_missing(kind: str, all_roles: dict) -> str:
+    """Why the step for rolling / press brake / assembly cannot be used, in words for the person."""
+    from merp import steps
+    if all_roles.get(kind):
+        return f"the step {all_roles[kind]} ({steps.ROLES[kind]}) is switched off in Setups > Steps"
+    return f"no step is marked as {steps.ROLES[kind]} in Setups > Steps (open the step there and choose what it is for)"
 
 
 def parse_bends(text_: str) -> list[dict]:
@@ -296,10 +310,11 @@ def build_plan(part_rows: list[dict], sheets: list[dict]) -> dict:
 
 def tree_preview(scope_id: int, plan: dict, set_routes: bool = True) -> list[dict]:
     """The tree of a plan next to the scope: each line gets status ('will be added', 'already in this scope', or what is in the way) and the route it gets."""
-    from merp import generate, items, steps
+    from merp import items, steps
     have = {r.part_number.lower(): r for r in items.items_df([int(scope_id)]).itertuples()}
     old = steps.routes([int(r.id) for r in have.values()])
     active = set(steps.steps_df()["letter"])
+    asm_step = steps.role_letter("assembly")
     out = []
     for r in plan["tree_rows"]:
         it = have.get(r["number"].lower())
@@ -312,8 +327,8 @@ def tree_preview(scope_id: int, plan: dict, set_routes: bool = True) -> list[dic
             row["status"] = "already in this scope"
         have_route = old.get(int(it.id), []) if it is not None else []
         row["route"], row["new_route"] = "", False
-        if r["level"] != "part" and set_routes and generate.DEFAULT_ASSEMBLY_STEP in active:
-            row["route"] = " ".join(have_route) if have_route else generate.DEFAULT_ASSEMBLY_STEP
+        if r["level"] != "part" and set_routes and asm_step in active:
+            row["route"] = " ".join(have_route) if have_route else asm_step
             row["new_route"] = not have_route
         out.append(row)
     return out
@@ -332,7 +347,8 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
     pick_t = {generate._norm(x, True): x for x in thick}
     rules = generate.rules_df()
     mats = generate.sheet_materials()
-    active = set(steps.steps_df()["letter"])
+    roles = {k: steps.role_letter(k) for k in steps.ROLES}                 # the step that is rolling, press brake, assembly (active ones)
+    all_roles = {k: steps.role_letter(k, False) for k in steps.ROLES}
     old = steps.routes([int(x.id) for x in have.values()])
     out, seen = [], set()
     for r in rows:
@@ -350,17 +366,19 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
         row["new_material"] = generate._norm(r["material"]) not in pick_m and not hits
         # the route: the cutting step of the rule that fits, then rolling (C) and / or press brake (K) when the sheet shows bends (none: the cutting step only); a part that has a route keeps it
         row["route"], row["route_note"] = None, ""
-        want = bend_steps(r.get("bends") or [], row["thickness"])
+        kinds = bend_kinds(r.get("bends") or [], row["thickness"])
+        want = [roles[k] for k in kinds if roles.get(k)]
         if set_routes:                                                            # (a flat part gets its cutting step only, so the Steps column shows it)
             cut = generate.rule_step(row["material"], row["thickness"], rules, mats)
             have_route = old.get(int(it.id), []) if it is not None else []
-            kind = " and ".join(("rolling" if s == ROLL_STEP else "press brake") for s in want)
+            kind = " and ".join(steps.ROLES[k].lower() for k in kinds)
+            lacking = [k for k in kinds if not roles.get(k)]
             if have_route:
-                row["route_note"] = f"keeps its route {' '.join(have_route)} (the drawing shows {kind})" if want else ""
+                row["route_note"] = f"keeps its route {' '.join(have_route)} (the drawing shows {kind})" if kinds else ""
             elif cut is None:
-                row["route_note"] = (f"needs {kind}, but " if want else "") + generate.why_no_rule(row["material"], row["thickness"], mats) + ", so no route"
-            elif not set(want) <= active:
-                row["route_note"] = "a step is switched off in Setups > Steps, so no route"
+                row["route_note"] = (f"needs {kind}, but " if kinds else "") + generate.why_no_rule(row["material"], row["thickness"], mats) + ", so no route"
+            elif lacking:
+                row["route_note"] = "; ".join(_role_missing(k, all_roles) for k in lacking) + ", so no route"
             else:
                 row["route"] = list(dict.fromkeys([cut] + want))
         row["bends_text"] = ", ".join(f"{b['dir'].lower()} {b['angle']:g}\u00b0 R{b['radius']:.3g}" for b in (r.get("bends") or []))
@@ -378,10 +396,10 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
 def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes: bool = True, tree: list[dict] | None = None) -> dict:
     """Put the material and thickness of the sheets on the parts of the scope (and add the parts that are not there, with the quantity of the drawing, when asked).
     A part that has no route gets one from its bends (see preview). tree (the lines of build_plan): the assemblies, sub-assemblies and parts of the assembly drawings
-    are added first, all or none, linked with the quantity in one of their parent; an assembly or sub-assembly of the tree that has no route gets N (fitting).
+    are added first, all or none, linked with the quantity in one of their parent; an assembly or sub-assembly of the tree that has no route gets the Assembly (fitting) step of Setups > Steps.
     Returns {set, added, same, skipped, routes, route_locked, notes, tree {assembly, subassembly, part}, linked, asm_routes} (notes: every part that got no route,
     and why). ValueError when a rule of items.py refuses."""
-    from merp import generate, items, steps
+    from merp import items, steps
     made = {"assembly": 0, "subassembly": 0, "part": 0}
     linked = 0
     if tree:
@@ -416,13 +434,14 @@ def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes
                 locked += 1
                 notes.append(f"{r['part_number']}: its route stays as it is. {ex}")
     asm_routes = 0
-    if tree and set_routes and generate.DEFAULT_ASSEMBLY_STEP in set(steps.steps_df()["letter"]):
+    asm_step = steps.role_letter("assembly")
+    if tree and set_routes and asm_step:
         mine = {nd["number"].lower() for nd in tree if nd["level"] != "part"}
         df = items.items_df([int(scope_id)])
         old = steps.routes([int(i) for i in df["id"]])
         for r in df.itertuples():
             if r.part_number.lower() in mine and not old.get(int(r.id)):
-                steps.set_route(int(r.id), [generate.DEFAULT_ASSEMBLY_STEP])
+                steps.set_route(int(r.id), [asm_step])
                 asm_routes += 1
     return {"set": n, "added": added, "same": sum(r["status"] == "already set" for r in plan),
             "skipped": sum(r["item_id"] is None for r in plan), "routes": routed, "route_locked": locked, "notes": notes,

@@ -415,3 +415,52 @@ def test_reading_the_drawings_finds_the_cutting_rule_in_the_setups_materials_and
     assert {t["step"] for t in generate.plan(sc)["tasks"]} == {"L", "J", "N"}
     other = [dict(plan["rows"][0], part_number="P099", material="Titanium", thickness='1/4"')]
     assert drawings.preview(sc, other)[0]["new_material"] is True
+
+
+# ---------------------------------------------------------------- rolling, press brake and fitting are found by what the steps are for, not by their letter
+def _letters_changed():
+    """The steps of a shop that gave its own letters: RL is Rolling, PB is Press brake, FT is Fitting, LS is the laser."""
+    for old, new in (("C", "RL"), ("K", "PB"), ("N", "FT"), ("L", "LS")):
+        steps.rename(old, new)
+    for letter in ("RL", "PB", "FT", "LS"):
+        steps.set_department(letter, f.department("D" + letter))
+
+
+def test_the_bends_give_the_steps_that_are_rolling_and_press_brake_whatever_their_letters():
+    _letters_changed()
+    brake, roll = {"radius": 0.125}, {"radius": 14.9}
+    assert drawings.bend_steps([brake], '1/8"') == ["PB"] and drawings.bend_steps([roll], '1/8"') == ["RL"]
+    assert drawings.bend_steps([brake, roll], '1/8"') == ["RL", "PB"]
+    steps.set_role("PB", "roll")                                                      # rolling moved to another step: the letters follow what is chosen
+    assert drawings.bend_steps([roll], '1/8"') == ["PB"] and drawings.bend_steps([brake], '1/8"') == []
+
+
+def test_reading_the_drawings_routes_and_generates_with_the_renamed_steps_and_says_what_is_missing():
+    _letters_changed()
+    _sheet_material("316SS 1/8", "316 Stainless Steel", 3.175, step="LS")
+    job, sc = _scope()
+    f.item(sc, "P001", 6)
+    f.item(sc, "P007", 6)
+    rows, _ = drawings.read_parts(_pdf([_sheet("P001", bends=['UP 180\u00b0 R 14 7/8"']), _sheet("P007", bends=['UP 90\u00b0 R 1/8"'])]))
+    prev = {r["part_number"]: r for r in drawings.preview(sc, rows)}
+    assert prev["P001"]["route"] == ["LS", "RL"] and prev["P007"]["route"] == ["LS", "PB"]
+    drawings.apply(sc, rows)
+    assert steps.routes([db.scalar("SELECT id FROM scope_items WHERE part_number = 'P001'")]) == {int(db.scalar("SELECT id FROM scope_items WHERE part_number = 'P001'")): ["LS", "RL"]}
+    assert {t["step"] for t in generate.plan(sc)["tasks"]} == {"LS", "RL", "PB"}
+    steps.set_role("PB", None)                                                        # no step is the press brake any more: said, with what to do
+    again = {r["part_number"]: r for r in drawings.preview(sc, rows)}
+    f.item(sc, "P008", 3)
+    row8, _ = drawings.read_parts(_pdf([_sheet("P008", bends=['UP 90\u00b0 R 1/8"'])]))
+    note = drawings.preview(sc, row8)[0]["route_note"]
+    assert note == "no step is marked as Press brake in Setups > Steps (open the step there and choose what it is for), so no route" and again["P001"]["route"] is None
+
+
+def test_an_assembly_goes_through_the_fitting_step_whatever_its_letter_and_none_is_left_out_with_a_reason():
+    _letters_changed()
+    job, sc = _scope()
+    a = f.item(sc, "A001", 2, level="assembly")
+    assert [t["step"] for t in generate.plan(sc)["tasks"]] == ["FT"]
+    steps.set_role("FT", None)
+    plan = generate.plan(sc)
+    assert plan["tasks"] == [] and any("no step is marked as Assembly (fitting): A001" in n for n in plan["notes"])
+    assert a

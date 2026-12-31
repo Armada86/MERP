@@ -301,3 +301,45 @@ def test_a_step_letter_turns_into_a_number_and_back_for_the_lists_that_open_a_ro
         assert steps.decode(steps.code(letter)) == letter
     assert len({steps.code(x) for x in ("A", "B", "AB", "BA", "PB", "BP")}) == 6
     assert steps.code("L") == ord("L")                                                       # (the old numbers still open the same page)
+
+
+# ---------------------------------------------------------------- what a step is for (Rolling, Press brake, Assembly), whatever its letter
+def test_a_role_belongs_to_one_step_and_moves_when_another_step_takes_it():
+    assert steps.role_letter("roll") == "C" and steps.role_letter("brake") == "K" and steps.role_letter("assembly") == "N"
+    steps.rename("C", "RL")
+    assert steps.role_letter("roll") == "RL"                                        # the letter changed, the step is still the rolling one
+    steps.set_role("L", "roll")                                                     # another step takes it: RL loses it
+    assert steps.role_letter("roll") == "L" and db.scalar("SELECT role FROM process_steps WHERE letter = 'RL'") is None
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'step.role'") == 1
+    steps.set_role("L", None)
+    assert steps.role_letter("roll") is None
+    steps.set_role("L", None)                                                       # nothing to change: nothing recorded
+    assert db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'step.role'") == 2
+    with pytest.raises(ValueError):
+        steps.set_role("L", "welding")
+    with pytest.raises(ValueError):
+        steps.set_role("ZZ", "roll")
+
+
+def test_a_switched_off_step_is_not_offered_as_the_role_but_can_still_be_asked_for():
+    db.run("UPDATE process_steps SET active = FALSE WHERE letter = 'K'")
+    assert steps.role_letter("brake") is None and steps.role_letter("brake", active_only=False) == "K"
+    assert steps.steps_df(active_only=False).set_index("letter").loc["K", "role"] == "brake"
+
+
+def test_the_migration_finds_the_roles_by_name_when_the_letters_were_changed_and_by_the_old_letters_otherwise():
+    import pathlib
+    sql = (pathlib.Path(__file__).resolve().parent.parent / "merp" / "migrations" / "019_step_roles.sql").read_text()
+    for old, new in (("C", "RL"), ("K", "PB"), ("N", "FT")):
+        steps.rename(old, new)
+    db.run("UPDATE process_steps SET role = NULL")
+    db.run("UPDATE process_steps SET name = 'Plate bending' WHERE letter = 'PB'")                   # (another word for press brake)
+    db.run("UPDATE process_steps SET name = 'Fitting and assembly' WHERE letter = 'FT'")
+    with db.get_engine().begin() as c:
+        c.exec_driver_sql(sql)
+        c.exec_driver_sql(sql)                                                                      # (it can run again: nothing changes)
+    assert (steps.role_letter("roll"), steps.role_letter("brake"), steps.role_letter("assembly")) == ("RL", "PB", "FT")
+    db.run("UPDATE process_steps SET role = NULL, name = 'Step one' WHERE letter IN ('RL', 'PB', 'FT')")       # names that say nothing: the old letters (none left): no role
+    with db.get_engine().begin() as c:
+        c.exec_driver_sql(sql)
+    assert steps.role_letter("roll") is None and steps.role_letter("brake") is None

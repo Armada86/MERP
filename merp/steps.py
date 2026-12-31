@@ -6,9 +6,46 @@ from sqlalchemy import text
 from merp import audit, db
 
 
+ROLES = {"roll": "Rolling", "brake": "Press brake", "assembly": "Assembly (fitting)"}        # what a step can be for, whatever its letter (Setups > Steps)
+
+
+def role_letter(role: str, active_only: bool = True) -> str | None:
+    """The letter of the step that has this role (roll, brake or assembly): the one Read drawings and the task generator use. None when no step has it
+    (or it is switched off, with active_only)."""
+    found = db.df("SELECT letter FROM process_steps WHERE role = :r" + (" AND active" if active_only else ""), r=role)["letter"].tolist()
+    return found[0] if found else None
+
+
+def set_role(letter: str, role: str | None, conn=None) -> None:
+    """Say what a step is for (roll, brake, assembly; None: nothing special). A role belongs to one step: it is taken off the step that had it.
+    ValueError for an unknown role or step."""
+    letter = str(letter).strip().upper()
+    if role is not None and role not in ROLES:
+        raise ValueError("The role of a step is Rolling, Press brake or Assembly.")
+
+    def go(c) -> None:
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtext('step_role'))"))
+        row = c.execute(text("SELECT role FROM process_steps WHERE letter = :l FOR UPDATE"), {"l": letter}).first()
+        if row is None:
+            raise ValueError(f"There is no step {letter}.")
+        if row[0] == role:
+            return
+        lost = None
+        if role is not None:
+            lost = c.execute(text("UPDATE process_steps SET role = NULL WHERE role = :r AND letter <> :l RETURNING letter"), {"r": role, "l": letter}).scalar()
+        c.execute(text("UPDATE process_steps SET role = :r WHERE letter = :l"), {"r": role, "l": letter})
+        audit.record("step.role", "step", None, {"letter": letter, "before": row[0], "after": role, "taken_from": lost}, conn=c)
+
+    if conn is not None:
+        go(conn)
+    else:
+        with db.get_engine().begin() as c:
+            go(c)
+
+
 def steps_df(active_only: bool = True) -> pd.DataFrame:
-    """The steps with the department that does each (department_id / department, None when none is chosen)."""
-    return db.df("SELECT s.letter, s.name, s.sequence, s.active, s.department_id, d.name AS department FROM process_steps s "
+    """The steps with the department that does each (department_id / department, None when none is chosen) and their role (roll, brake, assembly or None)."""
+    return db.df("SELECT s.letter, s.name, s.sequence, s.active, s.role, s.department_id, d.name AS department FROM process_steps s "
                  "LEFT JOIN departments d ON d.id = s.department_id" + (" WHERE s.active" if active_only else "") + " ORDER BY s.sequence, s.letter")
 
 
