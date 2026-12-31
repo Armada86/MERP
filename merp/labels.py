@@ -59,9 +59,10 @@ def label_html(code: str, f: dict, size: str = DEFAULT_SIZE, copies: int = 1) ->
     bh = SIZES.get(size, SIZES[DEFAULT_SIZE])[3]
     parts = split_parts(f.get("parts"))
     void = '<div class="void">VOIDED · DO NOT USE</div>' if f.get("void") else ""            # a label of a task that was reopened and whose labels were voided
-    step = str(f.get("step") or "").strip()[:1].upper()
+    step = str(f.get("step") or "").strip()[:2].upper()
     job = f'<div class="job"{chr(32) + "style=" + chr(34) + "border:0;padding:0" + chr(34) if step else ""}><span>JOB</span><b>{escape(f.get("job_number") or "")}</b></div>'
-    job_line = (f'<div class="jobline">{job}<div class="stage" title="{escape(f.get("step_name") or "")}"><b>{escape(step)}</b>'
+    big = ' style="font-size:2.5em"' if len(step) > 1 else ""                           # two letters are set smaller so that both fit the box
+    job_line = (f'<div class="jobline">{job}<div class="stage" title="{escape(f.get("step_name") or "")}"><b{big}>{escape(step)}</b>'
                 f'<small>{escape((f.get("step_name") or "").split(" (")[0])}</small></div></div>') if step else job            # the step the pieces came out of, big
     t = parts_summary(f.get("parts"))
     size_em = 1 if len(parts) <= 14 else .88 if len(parts) <= 24 else .76              # a long list is set smaller so the whole list fits above the total

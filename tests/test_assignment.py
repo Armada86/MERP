@@ -97,8 +97,8 @@ def test_the_letter_of_a_step_can_be_changed_and_everything_follows():
 def test_a_new_letter_must_be_one_free_letter():
     with pytest.raises(ValueError, match="already a step"):
         steps.rename("L", "J")
-    for bad in ("", "AB", "1", "\u00e9"):
-        with pytest.raises(ValueError, match="one letter"):
+    for bad in ("", "ABC", "1", "\u00e9"):
+        with pytest.raises(ValueError, match="one or two letters"):
             steps.rename("L", bad)
     assert steps.rename("L", "L") == "L"
     with pytest.raises(ValueError, match="no longer exists"):
@@ -231,3 +231,22 @@ def test_stations_are_added_and_removed_on_the_assignment_page():
     assert not at.exception, [e.value for e in at.exception]
     next(b for b in at.button if b.label == "Yes, remove it").click().run()
     assert sorted(sl.stations(laser)) == ["s1"]
+
+
+def test_a_step_page_opens_and_saves_a_two_letter_step():
+    _shop()
+    steps.save_step("PB", "Powder bake")
+    admin = f.employee("boss", "admin", dept=None, shop_floor=False)
+    at = signed_in("views/setups.py", admin).run()
+    at.segmented_control(key="setups_area").set_value("Steps")
+    at.session_state["su_step_forced"] = steps.code("PB")
+    at.session_state["su_step_mode"] = None
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    box = next(t for t in at.text_input if t.label == "Letter")
+    assert box.value == "PB"
+    box.set_value("PQ")
+    next(b for b in at.button if b.label == "Save changes").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    letters = steps.steps_df(active_only=False)["letter"].tolist()
+    assert "PQ" in letters and "PB" not in letters

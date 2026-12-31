@@ -41,15 +41,18 @@ def adjust_stock(material_id: int, delta: float, note: str, by: int | None) -> f
 
 
 def create_material(name: str, unit: str, stock: float, reorder: float, type_id, category_id, substrate_id, thickness, length, width,
-                    by: int | None = None) -> int:
+                    by: int | None = None, size_unit: str = "mm") -> int:
+    """Add a material. thickness, length and width are typed in size_unit ('mm' or 'in'). ValueError for any other unit."""
+    if size_unit not in ("mm", "in"):
+        raise ValueError("The size unit is millimeters (mm) or inches (in).")
     with db.get_engine().begin() as conn:
         mid = conn.execute(text(
-            "INSERT INTO raw_materials (name, unit, stock_qty, reorder_level, type_id, category_id, substrate_id, thickness, length, width) "
-            "VALUES (:n, :u, 0, :r, :t, :c, :s, :th, :ln, :wd) RETURNING id"),
-            dict(n=name, u=unit, r=reorder, t=type_id, c=category_id, s=substrate_id, th=thickness, ln=length, wd=width)).scalar()
+            "INSERT INTO raw_materials (name, unit, stock_qty, reorder_level, type_id, category_id, substrate_id, thickness, length, width, size_unit) "
+            "VALUES (:n, :u, 0, :r, :t, :c, :s, :th, :ln, :wd, :su) RETURNING id"),
+            dict(n=name, u=unit, r=reorder, t=type_id, c=category_id, s=substrate_id, th=thickness, ln=length, wd=width, su=size_unit)).scalar()
         if stock:
             move_stock(conn, mid, stock, "opening", note="Opening stock", by=by)
-        audit.record("material.add", "material", mid, {"name": name, "unit": unit, "opening_stock": stock}, conn=conn)
+        audit.record("material.add", "material", mid, {"name": name, "unit": unit, "size_unit": size_unit, "opening_stock": stock}, conn=conn)
     return mid
 
 
@@ -679,7 +682,7 @@ def lot_info(lot_id: int | None = None, code: str | None = None) -> dict | None:
     """One lot with its material and what is left, found by id or by the code that was scanned or typed."""
     where, params = ("l.id = :i", {"i": lot_id}) if lot_id is not None else ("l.code = :c", {"c": normalize_code(code or "")})
     r = db.df_fresh(f"""SELECT l.id, l.code, l.material_id, l.qty_received, {LOT_LEFT_SQL} AS qty_left, l.supplier, l.reference, l.note, l.received_at,
-                               m.name AS material, m.unit, m.thickness, m.length, m.width, m.active
+                               m.name AS material, m.unit, m.thickness, m.length, m.width, m.size_unit, m.active
                         FROM material_lots l JOIN raw_materials m ON m.id = l.material_id WHERE {where}""", **params)
     return None if r.empty else {k: util.nn(v) for k, v in r.iloc[0].to_dict().items()}
 

@@ -236,27 +236,35 @@ def _rules_outside(mats) -> None:
 
 
 def materials_area():
-    mats = db.df(f"""SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.stock_qty, m.reorder_level, m.active,
+    mats = db.df(f"""SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.size_unit, m.stock_qty, m.reorder_level, m.active,
                             m.type_id, m.category_id, m.substrate_id, {catalog.NAMES}
                      FROM raw_materials m {catalog.JOIN} ORDER BY m.active DESC, m.name""")
 
-    def dim_inputs(box, row=None, tag="new"):
+    def size_unit_pick(key: str, current: str = "mm") -> str:
+        """The unit the size is typed in. Outside the form, so the labels of the three boxes follow the choice at once."""
+        return st.radio("Size unit", list(catalog.SIZE_UNITS), index=list(catalog.SIZE_UNITS).index(current) if current in catalog.SIZE_UNITS else 0,
+                        format_func=catalog.SIZE_UNITS.get, horizontal=True, key=key,
+                        help="The thickness, length and width below are typed in this unit and shown with it (labels, lists and lot labels). "
+                             "Changing it does not convert the numbers already typed.")
+
+    def dim_inputs(box, unit, row=None, tag="new"):
         get = (lambda k: None) if row is None else (lambda k: util.nn(row[k]))
         out = []
-        for col, (label, k) in zip(box, [ ("Thickness (mm)", "thickness"), ("Length (mm)", "length"), ("Width (mm)", "width")]):
+        for col, (label, k) in zip(box, [("Thickness", "thickness"), ("Length", "length"), ("Width", "width")]):
             v = get(k)
-            out.append(col.number_input(label, min_value=0.0, value=None if v is None else float(v), step=0.1,
-                                        format="%.3f", key=f"dim_{k}_{tag}"))
+            out.append(col.number_input(f"{label} ({unit})", min_value=0.0, value=None if v is None else float(v), step=0.1 if unit == "mm" else 0.125,
+                                        format="%.3f" if unit == "mm" else "%.4f", key=f"dim_{k}_{tag}"))
         return out
 
     @st.dialog("Add material")
     def add_dialog():
         tid, cid, sid = catalog.pick("add_mat")
         catalog.manage("add_mat")
+        size_unit = size_unit_pick("add_mat_size_unit")
         with st.form("add_mat"):
             name = st.text_input("Name", placeholder="Mild steel plate 10 mm")
-            unit = st.text_input("Unit", "pcs", help="For example kg, m, sheet or pcs.")
-            th, ln, wd = dim_inputs([st, st, st])
+            unit = st.text_input("Unit", "pcs", help="What the stock is counted in, for example kg, m, sheet or pcs.")
+            th, ln, wd = dim_inputs([st, st, st], size_unit)
             a, b = st.columns(2)
             stock = a.number_input("Opening stock", min_value=0.0, step=1.0, format="%.3f")
             reorder = b.number_input("Reorder level", min_value=0.0, step=1.0, format="%.3f",
@@ -266,7 +274,7 @@ def materials_area():
                     st.error("Enter a name.")
                 else:
                     ui.open_item("su_mat", services.create_material(
-                        name.strip(), unit.strip() or "pcs", stock, reorder, tid, cid, sid, th, ln, wd, by=user["id"]))
+                        name.strip(), unit.strip() or "pcs", stock, reorder, tid, cid, sid, th, ln, wd, by=user["id"], size_unit=size_unit))
                     live.release()
                     st.rerun()
 
@@ -289,22 +297,24 @@ def materials_area():
                                      util.nn(row["category_id"]) and int(row["category_id"]),
                                      util.nn(row["substrate_id"]) and int(row["substrate_id"]))
         catalog.manage(f"edit_mat_{mat_id}", fragment_rerun=False)
+        size_unit = size_unit_pick(f"edit_mat_size_unit_{mat_id}", util.nn(row["size_unit"]) or "mm")
         with st.form(f"edit_mat_{mat_id}"):
             name = st.text_input("Name", row["name"])
-            unit = st.text_input("Unit", row["unit"])
-            th, ln, wd = dim_inputs([st, st, st], row, mat_id)
+            unit = st.text_input("Unit", row["unit"], help="What the stock is counted in, for example kg, m, sheet or pcs.")
+            th, ln, wd = dim_inputs([st, st, st], size_unit, row, mat_id)
             a, b = st.columns(2)
             reorder = a.number_input("Reorder level", min_value=0.0, value=float(row["reorder_level"]),
                                      step=1.0, format="%.3f")
             active = b.checkbox("Active", bool(row["active"]))
             if st.form_submit_button("Save changes", type="primary"):
                 db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, type_id=:t, category_id=:c, "
-                       "substrate_id=:s, thickness=:th, length=:ln, width=:wd WHERE id=:i",
+                       "substrate_id=:s, thickness=:th, length=:ln, width=:wd, size_unit=:su WHERE id=:i",
                        n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, t=tid, c=cid, s=sid,
-                       th=th, ln=ln, wd=wd, i=int(mat_id))
+                       th=th, ln=ln, wd=wd, su=size_unit, i=int(mat_id))
                 audit.record("material.edit", "material", int(mat_id), {"before": {"name": row["name"], "unit": row["unit"], "reorder_level": float(row["reorder_level"]),
-                                                                                   "active": bool(row["active"])},
-                                                                         "after": {"name": name.strip(), "unit": unit.strip() or "pcs", "reorder_level": reorder, "active": active}})
+                                                                                   "active": bool(row["active"]), "size_unit": util.nn(row["size_unit"]) or "mm"},
+                                                                         "after": {"name": name.strip(), "unit": unit.strip() or "pcs", "reorder_level": reorder, "active": active,
+                                                                                   "size_unit": size_unit}})
                 generate.rename_material(row["name"], name.strip())                      # the cutting rules inside it follow the new name
                 st.rerun()
         _material_rules(int(mat_id), row["name"])
@@ -320,7 +330,7 @@ def steps_area():
     @st.dialog("Add a step")
     def add_dialog():
         with st.form("add_step"):
-            letter = st.text_input("Letter", max_chars=1, help="One letter, A to Z. You can change it later in the step's own page.")
+            letter = st.text_input("Letter", max_chars=2, help="One or two letters, A to Z (for example L or PB). You can change it later in the step's own page.")
             name = st.text_input("Name", placeholder="Quality check")
             if st.form_submit_button("Add step", type="primary"):
                 try:
@@ -330,22 +340,22 @@ def steps_area():
                 except ValueError as ex:
                     st.error(str(ex))
                 else:
-                    ui.open_item("su_step", ord(letter.strip().upper()))
+                    ui.open_item("su_step", steps_mod.code(letter.strip().upper()))
                     live.release()
                     st.rerun()
 
     step_id, mode = ui.master_detail(
-        "su_step", sdf.assign(state=sdf["active"].map(yes_no), dept_label=sdf["department"].fillna("none")), sdf["letter"].map(ord),                # (lists open a row by a number: the number of the letter)
+        "su_step", sdf.assign(state=sdf["active"].map(yes_no), dept_label=sdf["department"].fillna("none")), sdf["letter"].map(steps_mod.code),                # (lists open a row by a number: the number of the letter)
         [ui.Col("Letter", "letter", width=".5fr"), ui.Col("Name", "name", width="2fr"), ui.Col("Department", "dept_label", width="1.5fr"), ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add step", lambda: ui.show_dialog(add_dialog))},
         empty=("No steps yet", "Use Add step to create the first one."), back="All steps")
     if step_id is not None:
-        step_id = chr(int(step_id))
+        step_id = steps_mod.decode(step_id)
         row = sdf.set_index("letter").loc[step_id]
         ui.detail_header("su_step", f"{step_id} · {row['name']}")
         with st.form(f"edit_step_{step_id}"):
-            new_letter = st.text_input("Letter", step_id, max_chars=1,
-                                       help="One letter, A to Z, not used by another step. Everything that uses this step follows the new letter: the routes of parts, "
+            new_letter = st.text_input("Letter", step_id, max_chars=2,
+                                       help="One or two letters, A to Z, not used by another step. Everything that uses this step follows the new letter: the routes of parts, "
                                             "tasks, counts, cutting rules, labels in the list and the stations it is assigned to. A label already printed keeps the old letter on paper.")
             name = st.text_input("Name", row["name"])
             active = st.checkbox("Active", bool(row["active"]), help="A switched-off step cannot be added to a part's route or a task any more; what already has it keeps it.")
@@ -361,7 +371,7 @@ def steps_area():
                     steps_mod.save_step(letter, name, active)
                     steps_mod.set_department(letter, dep)
                     if letter != step_id:
-                        ui.open_item("su_step", ord(letter))
+                        ui.open_item("su_step", steps_mod.code(letter))
                     st.rerun()
                 except ValueError as ex:
                     st.error(str(ex))
@@ -392,9 +402,9 @@ def _asg_remove(dept_id: int, key: str, names: dict) -> None:
 def assignment_area():
     """Department -> its stations (shapes of the shop plan, chosen here) -> the steps done at each station."""
     st.caption("Open a department, add its stations (the shapes drawn in Setups > Stations), then choose the steps done at each station and save. "
-               "Under each saved step, choose the people who do it, from the people of the department (Setups > Employees). "
                "A step you put at a station becomes a step of that department, so the tasks of that step go there. "
-               "A step can be at several stations, but only of one department.")
+               "A step can be at several stations, but only of one department. "
+               "The people belong to the whole department (Setups > Employees): any of them can work at any station and on any step of it.")
     if ss.get("_asg_error"):
         st.error(ss.pop("_asg_error"))
     ss.pop("_asg_error", None)
@@ -407,9 +417,6 @@ def assignment_area():
         ui.empty_state("No departments yet", "Add departments first (Departments area).")
         return
     placed = steps_mod.station_steps()
-    who = steps_mod.station_step_employees()                      # {(station, step): [people]}
-    staff = db.df(f"SELECT e.id, e.full_name, e.active, {steps_mod.EMP_DEPT_IDS} AS dids FROM employees e WHERE e.shop_floor ORDER BY e.full_name")
-    person = dict(zip(staff["id"].astype(int), staff["full_name"]))
     links = shop_layout_ui.station_departments(fresh=True)
     free = shop_layout_ui.free_shapes()
     home = {r.letter: (int(r.department_id) if pd.notna(r.department_id) else None) for r in sdf.itertuples()}
@@ -425,9 +432,8 @@ def assignment_area():
         mine = {x for x, h in home.items() if h == int(dept.id)}
         with st.expander(f"{dept.name} · {len(stns)} station{'s' if len(stns) != 1 else ''}", icon=":material/apartment:", key=f"asg-exp-{dept.id}"):
             if stns:
-                team = [int(r.id) for r in staff.itertuples() if r.active and int(dept.id) in list(r.dids)]          # the people of this department
                 with st.form(f"asg_{dept.id}"):
-                    picks, crew = {}, {}
+                    picks = {}
                     for sid, nm in stns.items():
                         cur = placed.get(sid, [])
                         options = [x for x in sdf["letter"] if (x in active and where.get(x, int(dept.id)) == int(dept.id)) or x in cur]      # (a step at another department's station is not offered)
@@ -435,15 +441,6 @@ def assignment_area():
                             ss.pop(f"asg-{dept.id}-{sid}", None)               # (a step that moved to another department meanwhile: start from what is saved)
                         picks[sid] = st.multiselect(nm, options, default=cur, format_func=label, key=f"asg-{dept.id}-{sid}",
                                                     placeholder="No step yet", help="The steps that are done at this station.")
-                        for x in cur:                                   # the people of each saved step, chosen from the people of the department
-                            now = who.get((sid, x), [])
-                            ppl = team + [e for e in now if e not in team]
-                            k = f"asg-emp-{dept.id}-{sid}-{x}"
-                            if any(v not in ppl for v in ss.get(k, [])):
-                                ss.pop(k, None)                         # (somebody who left the department meanwhile: start from what is saved)
-                            crew[(sid, x)] = st.multiselect(f"People for {label(x)}", ppl, default=now, format_func=lambda i: person.get(i, f"#{i}"), key=k,
-                                                            placeholder="Nobody chosen yet",
-                                                            help="Chosen from the people of this department (Setups > Employees: a person can be in several departments).")
                     loose = sorted(mine - {x for xs in placed.values() for x in xs})
                     if loose:
                         st.caption("Steps of this department that are at no station yet: " + ", ".join(label(x) for x in loose) + ".")
@@ -454,10 +451,6 @@ def assignment_area():
                                 if sorted(letters) != sorted(placed.get(sid, [])):
                                     steps_mod.set_station_steps(sid, letters)
                                     saved += 1
-                                for x in letters:
-                                    if (sid, x) in crew and sorted(crew[(sid, x)]) != sorted(who.get((sid, x), [])):
-                                        steps_mod.set_station_step_employees(sid, x, crew[(sid, x)])
-                                        saved += 1
                             except ValueError as ex:
                                 errors.append(f"{stns[sid]}: {ex}")
                         if errors:
