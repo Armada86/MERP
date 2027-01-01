@@ -62,14 +62,18 @@ ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS length NUMERIC(10,3);
 ALTER TABLE raw_materials ADD COLUMN IF NOT EXISTS width NUMERIC(10,3);
 ALTER TABLE raw_materials ALTER COLUMN sku DROP NOT NULL;
 
-INSERT INTO material_types (name, position) VALUES ('Raw material', 1), ('Part', 2), ('Sub-assembly', 3), ('Assembly', 4)
-ON CONFLICT DO NOTHING;
-INSERT INTO material_categories (type_id, name)
-SELECT id, 'Sheet' FROM material_types WHERE name = 'Raw material' ON CONFLICT DO NOTHING;
-INSERT INTO material_substrates (category_id, name)
-SELECT c.id, s.n FROM material_categories c JOIN material_types t ON t.id = c.type_id AND t.name = 'Raw material'
-CROSS JOIN (VALUES ('Steel'), ('Aluminum honeycomb'), ('Bronze'), ('Brass'), ('Stainless steel')) AS s(n)
-WHERE c.name = 'Sheet' ON CONFLICT DO NOTHING;
+-- The starting lists go into a new database only: this file runs at every start, and what was renamed or deleted in Setups must stay so.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM material_types) THEN
+        INSERT INTO material_types (name, position) VALUES ('Raw material', 1), ('Part', 2), ('Sub-assembly', 3), ('Assembly', 4);
+        INSERT INTO material_categories (type_id, name) SELECT id, 'Sheet' FROM material_types WHERE name = 'Raw material';
+        INSERT INTO material_substrates (category_id, name)
+        SELECT c.id, s.n FROM material_categories c
+        CROSS JOIN (VALUES ('Steel'), ('Aluminum honeycomb'), ('Bronze'), ('Brass'), ('Stainless steel')) AS s(n)
+        WHERE c.name = 'Sheet';
+    END IF;
+END $$;
 
 DO $$
 BEGIN

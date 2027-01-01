@@ -1140,6 +1140,8 @@ def test_generate_tasks_shows_what_is_missing_then_makes_the_tasks_of_the_scope(
     at.run()
     at.button(key=f"items-gen-top-{sid}").click().run()
     assert not at.error and [t.value for t in at.dataframe] != []
+    # the table and Create are one form: filling a cell sends nothing and does not draw the window again
+    assert at.button(key=f"gen{sid}_go").form_id == f"gen{sid}_form"
     before = int(db.scalar("SELECT COUNT(*) FROM tasks"))
     at.button(key=f"gen{sid}_go").click().run()
     assert not at.exception and any("created" in s.value for s in at.success)

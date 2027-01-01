@@ -66,6 +66,15 @@ h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-t
 [data-testid="stSidebarNavLink"][aria-current="page"] {
   background: rgba(255,255,255,.12); box-shadow: inset 3px 0 0 #fff; font-weight: 700;
 }
+[class*="st-key-lst_row_"] { flex-wrap: nowrap !important; }                      /* one entry, one line, on a phone too */
+[class*="st-key-lst_row_"] > :first-child { flex: 1 1 0 !important; min-width: 0 !important; }
+[class*="st-key-lst_row_"] > :not(:first-child) { flex: 0 0 auto !important; width: auto !important; }
+@media (max-width: 640px) { [class*="st-key-lst_add_level_"] button p, [class*="st-key-lst_add_category_"] button p { display: none; } }
+.cat-line { margin-bottom: .6rem; overflow-wrap: anywhere; }
+.cat-line .cat-name { font-weight: 500; }
+.cat-line.cat-level .cat-name { font-weight: 800; font-size: 1.1rem; }
+.cat-line.cat-category .cat-name { font-weight: 700; }
+.cat-line .cat-used { opacity: .6; font-size: .85rem; white-space: nowrap; }
 .user-block { padding: .15rem 0 .25rem; }                     /* (the menu already draws the line above it) */
 .user-block b { display: block; font-size: 1rem; }
 .user-block span { color: #A9B7C1; font-size: .85rem; }

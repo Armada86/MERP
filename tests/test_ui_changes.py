@@ -1,11 +1,11 @@
 """Editing the preview table of Generate tasks, the side menu's groups, Health and Backup apart from the Setups tabs, level / category / substrate
-beside Add material, and the tasks of a scope folded away on the job page."""
+beside Add material with their own screen, and the tasks of a scope folded away on the job page."""
 import datetime as dt
 from pathlib import Path
 
 import pytest
 
-from merp import db, generate, services
+from merp import catalog, db, generate, services
 from screens import item_dialogs
 from tests import factories as f
 from tests.test_generate import _tree
@@ -77,17 +77,30 @@ def test_health_and_backup_are_general_buttons_apart_from_the_setup_tabs():
     assert not at.exception and at.session_state["setups_general"] is None
 
 
-def test_adding_a_level_category_or_substrate_is_beside_add_material_and_not_inside_its_window():
+def test_the_lists_are_their_own_screen_beside_add_material_and_show_everything():
     at = _admin_setups()
+    cat = catalog.add_entry("category", "Sheet", _id("material_types", "Raw material"))
+    catalog.add_entry("substrate", "Bronze", cat)
     at.segmented_control(key="setups_area").set_value("Materials").run()
     labels = [b.label for b in at.button]
-    assert "Add material" in labels and "Add level, category or substrate" in labels
+    assert "Add material" in labels and "Levels, categories, substrates" in labels
     next(b for b in at.button if b.label == "Add material").click().run()
-    assert not at.exception and not any(e.label.startswith("Advanced") for e in at.expander)
-    assert not any(r.label == "Add a new" for r in at.radio)
+    assert not at.exception and not any(e.label.startswith("Advanced") for e in at.expander) and not any(r.label == "Add a new" for r in at.radio)
     at2 = _again(at)
-    next(b for b in at2.button if b.label == "Add level, category or substrate").click().run()
-    assert any(r.label == "Add a new" for r in at2.radio)
+    next(b for b in at2.button if b.label == "Levels, categories, substrates").click().run()
+    assert not at2.exception
+    shown = " ".join(m.value for m in at2.markdown)
+    assert "Raw material" in shown and "Sheet" in shown and "Bronze" in shown and "not used" in shown
+    bronze = _id("material_substrates", "Bronze")
+    assert at2.button(key=f"lst_ren_substrate_{bronze}") and at2.button(key=f"lst_del_substrate_{bronze}")
+    at2.button(key=f"lst_ren_substrate_{bronze}").click().run()
+    at2.text_input[-1].set_value("Brass")
+    next(b for b in at2.button if b.label == "Save").click().run()
+    assert not at2.exception and db.scalar("SELECT name FROM material_substrates WHERE id = :i", i=bronze) == "Brass"
+
+
+def _id(table, name):
+    return int(db.scalar(f"SELECT id FROM {table} WHERE name = :n", n=name))
 
 
 def _again(at):
