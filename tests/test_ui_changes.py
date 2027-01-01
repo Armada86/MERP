@@ -103,6 +103,19 @@ def _id(table, name):
     return int(db.scalar(f"SELECT id FROM {table} WHERE name = :n", n=name))
 
 
+def test_setups_opens_on_health_keeps_what_is_chosen_and_still_goes_where_it_is_asked():
+    at = _admin_setups()
+    assert at.segmented_control(key="setups_general").value == "Health" and at.segmented_control(key="setups_area").value is None
+    at.segmented_control(key="setups_area").set_value("Departments").run()
+    at.run()
+    assert at.segmented_control(key="setups_area").value == "Departments" and at.segmented_control(key="setups_general").value is None
+    boss = int(db.scalar("SELECT id FROM employees WHERE username = 'boss'"))
+    asked = signed_in("views/setups.py", boss)
+    asked.session_state["_setups_area_pref"] = "Steps"                             # "Edit in Setups" on a status page
+    asked.run()
+    assert not asked.exception and asked.segmented_control(key="setups_area").value == "Steps"
+
+
 def _again(at):
     boss = db.scalar("SELECT id FROM employees WHERE username = 'boss'")
     new = signed_in("views/setups.py", int(boss)).run()
