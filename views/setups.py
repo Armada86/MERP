@@ -20,10 +20,13 @@ areas = ui.SETUP_AREAS[user["role"]]
 general = [a for a in areas if a in ui.SETUP_GENERAL]
 tabs = [a for a in areas if a not in ui.SETUP_GENERAL]
 ss = st.session_state
+arrived = "setups_area" not in ss and "setups_general" not in ss    # from another page: Streamlit has dropped what the buttons held
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
 if pref in areas:
     ss["setups_area"] = pref
     ss.pop("setups_general", None)
+if arrived and pref not in areas and "Health" in general:      # Setups opens on Health; "Edit in Setups" still goes where it says
+    ss["setups_general"] = "Health"
 if ss.get("setups_area") in general:              # Health or Backup asked for by name: it is a general button now, not a tab
     ss["setups_general"] = ss.pop("setups_area")
 if not ss.get("setups_area") and not ss.get("setups_general"):      # the selected button was tapped again: stay where you were
@@ -50,6 +53,13 @@ st.caption("Add and change employees, materials, departments, the stations of th
 st.segmented_control("Area", tabs, key="setups_area", label_visibility="collapsed", format_func=label, on_change=_pick, args=("setups_area", "setups_general"))
 area = ss.get("setups_general") or ss.get("setups_area") or tabs[0]
 ss["_setups_last"] = area
+
+# Tapping Setups in the menu while already here reruns the page, but Streamlit cannot say it was the menu: this taps Health for the person.
+st.html("<script>if(!window.__setupsHome){window.__setupsHome=1;document.addEventListener('click',function(ev){"
+        "var a=ev.target.closest('a[data-testid=\\\"stSidebarNavLink\\\"]');"
+        "if(!a||!a.pathname.endsWith('/setups')||!location.pathname.endsWith('/setups'))return;"
+        "var b=Array.from(document.querySelectorAll('.st-key-setups_general button')).find(function(x){return x.textContent.indexOf('Health')>=0;});"
+        "if(b&&b.getAttribute('aria-checked')!=='true')b.click();},true);}</script>", unsafe_allow_javascript=True)
 
 
 def yes_no(v):

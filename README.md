@@ -410,7 +410,8 @@ The side menu has three groups: **Work**, **Reference** (Employees, Departments,
 All pages are always listed (none behind *View more*).
 
 In **Setups** the tabs are the lists that are set up (Materials, Departments, Stations, Steps, Employees, Assignment). **Health** and **Backup** are general tools and
-are separate buttons beside the page title. In **Materials**, **Levels, categories, substrates** is a button beside **Add material** (which only lets you choose from the lists). It opens a screen that
+are separate buttons beside the page title. **Setups opens on Health** every time you tap it in the menu; "Edit in Setups" and the
+**Open ...** buttons of Health still go to their own section. In **Materials**, **Levels, categories, substrates** is a button beside **Add material** (which only lets you choose from the lists). It opens a screen that
 shows every level with its categories and their substrates, and how many materials use each one. On each line: **+** adds under it, the pencil renames it
 (materials stay filed under it) and the bin deletes it. An entry that a material uses is not deleted; the window names the materials. Deleting an unused level or
 category also deletes what is under it, and one level always stays. Only an administrator can change the lists, and the audit log records it. The starting
