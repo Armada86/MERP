@@ -146,6 +146,7 @@ def test_an_unknown_action_is_a_bug_not_a_silent_allow():
 
 def test_every_guarded_function_is_wrapped_with_its_action():
     wrapped = {"services": ["delete_job", "cancel_job", "reopen_job", "reopen_task", "delete_task", "delete_scope", "create_material"], "skid": ["void"],
+               "catalog": ["add_entry", "rename_entry", "delete_entry"],
                "steps": ["set_role", "set_department", "save_step", "set_employee_departments", "add_station", "remove_station", "set_station_steps"],
                "generate": ["add_rule", "set_material_rule", "delete_rule", "rename_material"]}
     import merp

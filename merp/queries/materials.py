@@ -39,3 +39,21 @@ def setup_materials():
                             m.type_id, m.category_id, m.substrate_id, {catalog.NAMES}
                      FROM raw_materials m {catalog.JOIN} ORDER BY m.active DESC, m.name""")
 
+
+
+def material_levels():
+    """The levels for Setups > Materials, with how many materials are filed on each."""
+    return db.df("SELECT t.id, t.name, (SELECT COUNT(*) FROM raw_materials m WHERE m.type_id = t.id) AS used "
+                 "FROM material_types t ORDER BY t.position, t.name")
+
+
+def material_categories():
+    """The categories (parent_id = the level) with how many materials are filed on each."""
+    return db.df("SELECT c.id, c.type_id AS parent_id, c.name, (SELECT COUNT(*) FROM raw_materials m WHERE m.category_id = c.id) AS used "
+                 "FROM material_categories c ORDER BY c.id")
+
+
+def material_substrates():
+    """The substrates (parent_id = the category) with how many materials are filed on each."""
+    return db.df("SELECT s.id, s.category_id AS parent_id, s.name, (SELECT COUNT(*) FROM raw_materials m WHERE m.substrate_id = s.id) AS used "
+                 "FROM material_substrates s ORDER BY s.id")

@@ -294,10 +294,6 @@ def materials_area():
                     live.release()
                     st.rerun()
 
-    @st.dialog("Add level, category or substrate")
-    def lists_dialog():
-        catalog_ui.manage_form("mat_lists")
-
     mat_id, mode = ui.master_detail(
         "su_mat", mats.assign(state=mats["active"].map(yes_no)), mats["id"],
         [ui.Col("Material", "name", width="1.6fr"),
@@ -307,9 +303,11 @@ def materials_area():
          ui.Col("Reorder at", "reorder_level", kind="num", fmt="{:g}", width=".9fr"),
          ui.Col("Status", "state", width=".7fr")],
         actions={"add": ("Add material", lambda: ui.show_dialog(add_dialog)),
-                 "lists": ("Add level, category or substrate", lambda: ui.show_dialog(lists_dialog))},
+                 "lists": ("Levels, categories, substrates", None)}, action_icons={"lists": ":material/account_tree:"},
         empty=("No materials yet", "Use Add material to create the first one."), back="All materials", action_widths=[1, 2])
-    if mat_id is None:
+    if mode == "lists":
+        catalog_ui.lists_screen()
+    elif mat_id is None:
         _rules_outside(mats)
     if mat_id is not None:
         row = mats.set_index("id").loc[mat_id]
@@ -317,7 +315,6 @@ def materials_area():
         tid, cid, sid = catalog_ui.pick(f"edit_mat_{mat_id}", util.nn(row["type_id"]) and int(row["type_id"]),
                                      util.nn(row["category_id"]) and int(row["category_id"]),
                                      util.nn(row["substrate_id"]) and int(row["substrate_id"]))
-        catalog_ui.manage(f"edit_mat_{mat_id}", fragment_rerun=False)
         size_unit = size_unit_pick(f"edit_mat_size_unit_{mat_id}", util.nn(row["size_unit"]) or "mm")
         with st.form(f"edit_mat_{mat_id}"):
             name = st.text_input("Name", row["name"])

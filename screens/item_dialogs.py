@@ -358,7 +358,7 @@ def _generate_table(k: str, scope_id: int, p: dict) -> None:
                                   "Instructions": st.column_config.TextColumn(width="large")})
 
 
-@st.dialog("Generate tasks", width="large")
+@st.dialog("Generate tasks", width="large", on_dismiss=live.release)
 def generate_dialog(scope_id: int, scope_name: str) -> None:
     """The tasks the scope's list asks for, as a preview; Create makes them (nothing is made before)."""
     ss = st.session_state
@@ -385,15 +385,20 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
         st.error(b)
     for n in p["notes"]:
         st.info(n)
+    go = dict(key=f"{k}_go", type="primary", width="stretch", icon=":material/auto_awesome:", on_click=_do_generate, args=(scope_id,))
     if p["tasks"]:
-        _generate_table(k, scope_id, p)
+        live.hold(3600)                                       # filling in the table takes a while: a refresh would close the window and lose it
+        # in a form nothing is sent while the table is being filled (no redraw after each cell); Create sends it all at once
+        with st.form(f"{k}_form", border=False, enter_to_submit=False):
+            _generate_table(k, scope_id, p)
+            st.form_submit_button(f"Create {len(p['tasks'])} task{'s' if len(p['tasks']) != 1 else ''}", disabled=bool(p["blocked"]), **go)
     if not p["tasks"] and (generate.tasks_without_station(scope_id) or generate.tasks_without_operator(scope_id)):
         n_st, n_op = generate.tasks_without_station(scope_id), generate.tasks_without_operator(scope_id)
         st.button(f"Choose the station of {n_st} and the operator of {n_op} open task{'s' if max(n_st, n_op) != 1 else ''} that have none", key=f"{k}_stations", width="stretch",
                   on_click=_do_stations, args=(scope_id,), help="Gives each open task of this scope that has a step but no station the station that does the step, and each one with nobody "
                   "assigned a person of its department: the only one, or of several a free one, or the one with the least work.")
-    st.button(f"Create {len(p['tasks'])} task{'s' if len(p['tasks']) != 1 else ''}" if p["tasks"] else "Nothing to create", key=f"{k}_go", type="primary", width="stretch",
-              icon=":material/auto_awesome:", disabled=bool(p["blocked"]) or not p["tasks"], on_click=_do_generate, args=(scope_id,))
+    if not p["tasks"]:
+        st.button("Nothing to create", disabled=True, **go)
     if st.button("Close", key=f"{k}_close2", width="stretch"):
         forget_generate(scope_id)
         live.release()

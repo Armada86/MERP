@@ -249,7 +249,7 @@ def show_dialog(dialog_fn, *args) -> None:
 
 def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], actions: dict | None = None,
                   empty: tuple[str, str] = ("Nothing here yet", "Add the first one."), back: str = "Back to list",
-                  priority: pd.Series | None = None, action_widths: list[float] | None = None):
+                  priority: pd.Series | None = None, action_widths: list[float] | None = None, action_icons: dict | None = None):
     """List view: add buttons, search and rows. Tapping a row (or a screen action) opens that item on its own
     screen with a Back button. Returns (selected_id, screen_mode); both are None while the list is showing.
     actions: {mode: (label, handler)}; a handler runs on click (for example opens a dialog), None opens a screen."""
@@ -265,7 +265,7 @@ def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], a
         widths = action_widths or [1] * len(actions)                       # (action_widths: for a button with a long label)
         bar = st.columns(widths + [max(1, 5 - sum(widths))])
         for n, (col, (m, (label, handler))) in enumerate(zip(bar, actions.items())):
-            if col.button(label, key=f"{key}_act_{m}", icon=":material/add:", type="primary" if n == 0 else "secondary",
+            if col.button(label, key=f"{key}_act_{m}", icon=(action_icons or {}).get(m, ":material/add:"), type="primary" if n == 0 else "secondary",
                           width="stretch"):
                 if handler:
                     handler()
