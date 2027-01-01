@@ -3,11 +3,12 @@ The other pages show status; jobs and tasks are managed on the Jobs & tasks page
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, backup, catalog, db, health, live, permissions, services, shop_plan, util
+from merp import auth, backup, catalog, health, live, people, permissions, services, shop_plan, util
 from screens import catalog_ui, ui
 from merp import generate
 from merp import steps as steps_mod
 from screens.shop_layout_ui import shop_layout_area
+from merp.queries import lookups as lookups_q, materials as materials_q, people as people_q
 
 user = auth.current_user()
 if user["role"] not in ui.SETUP_AREAS:
@@ -34,19 +35,15 @@ def yes_no(v):
 
 # =============================================================================== Employees
 def employees_area():
-    emps = db.df(f"""
-        SELECT e.id, e.employee_no, e.full_name, e.username, e.role, {steps_mod.EMP_DEPT_NAMES} AS department, e.active
-        FROM employees e
-        WHERE e.shop_floor          -- office accounts are on the Accounts page
-        ORDER BY e.active DESC, e.full_name""")
-    depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
+    emps = people_q.setup_employees()
+    depts = lookups_q.active_departments()
     dept_name = dict(zip(depts["id"], depts["name"]))
     mine = steps_mod.employee_departments()
 
     def pick_departments(key: str, current: list[int]):
         """The departments a person works in: every active department, and the ones they are in already even if switched off."""
         options = depts["id"].tolist() + [d for d in current if d not in dept_name]
-        names = dict(dept_name) | {d: db.scalar("SELECT name FROM departments WHERE id = :d", d=d) for d in current if d not in dept_name}
+        names = dict(dept_name) | {d: lookups_q.department_name(d) for d in current if d not in dept_name}
         return st.multiselect("Departments", options, default=current, format_func=names.get, key=key, placeholder="No department yet",
                               help="A person can work in several departments. In Setups > Assignment the people of a department are offered for its stations and steps.")
 
@@ -68,12 +65,7 @@ def employees_area():
                 elif u in emps["username"].tolist():
                     st.error("That username is already taken.")
                 else:
-                    new_id = db.scalar(
-                        "INSERT INTO employees (full_name, username, password_hash, role) VALUES (:n, :u, :p, :r) RETURNING id",
-                        n=name.strip(), u=u, p=auth.hash_password(pw), r=role)
-                    audit.record("employee.add", "account", new_id, {"username": u, "role": role, "departments": sorted(chosen)})
-                    if chosen:
-                        steps_mod.set_employee_departments(new_id, chosen)
+                    new_id = people.add_employee(name, u, pw, role, chosen)
                     ui.open_item("su_emp", new_id)
                     live.release()
                     st.rerun()
@@ -128,15 +120,13 @@ def employees_area():
                     except ValueError as ex:
                         st.error(str(ex))
                         return
-                    db.run("UPDATE employees SET full_name=:n, role=:r WHERE id=:i", n=name.strip(), r=role, i=int(emp_id))
-                    audit.record("employee.edit", "account", int(emp_id), {"username": row["username"], "before": {
-                        "name": row["full_name"], "role": row["role"]}, "after": {"name": name.strip(), "role": role}})
+                    people.save_employee(int(emp_id), name, role)
                     st.rerun()
 
 
 # =============================================================================== Departments
 def departments_area():
-    depts = db.df("SELECT id, name, description, active FROM departments ORDER BY active DESC, name")
+    depts = people_q.departments_all()
 
     @st.dialog("Add department")
     def add_dialog():
@@ -149,9 +139,7 @@ def departments_area():
                 elif name.strip().lower() in depts["name"].str.lower().tolist():
                     st.error("A department with that name already exists.")
                 else:
-                    new_id = db.scalar("INSERT INTO departments (name, description) VALUES (:n, :d) RETURNING id",
-                                       n=name.strip(), d=desc.strip() or None)
-                    audit.record("department.add", "department", new_id, {"name": name.strip()})
+                    new_id = people.add_department(name, desc)
                     ui.open_item("su_dept", new_id)
                     live.release()
                     st.rerun()
@@ -171,10 +159,7 @@ def departments_area():
             active = st.checkbox("Active", bool(row["active"]))
             if st.form_submit_button("Save changes", type="primary"):
                 try:
-                    db.run("UPDATE departments SET name=:n, description=:d, active=:a WHERE id=:i",
-                           n=name.strip(), d=desc.strip() or None, a=active, i=int(dept_id))
-                    audit.record("department.edit", "department", int(dept_id), {"before": {"name": row["name"], "active": bool(row["active"])},
-                                                                                   "after": {"name": name.strip(), "active": active}})
+                    people.save_department(int(dept_id), name, desc, active)
                     st.rerun()
                 except Exception:
                     st.error("Could not save. Another department may already use that name.")
@@ -236,9 +221,7 @@ def _rules_outside(mats) -> None:
 
 
 def materials_area():
-    mats = db.df(f"""SELECT m.id, m.name, m.unit, m.thickness, m.length, m.width, m.size_unit, m.stock_qty, m.reorder_level, m.active,
-                            m.type_id, m.category_id, m.substrate_id, {catalog.NAMES}
-                     FROM raw_materials m {catalog.JOIN} ORDER BY m.active DESC, m.name""")
+    mats = materials_q.setup_materials()
 
     def size_unit_pick(key: str, current: str = "mm") -> str:
         """The unit the size is typed in. Outside the form, so the labels of the three boxes follow the choice at once."""
@@ -322,15 +305,7 @@ def materials_area():
                 dims = read_dims(th, ln, wd)
             if dims is not None:
                 th, ln, wd = dims
-                db.run("UPDATE raw_materials SET name=:n, unit=:u, reorder_level=:r, active=:a, type_id=:t, category_id=:c, "
-                       "substrate_id=:s, thickness=:th, length=:ln, width=:wd, size_unit=:su WHERE id=:i",
-                       n=name.strip(), u=unit.strip() or "pcs", r=reorder, a=active, t=tid, c=cid, s=sid,
-                       th=th, ln=ln, wd=wd, su=size_unit, i=int(mat_id))
-                audit.record("material.edit", "material", int(mat_id), {"before": {"name": row["name"], "unit": row["unit"], "reorder_level": float(row["reorder_level"]),
-                                                                                   "active": bool(row["active"]), "size_unit": util.nn(row["size_unit"]) or "mm"},
-                                                                         "after": {"name": name.strip(), "unit": unit.strip() or "pcs", "reorder_level": reorder, "active": active,
-                                                                                   "size_unit": size_unit}})
-                generate.rename_material(row["name"], name.strip())                      # the cutting rules inside it follow the new name
+                services.update_material(int(mat_id), name, unit, reorder, active, tid, cid, sid, th, ln, wd, size_unit)    # (the cutting rules inside it follow a new name)
                 st.rerun()
         _material_rules(int(mat_id), row["name"])
 
@@ -377,7 +352,7 @@ def steps_area():
                                             "tasks, counts, cutting rules, labels in the list and the stations it is assigned to. A label already printed keeps the old letter on paper.")
             name = st.text_input("Name", row["name"])
             active = st.checkbox("Active", bool(row["active"]), help="A switched-off step cannot be added to a part's route or a task any more; what already has it keeps it.")
-            deps = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
+            deps = lookups_q.active_departments()
             dep_ids = [None] + [int(i) for i in deps["id"]]
             dep_names = {None: "none"} | {int(r.id): r.name for r in deps.itertuples()}
             cur = int(row["department_id"]) if pd.notna(row["department_id"]) else None
@@ -440,7 +415,7 @@ def assignment_area():
     names = sdf.set_index("letter")["name"].to_dict()
     label = lambda letter: f"{letter} - {names.get(letter, '')}".rstrip(" -")                      # noqa: E731
     active = set(sdf[sdf["active"]]["letter"])
-    depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
+    depts = lookups_q.active_departments()
     if depts.empty:
         ui.empty_state("No departments yet", "Add departments first (Departments area).")
         return

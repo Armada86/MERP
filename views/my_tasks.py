@@ -1,8 +1,9 @@
 import pandas as pd
 import streamlit as st
 
-from merp import auth, db, items, services, steps, util
-from screens import items_ui, label_ui, ui
+from merp import auth, items, services, steps, util
+from screens import label_ui, task_items_ui, ui
+from merp.queries import my_work as work_q
 
 user = auth.current_user()
 st.title("My work")
@@ -10,31 +11,8 @@ label_ui.offer("my")
 
 PRIO_LABEL = ui.PRIORITY_LABEL
 step_names = steps.names()
-tasks = db.df("""
-    SELECT t.id, t.step, t.scope_id, j.job_number, pr.name AS job, j.priority, t.sequence, t.name, t.description,
-           d.name AS department, t.status, t.start_date, t.due_date, t.estimated_hours,
-           (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
-           (t.run_started_at IS NOT NULL) AS running,
-           EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = t.id AND e.employee_id = :uid AND e.ended_at IS NULL) AS me_on,
-           EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid) AS mine,
-           (SELECT string_agg(e.full_name, ', ') FROM task_assignments a
-              JOIN employees e ON e.id = a.employee_id WHERE a.task_id = t.id) AS team,
-           COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
-                     JOIN tasks pt ON pt.id = p.prerequisite_id
-                     WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
-    FROM tasks t
-    JOIN jobs j ON j.id = t.job_id
-    LEFT JOIN projects pr ON pr.id = j.project_id
-    JOIN departments d ON d.id = t.department_id
-    WHERE t.status <> 'completed' AND j.status <> 'cancelled'
-      AND (EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.employee_id = :uid)
-           OR (t.department_id = ANY(:depts)
-               AND NOT EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id)))
-    ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
-             CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-             t.due_date NULLS LAST, j.id, t.sequence""",
-    uid=user["id"], depts=list(user["department_ids"]))
-catalog = db.df("SELECT id, name, unit, stock_qty FROM raw_materials WHERE active ORDER BY name")
+tasks = work_q.department_queue(user["id"], user["department_ids"])
+catalog = work_q.active_materials()
 is_mine = tasks["mine"].astype(bool)  # an empty result has an untyped column
 mine = tasks[is_mine]
 queue_all = tasks[~is_mine]
@@ -45,9 +23,7 @@ queue_shown = min(len(queue_all), st.session_state.get("mw_queue_limit", QUEUE_S
 queue = queue_all.iloc[:queue_shown]
 task_ids = [int(i) for i in pd.concat([mine["id"], queue["id"]])]
 # the materials of the tasks on the page and who is on each clock: one query each (it used to be one per task)
-tm_all = db.df("""SELECT tm.task_id, tm.id, tm.material_id, m.name, m.unit, tm.qty_required, m.stock_qty, tm.added_by
-                  FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
-                  WHERE tm.task_id = ANY(:ids) ORDER BY m.name""", ids=task_ids)
+tm_all = work_q.materials_of_tasks(task_ids)
 clock = services.on_the_clock(task_ids)
 task_io = items.task_items_df(task_ids)                            # what each task makes and uses
 item_counts = items.counts_df(task_ids)                            # what each task has counted so far (made / scrap / used)
@@ -96,7 +72,7 @@ def _stop_my_time(task_id: int) -> None:
 def _finish(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: st.session_state[f"used_{task_id}_{i}"] for i in tm_ids}
     try:
-        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys), extra_outputs=items_ui.item_extra(item_keys))
+        done = services.complete_task(task_id, used, by=user["id"], item_final=task_items_ui.item_final(item_keys), extra_outputs=task_items_ui.item_extra(item_keys))
     except ValueError as ex:
         _flash(str(ex))
         return
@@ -259,14 +235,14 @@ def card(t, is_queue: bool):
                                "stock will show below zero until a supervisor checks the count.")
             if not len(tm):
                 st.caption("No materials recorded. Use the Materials button to add any you used.")
-            item_keys = items_ui.finish_inputs(int(t.id), f"m{t.id}", task_io, item_counts, item_tot,
+            item_keys = task_items_ui.finish_inputs(int(t.id), f"m{t.id}", task_io, item_counts, item_tot,
                                                int(t.scope_id) if util.nn(t.scope_id) is not None else None)
             st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch", on_click=_finish,
                       args=(t.id, list(usage_inputs), f"{t.name} ({t.job_number})", item_keys))
         with cols[2]:
             materials_popover(t, tm)
         if t.status in ("in_progress", "paused"):
-            items_ui.count_panel(int(t.id), f"m{t.id}", task_io, item_counts, item_tot, user["id"])
+            task_items_ui.count_panel(int(t.id), f"m{t.id}", task_io, item_counts, item_tot, user["id"])
         with cols[3].popover("More", icon=":material/more_horiz:", width="stretch"):
             if t.status != "blocked" and st.button("Report a problem", key=f"block_{t.id}",
                                                    icon=":material/block:", width="stretch"):

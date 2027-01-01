@@ -2,8 +2,9 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import auth, db, items, live, services, shop_plan, steps, util
-from screens import items_ui, label_ui, reopen_ui, ui
+from merp import auth, items, live, services, shop_plan, steps, util
+from screens import items_ui, label_ui, reopen_ui, task_items_ui, ui
+from merp.queries import jobs as jobs_q, lookups as lookups_q
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
@@ -20,32 +21,23 @@ if ss_flash := st.session_state.pop("_flash_ok", None):
 PRIORITIES = ["low", "normal", "high", "urgent"]
 ss = st.session_state
 
-depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
-mats = db.df("SELECT id, name, unit FROM raw_materials ORDER BY name")
+depts = lookups_q.active_departments()
+mats = lookups_q.raw_materials()
 dept_name = dict(zip(depts["id"], depts["name"]))
 step_names = steps.names()
 mat_label = {r.id: f"{r.name} ({r.unit})" for r in mats.itertuples()}
 label_to_mat = {v: k for k, v in mat_label.items()}
-emps = db.df(f"SELECT e.id, e.full_name, e.role, {steps.EMP_DEPT_IDS} AS department_ids, {steps.EMP_DEPT_NAMES} AS departments "
-             "FROM employees e WHERE e.active AND e.shop_floor ORDER BY e.full_name")
+emps = lookups_q.shop_floor_employees()
 emp_name = dict(zip(emps["id"], emps["full_name"]))
 emp_dept = dict(zip(emps["id"], emps["departments"]))                              # the departments of a person's steps, as words
 in_dept = lambda dep: emps[emps["department_ids"].map(lambda ids: dep in ids)]     # noqa: E731  the people who work in a department
 
-jobs = db.df("""
-    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status, j.priority, j.due_date,
-           COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
-    FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
-    LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
-    GROUP BY j.id, p.name, c.name
-    ORDER BY (j.status IN ('completed', 'cancelled')),
-             CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-             j.due_date NULLS LAST, j.created_at DESC""")
+jobs = jobs_q.job_list()
 
 def customers_and_projects():
     """(customer names, project names, {project: its customer}) for the Add job and Edit job forms. Read when a form opens, not on every run of the page."""
-    customers = db.df("SELECT name FROM customers ORDER BY name")["name"].tolist()
-    projects = db.df("SELECT p.name, c.name AS customer FROM projects p JOIN customers c ON c.id = p.customer_id ORDER BY p.name")
+    customers = lookups_q.customer_names()["name"].tolist()
+    projects = lookups_q.projects_with_customer()
     return customers, projects["name"].tolist(), dict(zip(projects["name"], projects["customer"]))
 
 
@@ -75,8 +67,7 @@ def job_error(number, project, customer, job_id=None):
         return "Choose or enter a project."
     if project not in customers_and_projects()[2] and not customer:
         return "Enter the customer for this new project."
-    taken = db.scalar("SELECT 1 FROM jobs WHERE lower(job_number) = lower(:n) AND id IS DISTINCT FROM :j",
-                      n=number, j=job_id)
+    taken = jobs_q.job_number_taken(number, job_id)
     return "That job number is already used." if taken else None
 
 
@@ -123,7 +114,7 @@ def new_job_dialog():
 
 @st.dialog("Edit job", width="large")
 def edit_job_dialog(job):
-    full = db.df("SELECT description FROM jobs WHERE id = :j", j=int(job["id"])).iloc[0]
+    full = jobs_q.job_description(job["id"]).iloc[0]
     with st.form(f"edit_job_{job['id']}"):
         number, project, customer = job_fields(
             {"id": int(job["id"]), "job_number": job["job_number"], "project": util.nn(job["project"]),
@@ -173,7 +164,7 @@ def station_pick(dep, current, key):
 
 def scope_pick(job_id, current, key):
     """The scope (part of the big job) a task belongs to; shown only when the job has scopes."""
-    rows = db.df("SELECT id, number, title FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+    rows = jobs_q.scopes_of_job(job_id)
     if rows.empty:
         return None
     names = {i: ui.scope_name(n, t) for i, n, t in zip(rows["id"], rows["number"], rows["title"])}
@@ -222,7 +213,7 @@ def add_scope_dialog(job_id: int):
 
 @st.dialog("Edit scope", width="large")
 def edit_scope_dialog(sc):
-    job_id = int(db.scalar("SELECT job_id FROM scopes WHERE id = :s", s=int(sc["id"])))
+    job_id = int(jobs_q.scope_job_id(sc["id"]))
     with st.form(f"edit_scope_{sc['id']}"):
         number, title = scope_fields({"number": sc["number"], "title": sc["title"]})
         desc = st.text_area("Description", util.nn(sc["description"]) or "", height=80)
@@ -249,8 +240,8 @@ def add_task_dialog(job_id: int):
     scp = scope_pick(job_id, st.session_state.pop("_new_task_scope", None), f"nt_scope_{job_id}")
     stn = station_pick(dep, None, f"nt_stn_{job_id}_{dep}")
     stp = step_pick(dep, None, f"nt_step_{job_id}_{dep}")
-    io = items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
-    items_ui.route_check(stp, io)
+    io = task_items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
+    task_items_ui.route_check(stp, io)
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
     pool = emps if any_dept else in_dept(dep)                               # the people of the department (Setups > Employees), whatever the station or step
     with st.form(f"new_task_{job_id}"):
@@ -264,7 +255,7 @@ def add_task_dialog(job_id: int):
         ops = st.multiselect("Assign operators", pool["id"].tolist(),
                              format_func=lambda i: f"{emp_name[i]} ({util.nn(emp_dept.get(i)) or 'no department'})",
                              help="Optional. Unassigned tasks appear in the department queue.")
-        existing = db.df("SELECT id, sequence, name FROM tasks WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+        existing = jobs_q.task_names_of_job(job_id)
         prereqs = st.multiselect("Prerequisites", existing["id"].tolist(),
                                  format_func={r.id: f"{r.sequence}. {r.name}" for r in existing.itertuples()}.get,
                                  key=f"nt_pre_{job_id}", disabled=existing.empty,
@@ -290,17 +281,17 @@ def add_task_dialog(job_id: int):
 
 @st.dialog("Edit task", width="large")
 def edit_task_dialog(t):
-    planned = db.df("SELECT material_id, qty_required FROM task_materials WHERE task_id = :t AND added_by IS NULL", t=t["id"])
+    planned = jobs_q.planned_task_materials(t["id"])
     init = pd.DataFrame({"material": planned["material_id"].map(mat_label), "qty": planned["qty_required"].astype(float)})
     d_ids = depts["id"].tolist()
     dep = st.selectbox("Department", d_ids, index=d_ids.index(t["department_id"]) if t["department_id"] in d_ids else 0,
                        format_func=dept_name.get, key=f"et_dept_{t['id']}")
     scp = scope_pick(t["job_id"], util.nn(t["scope_id"]) and int(t["scope_id"]), f"et_scope_{t['id']}")
     stn = station_pick(dep, util.nn(t["station_id"]), f"et_stn_{t['id']}_{dep}")
-    counted = bool(db.scalar("SELECT EXISTS (SELECT 1 FROM item_movements WHERE task_id = :t)", t=int(t["id"])))
+    counted = bool(jobs_q.task_has_counts(t["id"]))
     stp = step_pick(dep, util.nn(t["step"]), f"et_step_{t['id']}_{dep}", locked=counted) if (util.nn(t["step"]) or not counted) else None
-    io = items_ui.task_items_editor(scp, f"et{t['id']}", int(t["id"]))
-    items_ui.route_check(stp, io)
+    io = task_items_ui.task_items_editor(scp, f"et{t['id']}", int(t["id"]))
+    task_items_ui.route_check(stp, io)
     with st.form(f"edit_task_{t['id']}"):
         name = st.text_input("Task name", t["name"])
         desc = st.text_area("Instructions", util.nn(t["description"]) or "", height=80)
@@ -359,7 +350,7 @@ def tree_node(t, kids, by_id) -> str:
 def _finish_task(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: ss[f"jused_{task_id}_{i}"] for i in tm_ids}
     try:
-        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys), extra_outputs=items_ui.item_extra(item_keys))
+        done = services.complete_task(task_id, used, by=user["id"], item_final=task_items_ui.item_final(item_keys), extra_outputs=task_items_ui.item_extra(item_keys))
     except ValueError as ex:
         ss["_flash_warn"] = str(ex)
         return
@@ -401,17 +392,9 @@ def tree_view():
     if jobs.empty:
         ui.empty_state("No jobs yet", "Add the first job to get started.")
         return
-    all_tasks = db.df("""
-        SELECT t.id, t.job_id, t.sequence, t.name, t.status, t.step, t.due_date, d.name AS department,
-               t.scope_id,
-               COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
-               COALESCE((SELECT array_agg(p.prerequisite_id) FROM task_prerequisites p WHERE p.task_id = t.id), '{}') AS prereq_ids,
-               COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
-                         JOIN tasks pt ON pt.id = p.prerequisite_id
-                         WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
-        FROM tasks t JOIN departments d ON d.id = t.department_id ORDER BY t.job_id, t.sequence""")
+    all_tasks = jobs_q.tree_tasks()
     st.html(TREE_CLICK_JS, unsafe_allow_javascript=True)
-    all_scopes = db.df("SELECT id, job_id, number, title, description FROM scopes ORDER BY job_id, sequence")      # one query, not one per job
+    all_scopes = jobs_q.all_scopes()      # one query, not one per job
     for j in jobs.to_dict("records"):
         title = " · ".join(x for x in [j["job_number"], util.nn(j["project"])] if x)
         with st.expander(title, icon=":material/account_tree:", key=f"treejob-{j['id']}"):
@@ -520,21 +503,8 @@ if cancelled and not is_admin:
     st.caption("This job is cancelled. Only an administrator can reopen it.")
 
 # ------------------------------------------------------------------------------ tasks
-tasks = db.df("""
-    SELECT t.*, d.name AS department,
-           (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 AS elapsed_seconds,
-           (t.run_started_at IS NOT NULL) AS running,
-           COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
-           COALESCE((SELECT array_agg(p.prerequisite_id) FROM task_prerequisites p WHERE p.task_id = t.id), '{}') AS prereq_ids,
-           COALESCE((SELECT array_agg(pt.name ORDER BY pt.sequence) FROM task_prerequisites p
-                     JOIN tasks pt ON pt.id = p.prerequisite_id
-                     WHERE p.task_id = t.id AND pt.status <> 'completed'), '{}') AS waiting_on
-    FROM tasks t JOIN departments d ON d.id = t.department_id
-    WHERE t.job_id = :j ORDER BY t.sequence""", j=int(job_id))
-task_mats = db.df("""
-    SELECT tm.id AS tm_id, tm.task_id, tm.material_id, m.name, m.unit, m.stock_qty, tm.qty_required, tm.added_by IS NOT NULL AS by_operator
-    FROM task_materials tm JOIN raw_materials m ON m.id = tm.material_id
-    WHERE tm.task_id IN (SELECT id FROM tasks WHERE job_id = :j) ORDER BY m.name""", j=int(job_id))
+tasks = jobs_q.tasks_of_job(job_id)
+task_mats = jobs_q.task_materials_of_job(job_id)
 
 task_io = items.task_items_df(tasks["id"].tolist())        # what each task makes and uses (one query for the whole job)
 item_counts = items.counts_df(tasks["id"].tolist())       # what each task has counted so far (made / scrap / used)
@@ -585,7 +555,7 @@ def task_card(t):
             ui.timer(t["elapsed_seconds"], t["estimated_hours"], t["status"], bool(t["running"]))
         if t["status"] != "completed" and not cancelled:
             if t["status"] in ("in_progress", "paused"):
-                items_ui.count_panel(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot, user["id"])
+                task_items_ui.count_panel(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot, user["id"])
             c1, c2 = st.columns(2)
             if t["status"] == "in_progress":
                 c1.button("Pause", key=f"jpause_{t['id']}", icon=":material/pause:", width="stretch",
@@ -609,7 +579,7 @@ def task_card(t):
                                    "stock will show below zero until the count is checked.")
                 if mine.empty:
                     st.caption("No materials recorded for this task.")
-                item_keys = items_ui.finish_inputs(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot,
+                item_keys = task_items_ui.finish_inputs(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot,
                                                    int(t["scope_id"]) if util.nn(t["scope_id"]) is not None else None)
                 st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch", on_click=_finish_task,
                           args=(int(t["id"]), list(used), f"{t['name']} ({job['job_number']})", item_keys))
@@ -639,7 +609,7 @@ def task_card(t):
 
 
 # a job with scopes lists its tasks under each scope (tasks without a scope last); a job without scopes is the flat list as before
-scopes = db.df("SELECT id, number, title, description FROM scopes WHERE job_id = :j ORDER BY sequence", j=int(job_id))
+scopes = jobs_q.scopes_with_description(job_id)
 if scopes.empty:
     for t in tasks.to_dict("records"):
         task_card(t)

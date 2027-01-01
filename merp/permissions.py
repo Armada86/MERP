@@ -31,7 +31,7 @@ ACTIONS: dict[str, frozenset] = {
     # setups: steps, roles, departments of steps and people, stations, cutting rules, materials
     "setup.steps": ADMIN, "setup.people": ADMIN, "setup.stations": ADMIN, "setup.rules": ADMIN, "setup.materials": ADMIN,
     # accounts and the backup
-    "account.password": ADMIN, "backup.download": ADMIN,
+    "account.password": ADMIN, "account.manage": ADMIN, "backup.download": ADMIN,
 }
 
 

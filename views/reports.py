@@ -1,8 +1,9 @@
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, util
+from merp import util
 from screens import ui
+from merp.queries import reports as reports_q
 
 st.title("Reports")
 st.caption("Numbers taken from the task clocks. More reports will be added here.")
@@ -11,20 +12,9 @@ tab_hours, tab_mat = st.tabs(["Man-hours per job", "Material consumption"])
 
 # One row per task: the clock of a task runs while it is In progress, so a running task is counted up to this moment.
 # Man-hours = the time each person was on the task's clock (a task started from the Jobs page with nobody assigned counts as one person).
-tasks = db.df(f"""
-    SELECT t.id, t.job_id, t.sequence, t.name AS task, t.status, t.estimated_hours,
-           d.name AS department,
-           (t.worked_seconds + COALESCE(EXTRACT(EPOCH FROM now() - t.run_started_at), 0))::float8 / 3600 AS clock_h,
-           {services.MAN_HOURS_SQL} AS man_h,
-           COALESCE((SELECT string_agg(e.full_name, ', ' ORDER BY e.full_name)
-                     FROM task_assignments a JOIN employees e ON e.id = a.employee_id
-                     WHERE a.task_id = t.id), '') AS people
-    FROM tasks t JOIN departments d ON d.id = t.department_id""")
+tasks = reports_q.man_hours_tasks()
 
-jobs = db.df("""
-    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status
-    FROM jobs j LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
-    ORDER BY j.created_at DESC""")
+jobs = reports_q.report_jobs()
 per_job = tasks.groupby("job_id").agg(tasks=("id", "count"), clock_h=("clock_h", "sum"), man_h=("man_h", "sum"),
                                       est_h=("estimated_hours", lambda s: s.astype(float).sum()))
 jobs = jobs.join(per_job, on="id")
@@ -77,11 +67,7 @@ with tab_hours:
                           ui.Col("Man-hours", "man_h", kind="html", fmt=lambda r: hours(r["man_h"]), width="1fr")],
                          ("", ""), search=False)
             st.markdown("**Who worked on it**")
-            who = db.df("""
-                SELECT COALESCE(p.full_name, 'Not named') AS who,
-                       SUM(EXTRACT(EPOCH FROM COALESCE(e.ended_at, now()) - e.started_at))::float8 / 3600 AS h
-                FROM time_entries e JOIN tasks t ON t.id = e.task_id LEFT JOIN employees p ON p.id = e.employee_id
-                WHERE t.job_id = :j GROUP BY 1 ORDER BY h DESC""", j=int(job_id))
+            who = reports_q.job_people(job_id)
             legacy = float(mine["man_h"].sum()) - float(who["h"].sum())        # what is not in the per-person rows: time counted before people clocked themselves
             if legacy > 0.005:
                 who = pd.concat([who, pd.DataFrame({"who": ["Before people clocked themselves (estimate)"], "h": [legacy]})], ignore_index=True)
@@ -108,15 +94,7 @@ with tab_hours:
 # ------------------------------------------------------------------------------ material consumption
 # Expected = the quantity planned on the task (rows nobody added by hand). Used = what the operator wrote down when finishing the task,
 # planned and added materials together. Only finished tasks count: the "used" figure does not exist before that.
-mats = db.df("""
-    SELECT m.id, m.name, m.unit,
-           COALESCE(SUM(tm.qty_required) FILTER (WHERE tm.added_by IS NULL), 0)::float8 AS expected,
-           COALESCE(SUM(tm.qty_used), 0)::float8 AS used,
-           COALESCE(SUM(tm.qty_used) FILTER (WHERE tm.added_by IS NOT NULL), 0)::float8 AS extra,
-           COUNT(DISTINCT tm.task_id) AS tasks
-    FROM task_materials tm JOIN tasks t ON t.id = tm.task_id AND t.status = 'completed'
-    JOIN raw_materials m ON m.id = tm.material_id
-    GROUP BY m.id, m.name, m.unit ORDER BY m.name""")
+mats = reports_q.material_consumption()
 mats["over"] = mats["used"] - mats["expected"]
 mats["ratio"] = mats["used"] / mats["expected"].where(mats["expected"] > 0)
 
@@ -152,12 +130,7 @@ with tab_mat:
         row = mats.set_index("id").loc[mat_id]
         ui.detail_header(mkey, f'{row["name"]}', f'Unit: {row["unit"]}')
         ui.gauge_row([("Used", float(row["used"]), float(row["expected"]))], unit=row["unit"])
-        lines = db.df("""
-            SELECT tm.id, j.job_number, p.name AS job, t.name AS task, tm.added_by IS NOT NULL AS added,
-                   tm.qty_required::float8 AS planned, COALESCE(tm.qty_used, 0)::float8 AS used
-            FROM task_materials tm JOIN tasks t ON t.id = tm.task_id AND t.status = 'completed'
-            JOIN jobs j ON j.id = t.job_id LEFT JOIN projects p ON p.id = j.project_id
-            WHERE tm.material_id = :m ORDER BY t.completed_at DESC, tm.id""", m=int(mat_id))
+        lines = reports_q.material_lines(mat_id)
         unit = row["unit"]
         ui.item_list(f"{mkey}_lines", lines, lines["id"],
                      [ui.Col("Job", "job_number", width="0.9fr"), ui.Col("Task", "task", width="1.2fr"),

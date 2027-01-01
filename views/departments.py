@@ -1,21 +1,13 @@
 import streamlit as st
 
-from merp import db, services, util
+from merp import services, util
 from screens import ui
+from merp.queries import people as people_q
 
 st.title("Departments")
 st.caption("What is running in each department. Tap one to see its tasks and people.")
 
-depts = db.df("""
-    SELECT d.id, d.name, d.description, d.active,
-           (SELECT COUNT(*) FROM employees e JOIN employee_departments ed ON ed.employee_id = e.id WHERE ed.department_id = d.id AND e.active) AS employees,
-           (SELECT COUNT(*) FROM tasks t JOIN jobs j ON j.id = t.job_id
-             WHERE t.department_id = d.id AND t.status = 'in_progress' AND j.status <> 'cancelled') AS running,
-           (SELECT COUNT(*) FROM tasks t JOIN jobs j ON j.id = t.job_id
-             WHERE t.department_id = d.id AND t.status = 'paused' AND j.status <> 'cancelled') AS paused,
-           (SELECT COUNT(*) FROM tasks t JOIN jobs j ON j.id = t.job_id
-             WHERE t.department_id = d.id AND t.status <> 'completed' AND j.status <> 'cancelled') AS open_tasks
-    FROM departments d ORDER BY d.active DESC, d.name""")
+depts = people_q.department_cards()
 depts = depts.assign(state=depts["active"].map({True: "Active", False: "Inactive"}))
 
 dept_id, mode = ui.master_detail(
@@ -47,9 +39,7 @@ if dept_id is not None:
         ui.task_list(waiting)
 
     with tab_people:
-        people = db.df("""
-            SELECT e.id, e.full_name, e.role FROM employees e
-            WHERE e.id IN (SELECT ed.employee_id FROM employee_departments ed WHERE ed.department_id = :d) AND e.active ORDER BY e.full_name""", d=dept_id)
+        people = people_q.department_people(dept_id)
         if people.empty:
             ui.empty_state("Nobody is in this department", "An administrator chooses the departments of each person in Setups > Employees.")
         mine_all = services.task_rows(

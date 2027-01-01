@@ -333,25 +333,19 @@ def tasks_without_station(scope_id: int) -> int:
 
 
 # ---------------------------------------------------------------- the plan
-def plan(scope_id: int) -> dict:
-    """What generating the tasks of this scope would do, without doing it.
-    {tasks: [{key, step, name, department_id, department, level, material, outputs {item: qty}, inputs {item: qty}, waits [keys], numbers [part numbers]}],
-     notes: [text], blocked: [text]}  (blocked: something to fix first, nothing can be created while it is not empty)."""
-    scope_id = int(scope_id)
-    df = items.items_df([scope_id])
-    out: dict = {"tasks": [], "notes": [], "blocked": []}
-    if df.empty:
-        out["blocked"].append("This scope has no parts and assemblies yet.")
-        return out
-    routes = steps.routes(df["id"])
-    names = steps.names()
-    sdf = steps.steps_df(active_only=False).set_index("letter")
-    rules = rules_df()
-    mats = sheet_materials()
-    covered: dict[tuple, int] = {}                     # (item, step) -> a task of this scope that already makes the item at that step
+def _covered(scope_id: int) -> dict[tuple, int]:
+    """(item, step) -> a task of this scope that already makes the item at that step."""
+    covered: dict[tuple, int] = {}
     for r in db.df_fresh("SELECT ti.item_id, t.step, MIN(t.id) AS task_id FROM task_items ti JOIN tasks t ON t.id = ti.task_id "
                          "WHERE t.scope_id = :s AND ti.role = 'output' AND t.step IS NOT NULL GROUP BY ti.item_id, t.step", s=scope_id).itertuples():
         covered[(int(r.item_id), r.step)] = int(r.task_id)
+    return covered
+
+
+def _group_by_route(df, routes: dict, rules, mats, covered: dict) -> tuple[dict, dict, dict]:
+    """Items of the same level and material that go through the same steps are made together, one task per step. Returns (groups, last_key, left_out):
+    groups {key: {step, level, material, outputs, numbers, waits, after}}, last_key {item: the group of its last step} and left_out, the part numbers
+    that get no task: {no_asm, unspecified, skipped}."""
     groups: dict[tuple, dict] = {}
     last_key: dict[int, tuple] = {}                    # item -> the group of its last step
     skipped: list[str] = []                            # no steps and no rule fits their material
@@ -390,16 +384,26 @@ def plan(scope_id: int) -> dict:
             prev = key
         if prev is not None:
             last_key[iid] = prev
-    if no_asm:
-        out["notes"].append("Left out, because they have no steps and no step is marked as Assembly (fitting): " + ", ".join(no_asm)
-                            + ". Open the fitting step in Setups > Steps and choose Assembly (fitting), then generate again.")
-    if unspecified:
-        out["notes"].append("Left out, because they have no steps and no material: " + ", ".join(unspecified)
-                            + ". Read the materials from the drawings (Read drawings), or choose them in Edit steps (Set material), then generate again.")
-    if skipped:
-        out["notes"].append("Left out, because they have no steps and no cutting rule fits their material and thickness: " + ", ".join(skipped)
-                            + ". Give them steps in Edit steps, or choose a cutting step in the material of Setups > Materials whose substrate and thickness they have, then generate again.")
-    # what a task uses: what the recipes ask for, but only at the FIRST step of an item's route (the pieces go in once); it waits for the tasks that make those
+    return groups, last_key, {"no_asm": no_asm, "unspecified": unspecified, "skipped": skipped}
+
+
+def _left_out_notes(left_out: dict) -> list[str]:
+    """The sentences that say which items got no task and what to do about it."""
+    notes = []
+    if left_out["no_asm"]:
+        notes.append("Left out, because they have no steps and no step is marked as Assembly (fitting): " + ", ".join(left_out["no_asm"])
+                     + ". Open the fitting step in Setups > Steps and choose Assembly (fitting), then generate again.")
+    if left_out["unspecified"]:
+        notes.append("Left out, because they have no steps and no material: " + ", ".join(left_out["unspecified"])
+                     + ". Read the materials from the drawings (Read drawings), or choose them in Edit steps (Set material), then generate again.")
+    if left_out["skipped"]:
+        notes.append("Left out, because they have no steps and no cutting rule fits their material and thickness: " + ", ".join(left_out["skipped"])
+                     + ". Give them steps in Edit steps, or choose a cutting step in the material of Setups > Materials whose substrate and thickness they have, then generate again.")
+    return notes
+
+
+def _add_inputs(groups: dict, last_key: dict) -> None:
+    """What a task uses: what the recipes ask for, but only at the FIRST step of an item's route (the pieces go in once); it waits for the tasks that make those."""
     for g in groups.values():
         need = items.recipe_inputs(g["outputs"]) if len(g["key"][2]) == 1 else {}
         g["inputs"] = {int(i): int(q) for i, q in need.items()}
@@ -407,11 +411,15 @@ def plan(scope_id: int) -> dict:
             k = last_key.get(cid)
             if k is not None and k != g["key"] and k in groups:
                 g["waits"].add(k)
-    order = sorted(groups.values(), key=lambda g: (items.RANK[g["level"]], len(g["key"][2]), sdf.index.get_loc(g["step"]) if g["step"] in sdf.index else 99, g["material"]))
+
+
+def _tasks_of(order: list[dict], sdf, names: dict) -> tuple[list[dict], set]:
+    """The tasks of the ordered groups, each with its department, station and operator. Also the steps that have no department (they block the creation)."""
     index = {g["key"]: n for n, g in enumerate(order)}
     missing = set()
     load, people = station_loads(), operator_loads()                 # (the tasks made here count too, so the next one goes to another station or person)
     names_of = {}
+    tasks = []
     for n, g in enumerate(order):
         st_ = sdf.loc[g["step"]] if g["step"] in sdf.index else None
         dep_id = int(st_["department_id"]) if st_ is not None and pd.notna(st_["department_id"]) else None
@@ -423,15 +431,35 @@ def plan(scope_id: int) -> dict:
         eid = pick_operator(department_operators(dep_id), people)
         if eid is not None and eid not in names_of:
             names_of[eid] = db.scalar("SELECT full_name FROM employees WHERE id = :i", i=eid)
-        out["tasks"].append({"key": n, "step": g["step"], "name": title, "department_id": dep_id, "station_id": sid,
-                             "station": (shop_plan.stations(dep_id).get(sid) if sid else None), "employee_id": eid, "employee": names_of.get(eid),
-                             "department": (st_["department"] if st_ is not None and pd.notna(st_["department"]) else None),
-                             "level": g["level"], "material": g["material"], "outputs": g["outputs"], "inputs": g["inputs"],
-                             "waits": sorted(index[k] for k in g["waits"] if k in index), "after": sorted(g["after"]), "numbers": g["numbers"]})
+        tasks.append({"key": n, "step": g["step"], "name": title, "department_id": dep_id, "station_id": sid,
+                      "station": (shop_plan.stations(dep_id).get(sid) if sid else None), "employee_id": eid, "employee": names_of.get(eid),
+                      "department": (st_["department"] if st_ is not None and pd.notna(st_["department"]) else None),
+                      "level": g["level"], "material": g["material"], "outputs": g["outputs"], "inputs": g["inputs"],
+                      "waits": sorted(index[k] for k in g["waits"] if k in index), "after": sorted(g["after"]), "numbers": g["numbers"]})
+    return tasks, missing
+
+
+def plan(scope_id: int) -> dict:
+    """What generating the tasks of this scope would do, without doing it.
+    {tasks: [{key, step, name, department_id, department, level, material, outputs {item: qty}, inputs {item: qty}, waits [keys], numbers [part numbers]}],
+     notes: [text], blocked: [text]}  (blocked: something to fix first, nothing can be created while it is not empty)."""
+    scope_id = int(scope_id)
+    df = items.items_df([scope_id])
+    out: dict = {"tasks": [], "notes": [], "blocked": []}
+    if df.empty:
+        out["blocked"].append("This scope has no parts and assemblies yet.")
+        return out
+    names = steps.names()
+    sdf = steps.steps_df(active_only=False).set_index("letter")
+    groups, last_key, left_out = _group_by_route(df, steps.routes(df["id"]), rules_df(), sheet_materials(), _covered(scope_id))
+    out["notes"] += _left_out_notes(left_out)
+    _add_inputs(groups, last_key)
+    order = sorted(groups.values(), key=lambda g: (items.RANK[g["level"]], len(g["key"][2]), sdf.index.get_loc(g["step"]) if g["step"] in sdf.index else 99, g["material"]))
+    out["tasks"], missing = _tasks_of(order, sdf, names)
     for letter in sorted(missing):
         out["blocked"].append(f"Step {letter} ({names.get(letter, letter)}) has no department. Put it at a station of a department in Setups > Assignment.")
     if not out["tasks"] and not out["blocked"]:
-        out["notes"].append("Nothing to make: every item with steps already has its tasks." if not (skipped or unspecified) else "Nothing to make yet.")
+        out["notes"].append("Nothing to make: every item with steps already has its tasks." if not (left_out["skipped"] or left_out["unspecified"]) else "Nothing to make yet.")
     return out
 
 

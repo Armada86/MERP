@@ -6,8 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 
 # Modules of merp/ that are plain logic and must work without Streamlit (the others read the signed-in person, the secrets, the cache or the page refresh from it).
-PURE = ["backup", "barcode", "boards", "catalog", "drawings", "export", "generate", "health", "items", "label_book", "labels",
-        "services", "shop_plan", "skid", "steps", "util"]
+PURE = ["backup", "barcode", "boards", "catalog", "drawings", "export", "generate", "health", "item_counts", "items", "label_book", "labels", "lots", "people",
+        "services", "shop_plan", "skid", "steps", "stock", "util"]
 
 
 def _imports(path: Path) -> set[str]:
@@ -45,3 +45,11 @@ def test_the_pages_are_not_imported_by_anything_else():
     for folder in ("merp", "screens"):
         for p in (ROOT / folder).glob("*.py"):
             assert "views" not in _imports(p), p
+
+
+def test_the_queries_package_is_plain_logic_too():
+    files = list((ROOT / "merp" / "queries").glob("*.py"))
+    assert len(files) >= 8
+    for p in files:
+        bad = _imports(p) & {"streamlit", "screens", "views"}
+        assert not bad, (p.name, bad)

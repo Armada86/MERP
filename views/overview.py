@@ -1,38 +1,18 @@
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, util
+from merp import services, util
 from screens import shop_layout_ui, ui
+from merp.queries import overview as overview_q
 
 st.title("Overview")
 st.caption("What needs attention and where every open job stands.")
 
-jobs = db.df("""
-    SELECT j.id, j.job_number, p.name AS project, c.name AS customer, j.status, j.priority, j.due_date,
-           COUNT(t.id) AS tasks, COUNT(t.id) FILTER (WHERE t.status = 'completed') AS done
-    FROM jobs j LEFT JOIN tasks t ON t.job_id = j.id
-    LEFT JOIN projects p ON p.id = j.project_id LEFT JOIN customers c ON c.id = p.customer_id
-    GROUP BY j.id, p.name, c.name
-    ORDER BY CASE j.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-             j.due_date NULLS LAST, j.id""")
-tasks = db.df("""
-    SELECT d.name AS department, t.status, COALESCE(t.due_date < :today, false) AS late
-    FROM tasks t JOIN departments d ON d.id = t.department_id
-    JOIN jobs j ON j.id = t.job_id
-    WHERE j.status <> 'cancelled'""", today=util.today())
-overdue = db.df("""
-    SELECT t.id, j.id AS job_id, j.job_number, t.name AS task, d.name AS department, t.due_date, t.status
-    FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
-    WHERE t.status <> 'completed' AND j.status <> 'cancelled' AND t.due_date < :today
-    ORDER BY t.due_date""", today=util.today())
-unassigned = db.df("""
-    SELECT t.id, j.id AS job_id, j.job_number, t.name AS task, d.name AS department, t.due_date, t.status
-    FROM tasks t JOIN jobs j ON j.id = t.job_id JOIN departments d ON d.id = t.department_id
-    WHERE t.status <> 'completed' AND j.status <> 'cancelled'
-      AND NOT EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id)
-    ORDER BY t.due_date NULLS LAST, j.id, t.sequence""")
-low = db.df("SELECT id, name, stock_qty, reorder_level, unit FROM raw_materials "
-            "WHERE active AND stock_qty <= reorder_level ORDER BY name")
+jobs = overview_q.jobs_summary()
+tasks = overview_q.task_states()
+overdue = overview_q.overdue_tasks()
+unassigned = overview_q.unassigned_tasks()
+low = overview_q.low_stock()
 
 has_tasks = jobs["tasks"] > 0
 count = lambda s: int(((jobs["status"] == s) & has_tasks).sum())   # a job with no tasks yet is not "not started"

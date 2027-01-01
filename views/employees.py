@@ -1,25 +1,16 @@
 import pandas as pd
 import streamlit as st
 
-from merp import db, services, steps, util
+from merp import services, util
 from screens import ui
+from merp.queries import people as people_q
 
 st.title("Employees")
 st.caption("Who is working on what. Tap a person to see their tasks.")
 
-emps = db.df(f"""
-    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, {steps.EMP_DEPT_NAMES} AS department, e.active
-    FROM employees e
-    WHERE e.shop_floor
-    ORDER BY e.active DESC, e.full_name""")
+emps = people_q.employee_list()
 
-busy = db.df("""
-    SELECT a.employee_id AS id, COUNT(*) FILTER (WHERE t.status = 'in_progress') AS running,
-           COUNT(*) FILTER (WHERE t.status = 'paused') AS paused,
-           COUNT(*) FILTER (WHERE t.status NOT IN ('in_progress', 'paused', 'completed')) AS waiting,
-           string_agg(t.name, ', ' ORDER BY t.name) FILTER (WHERE t.status = 'in_progress') AS working_on
-    FROM task_assignments a JOIN tasks t ON t.id = a.task_id JOIN jobs j ON j.id = t.job_id
-    WHERE j.status <> 'cancelled' GROUP BY a.employee_id""").set_index("id")
+busy = people_q.employee_busy().set_index("id")
 table = emps.assign(
     role_label=emps["role"].str.capitalize(),
     working_on=emps["id"].map(busy["working_on"]),

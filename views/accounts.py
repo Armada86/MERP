@@ -10,8 +10,9 @@ import re
 import pandas as pd
 import streamlit as st
 
-from merp import audit, auth, db, live, services, steps, util
+from merp import audit, auth, live, people, steps, util
 from screens import ui
+from merp.queries import lookups as lookups_q, people as people_q
 
 user = auth.current_user()
 if user["role"] != "admin":
@@ -23,12 +24,7 @@ st.caption("Who can sign in. Switch accounts off, unlock them, set a new passwor
            "Passwords are stored only as hashes: nobody can read them, you can only set a new one.")
 
 ss = st.session_state
-rows = db.df(f"""
-    SELECT e.id, e.employee_no, e.full_name, e.username, e.role, {steps.EMP_DEPT_NAMES} AS department, e.active, e.email, e.designation, e.shop_floor,
-           e.must_change, (e.locked_until > now()) AS locked, e.last_login, e.created_at,
-           (SELECT count(*) FROM task_assignments a WHERE a.employee_id = e.id) AS tasks
-    FROM employees e
-    ORDER BY lower(e.username)""")
+rows = people_q.accounts_list()
 
 
 def status(r) -> str:
@@ -54,11 +50,11 @@ def account_problems(name, username, email, password=None, password2=None, exclu
     if username is not None:
         if not USERNAME_RE.match(username):
             out.append("The username must be 3 to 32 characters: letters, digits, dot, dash or underscore, no spaces, starting with a letter or digit.")
-        elif db.scalar("SELECT EXISTS (SELECT 1 FROM employees WHERE lower(username) = :u)", u=username):
+        elif people_q.username_taken(username):
             out.append("This username is already taken.")
     if email and not EMAIL_RE.match(email):
         out.append("The e-mail address does not look right.")
-    elif email and db.scalar("SELECT EXISTS (SELECT 1 FROM employees WHERE lower(email) = :e AND id IS DISTINCT FROM :i)", e=email.lower(), i=exclude_id):
+    elif email and people_q.email_taken(email.lower(), exclude_id):
         out.append("Another account already has this e-mail address.")
     if password is not None:
         out += auth.password_problems(password)
@@ -91,11 +87,7 @@ def add_dialog():
         for p in problems:
             st.error(p)
         if not problems:
-            new_id = db.scalar(
-                "INSERT INTO employees (full_name, username, email, designation, password_hash, role, shop_floor, must_change) "
-                "VALUES (:n, :u, :e, :d, :p, :r, FALSE, :m) RETURNING id",
-                n=name, u=username, e=email, d=designation.strip(), p=auth.hash_password(pw), r=role, m=must)
-            audit.record("account.add", "account", int(new_id), {"username": username, "role": role, "must_change": must})
+            new_id = people.add_account(name, username, email, designation, pw, role, must)
             ss["acc_pick_pending"] = int(new_id)
             ss["acc_msg"] = f"The account {username} was added."
             live.release()
@@ -128,23 +120,18 @@ with left:
     if msg:
         st.success(msg)
     if u["locked"] and st.button("Unlock this account", key="acc_unlock", icon=":material/lock_open:", width="stretch"):
-        db.run("UPDATE employees SET locked_until = NULL, failed_attempts = 0 WHERE id = :i", i=int(pick))
-        audit.record("account.unlock", "account", int(pick), {"username": u["username"]})
+        people.unlock_account(int(pick))
         ss["acc_msg"] = f"{u['username']} was unlocked."
         st.rerun()
     if u["active"]:
         if st.button("Switch this account off", key="acc_off", width="stretch", disabled=mine,
                      help="You cannot switch yourself off." if mine else "It cannot sign in any more (its tasks and history stay)."):
-            db.run("UPDATE employees SET active = FALSE WHERE id = :i", i=int(pick))
-            auth.revoke_sessions(int(pick))
-            services.stop_work_of(int(pick))
-            audit.record("account.switch_off", "account", int(pick), {"username": u["username"]})
+            people.switch_account_off(int(pick))
             ss["acc_msg"] = f"{u['username']} was switched off and signed out everywhere."
             live.release()
             st.rerun()
     elif st.button("Activate this account", key="acc_on", type="primary", width="stretch"):
-        db.run("UPDATE employees SET active = TRUE WHERE id = :i", i=int(pick))
-        audit.record("account.activate", "account", int(pick), {"username": u["username"]})
+        people.activate_account(int(pick))
         ss["acc_msg"] = f"{u['username']} is active now."
         live.release()
         st.rerun()
@@ -165,14 +152,14 @@ with left:
 
 with right:
     st.markdown("**Details of this account**")
-    depts = db.df("SELECT id, name FROM departments WHERE active ORDER BY name")
+    depts = lookups_q.active_departments()
     dept_ids = depts["id"].tolist()
     dept_name = dict(zip(depts["id"], depts["name"]))
     cur_depts = steps.employee_departments().get(int(pick), [])
     for d in cur_depts:                                  # a department that was switched off: still shown, so saving does not drop it
         if d not in dept_ids:
             dept_ids.append(d)
-            dept_name[d] = db.scalar("SELECT name FROM departments WHERE id = :d", d=d)
+            dept_name[d] = lookups_q.department_name(d)
     with st.form(f"acc_edit_{pick}", border=False):
         name = st.text_input("Full name", value=u["full_name"], key=f"acc_name_{pick}", max_chars=80)
         email = st.text_input("E-mail", value=u["email"], key=f"acc_email_{pick}", max_chars=120)
@@ -192,11 +179,7 @@ with right:
         for p in problems:
             st.error(p)
         if not problems:
-            db.run("UPDATE employees SET full_name = :n, role = :r, email = :e, designation = :g WHERE id = :i",
-                   n=name.strip(), r=u["role"] if mine else role, e=email.strip(), g=desig.strip(), i=int(pick))
-            audit.record("account.edit", "account", int(pick), {"username": u["username"], "before": {
-                "name": u["full_name"], "role": u["role"], "email": u["email"]},
-                "after": {"name": name.strip(), "role": u["role"] if mine else role, "email": email.strip()}})
+            people.edit_account(int(pick), name, u["role"] if mine else role, email, desig)
             if u["shop_floor"]:
                 try:
                     steps.set_employee_departments(int(pick), dept)
@@ -218,9 +201,7 @@ with right:
                    + "? This cannot be undone. To keep the history, switch the account off instead.", icon=":material/warning:")
         c1, c2 = st.columns(2)
         if c1.button("Yes, delete it", key="acc_delete_yes", type="primary", width="stretch"):
-            services.stop_work_of(int(pick))
-            db.run("DELETE FROM employees WHERE id = :i", i=int(pick))
-            audit.record("account.delete", "account", int(pick), {"username": u["username"], "name": u["full_name"], "assignments": n})
+            people.delete_account(int(pick))
             ss.pop("acc_confirm_delete", None)
             ss["acc_msg"] = f"The account {u['username']} was deleted."
             live.release()

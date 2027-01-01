@@ -174,3 +174,66 @@ def test_deleting_a_job_asks_for_its_number_first_and_a_wrong_number_deletes_not
     yes().click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert db.scalar("SELECT COUNT(*) FROM jobs WHERE id = :j", j=j) == 0
+
+
+# ------------------------------------------------------------------------------------------------ accounts, employees, departments and materials (merp/people.py)
+def test_accounts_and_setups_saves_are_refused_to_anyone_but_an_administrator():
+    p = _people()
+    other = f.employee("ole", "operator")
+    dept = f.department("Laser")
+    mat = services.create_material("Mild steel", "kg", 0, 0, None, None, None, None, None, None)
+    saves = [("merp.people", "add_account", ("Nina", "nina", "n@x.co", "Boss", "a long password", "supervisor", True)),
+             ("merp.people", "unlock_account", (other,)), ("merp.people", "switch_account_off", (other,)), ("merp.people", "activate_account", (other,)),
+             ("merp.people", "edit_account", (other, "Ole", "operator", "", "")), ("merp.people", "delete_account", (other,)),
+             ("merp.people", "add_employee", ("Eve", "eve", "a long password", "operator", [])), ("merp.people", "save_employee", (other, "Ole", "operator")),
+             ("merp.people", "add_department", ("Paint", "")), ("merp.people", "save_department", (dept, "Laser", "", True)),
+             ("merp.services", "update_material", (mat, "Mild steel", "kg", 0.0, True, None, None, None, None, None, None, "mm")),
+             ("merp.services", "import_employees", ([("77", "Ivan")],))]
+    for role in ("operator", "supervisor"):
+        for module, name, args in saves:
+            assert _as_session(p[role], module, name, *args).startswith("refused: Only an administrator"), (role, name)
+    assert db.scalar("SELECT COUNT(*) FROM employees WHERE username IN ('nina', 'eve', '77')") == 0           # nothing was written
+    assert db.scalar("SELECT COUNT(*) FROM departments WHERE name = 'Paint'") == 0
+    assert db.scalar("SELECT COUNT(*) FROM employees WHERE id = :i", i=other) == 1
+    for module, name, args in saves[:2]:
+        assert _as_session(p["admin"], module, name, *args) == "ok", name
+
+
+def test_nobody_can_switch_off_delete_or_demote_themselves():
+    from merp import people
+    admin = f.employee("ada", "admin")
+    other = f.employee("ole", "operator")
+    with pytest.raises(ValueError, match="yourself"):
+        people.switch_account_off(admin, by=admin)
+    with pytest.raises(ValueError, match="your own account"):
+        people.delete_account(admin, by=admin)
+    with pytest.raises(ValueError, match="your own role"):
+        people.save_employee(admin, "Ada", "operator", by=admin)
+    people.edit_account(admin, "Ada A.", "operator", "ada@x.co", "Boss", by=admin)          # the role asked for is ignored for one's own account
+    assert db.scalar("SELECT role FROM employees WHERE id = :i", i=admin) == "admin"
+    assert db.scalar("SELECT full_name FROM employees WHERE id = :i", i=admin) == "Ada A."
+    people.switch_account_off(other, by=admin)
+    assert db.scalar("SELECT active FROM employees WHERE id = :i", i=other) is False
+    people.activate_account(other, by=admin)
+    assert db.scalar("SELECT active FROM employees WHERE id = :i", i=other) is True
+
+
+def test_the_saves_write_the_same_audit_entries_the_pages_wrote():
+    from merp import people
+    admin = f.employee("ada", "admin")
+    dept = f.department("Laser")
+    new = people.add_account("Nina", "nina", "n@x.co", "Boss", "a long password", "supervisor", True, by=admin)
+    people.edit_account(new, "Nina N.", "admin", "nina@x.co", "Boss", by=admin)
+    emp = people.add_employee("Eve", "eve", "a long password", "operator", [dept], by=admin)
+    people.save_employee(emp, "Eve E.", "supervisor", by=admin)
+    d = people.add_department("Paint", "", by=admin)
+    people.save_department(d, "Painting", "wet", False, by=admin)
+    n = people.delete_account(new, by=admin)
+    actions = db.df_fresh("SELECT action, detail FROM audit_log ORDER BY id")
+    assert actions["action"].tolist() == ["account.add", "account.edit", "employee.add", "employee.edit", "department.add", "department.edit", "account.delete"] \
+        or set(actions["action"]) >= {"account.add", "account.edit", "employee.add", "employee.edit", "department.add", "department.edit", "account.delete"}
+    edit = actions[actions["action"] == "account.edit"].iloc[0]["detail"]
+    assert edit["before"]["name"] == "Nina" and edit["after"]["name"] == "Nina N." and edit["after"]["role"] == "admin"
+    assert actions[actions["action"] == "employee.add"].iloc[0]["detail"]["departments"] == [dept]
+    assert n == 0
+    assert db.scalar("SELECT COUNT(*) FROM employee_departments WHERE employee_id = :e AND department_id = :d", e=emp, d=dept) == 1
