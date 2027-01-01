@@ -2,7 +2,7 @@ import pandas as pd
 import streamlit as st
 
 from merp import auth, items, services, steps, util
-from screens import items_ui, label_ui, ui
+from screens import label_ui, task_items_ui, ui
 from merp.queries import my_work as work_q
 
 user = auth.current_user()
@@ -72,7 +72,7 @@ def _stop_my_time(task_id: int) -> None:
 def _finish(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: st.session_state[f"used_{task_id}_{i}"] for i in tm_ids}
     try:
-        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys), extra_outputs=items_ui.item_extra(item_keys))
+        done = services.complete_task(task_id, used, by=user["id"], item_final=task_items_ui.item_final(item_keys), extra_outputs=task_items_ui.item_extra(item_keys))
     except ValueError as ex:
         _flash(str(ex))
         return
@@ -235,14 +235,14 @@ def card(t, is_queue: bool):
                                "stock will show below zero until a supervisor checks the count.")
             if not len(tm):
                 st.caption("No materials recorded. Use the Materials button to add any you used.")
-            item_keys = items_ui.finish_inputs(int(t.id), f"m{t.id}", task_io, item_counts, item_tot,
+            item_keys = task_items_ui.finish_inputs(int(t.id), f"m{t.id}", task_io, item_counts, item_tot,
                                                int(t.scope_id) if util.nn(t.scope_id) is not None else None)
             st.button("Mark as done", key=f"done_{t.id}", type="primary", width="stretch", on_click=_finish,
                       args=(t.id, list(usage_inputs), f"{t.name} ({t.job_number})", item_keys))
         with cols[2]:
             materials_popover(t, tm)
         if t.status in ("in_progress", "paused"):
-            items_ui.count_panel(int(t.id), f"m{t.id}", task_io, item_counts, item_tot, user["id"])
+            task_items_ui.count_panel(int(t.id), f"m{t.id}", task_io, item_counts, item_tot, user["id"])
         with cols[3].popover("More", icon=":material/more_horiz:", width="stretch"):
             if t.status != "blocked" and st.button("Report a problem", key=f"block_{t.id}",
                                                    icon=":material/block:", width="stretch"):

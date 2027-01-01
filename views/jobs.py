@@ -3,7 +3,7 @@ import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
 from merp import auth, items, live, services, shop_plan, steps, util
-from screens import items_ui, label_ui, reopen_ui, ui
+from screens import items_ui, label_ui, reopen_ui, task_items_ui, ui
 from merp.queries import jobs as jobs_q, lookups as lookups_q
 
 user = auth.current_user()
@@ -240,8 +240,8 @@ def add_task_dialog(job_id: int):
     scp = scope_pick(job_id, st.session_state.pop("_new_task_scope", None), f"nt_scope_{job_id}")
     stn = station_pick(dep, None, f"nt_stn_{job_id}_{dep}")
     stp = step_pick(dep, None, f"nt_step_{job_id}_{dep}")
-    io = items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
-    items_ui.route_check(stp, io)
+    io = task_items_ui.task_items_editor(scp, f"nt{job_id}")                      # what it makes and uses (only when the task is in a scope)
+    task_items_ui.route_check(stp, io)
     any_dept = st.toggle("Show employees from every department", key=f"nt_any_{job_id}")
     pool = emps if any_dept else in_dept(dep)                               # the people of the department (Setups > Employees), whatever the station or step
     with st.form(f"new_task_{job_id}"):
@@ -290,8 +290,8 @@ def edit_task_dialog(t):
     stn = station_pick(dep, util.nn(t["station_id"]), f"et_stn_{t['id']}_{dep}")
     counted = bool(jobs_q.task_has_counts(t["id"]))
     stp = step_pick(dep, util.nn(t["step"]), f"et_step_{t['id']}_{dep}", locked=counted) if (util.nn(t["step"]) or not counted) else None
-    io = items_ui.task_items_editor(scp, f"et{t['id']}", int(t["id"]))
-    items_ui.route_check(stp, io)
+    io = task_items_ui.task_items_editor(scp, f"et{t['id']}", int(t["id"]))
+    task_items_ui.route_check(stp, io)
     with st.form(f"edit_task_{t['id']}"):
         name = st.text_input("Task name", t["name"])
         desc = st.text_area("Instructions", util.nn(t["description"]) or "", height=80)
@@ -350,7 +350,7 @@ def tree_node(t, kids, by_id) -> str:
 def _finish_task(task_id: int, tm_ids: list, label: str, item_keys: dict) -> None:
     used = {i: ss[f"jused_{task_id}_{i}"] for i in tm_ids}
     try:
-        done = services.complete_task(task_id, used, by=user["id"], item_final=items_ui.item_final(item_keys), extra_outputs=items_ui.item_extra(item_keys))
+        done = services.complete_task(task_id, used, by=user["id"], item_final=task_items_ui.item_final(item_keys), extra_outputs=task_items_ui.item_extra(item_keys))
     except ValueError as ex:
         ss["_flash_warn"] = str(ex)
         return
@@ -555,7 +555,7 @@ def task_card(t):
             ui.timer(t["elapsed_seconds"], t["estimated_hours"], t["status"], bool(t["running"]))
         if t["status"] != "completed" and not cancelled:
             if t["status"] in ("in_progress", "paused"):
-                items_ui.count_panel(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot, user["id"])
+                task_items_ui.count_panel(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot, user["id"])
             c1, c2 = st.columns(2)
             if t["status"] == "in_progress":
                 c1.button("Pause", key=f"jpause_{t['id']}", icon=":material/pause:", width="stretch",
@@ -579,7 +579,7 @@ def task_card(t):
                                    "stock will show below zero until the count is checked.")
                 if mine.empty:
                     st.caption("No materials recorded for this task.")
-                item_keys = items_ui.finish_inputs(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot,
+                item_keys = task_items_ui.finish_inputs(int(t["id"]), f"j{t['id']}", task_io, item_counts, item_tot,
                                                    int(t["scope_id"]) if util.nn(t["scope_id"]) is not None else None)
                 st.button("Mark as done", key=f"jdone_{t['id']}", type="primary", width="stretch", on_click=_finish_task,
                           args=(int(t["id"]), list(used), f"{t['name']} ({job['job_number']})", item_keys))
