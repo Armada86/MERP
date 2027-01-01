@@ -1,6 +1,8 @@
 """The dialogs of a scope's list of items: Paste a list, the tree builder, Read drawings, Generate tasks and Edit item. The list itself, the tree editor and the
 steps editor are in screens/items_ui.py; the rules are in merp/items.py."""
 
+import datetime as dt
+
 import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
@@ -12,11 +14,36 @@ LABEL, RANK = items.LEVEL_LABEL, items.RANK
 PLURAL = {"part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies"}
 
 
+ANY_STATION = "Any station"
+
+
+def table_details(rows: list[dict], edited: dict, stations: dict[str, str], people: dict[int, str]) -> dict[int, dict]:
+    """The preview table of Generate tasks as generate.create wants it: {task key: fields}. rows is what the table was filled with, edited is what the
+    person changed in it ({row position: {column: value}}, as st.data_editor keeps it)."""
+    station_of = {label: sid for sid, label in stations.items()}
+    person_of = {label: eid for eid, label in people.items()}
+
+    def day(v):
+        return dt.date.fromisoformat(str(v)[:10]) if v else None
+    out = {}
+    for n, base in enumerate(rows):
+        r = base | edited.get(n, edited.get(str(n), {}))
+        hours = r["Hours"]
+        out[r["#"] - 1] = {"name": r["Task"], "description": r["Instructions"], "start_date": day(r["Start"]), "due_date": day(r["Due"]),
+                           "est_hours": None if hours is None or pd.isna(hours) else float(hours), "station_id": station_of.get(r["Station"]),
+                           "employee_ids": [person_of[x] for x in r["Operators"] or [] if x in person_of]}
+    return out
+
+
 def _do_generate(sid: int) -> None:
-    """Callback of the Create button in Generate tasks: makes the tasks the person has just looked at, all or none."""
+    """Callback of the Create button in Generate tasks: makes the tasks the person has just looked at, with what they typed in the table, all or none."""
     ss = st.session_state
     try:
-        ids = generate.create(sid, ss.get(f"gen{sid}_plan"))
+        details = None
+        if ss.get(f"gen{sid}_base") is not None:
+            edited = ss.get(f"gen{sid}_ed{ss.get(f'gen{sid}_ver', 0)}", {}).get("edited_rows", {})
+            details = table_details(ss[f"gen{sid}_base"], edited, *ss[f"gen{sid}_choices"])
+        ids = generate.create(sid, ss.get(f"gen{sid}_plan"), details)
     except ValueError as ex:
         ss[f"gen{sid}_err"] = str(ex)
         return
@@ -29,6 +56,12 @@ def _do_stations(sid: int) -> None:
     ss = st.session_state
     ss[f"gen{sid}_done_st"] = (generate.assign_stations(sid), generate.assign_operators(sid))
     live.hold(600)
+
+
+def forget_generate(sid: int) -> None:
+    """Drop what the Generate tasks window remembered (the button that opens it calls this, so it never opens on an old table or message)."""
+    for key in ("done", "done_st", "plan", "err", "shape", "base", "choices"):
+        st.session_state.pop(f"gen{sid}_{key}", None)
 
 
 def summary(res: dict, parent: str | None) -> str:
@@ -292,6 +325,39 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
         st.rerun()
 
 
+def _generate_table(k: str, scope_id: int, p: dict) -> None:
+    """The tasks to be made, one per row, with the fields a person can still change. The rows are kept as they were first filled while the plan stays the
+    same, so what was typed is not lost when the dialog draws itself again."""
+    ss = st.session_state
+    shape = repr([(t["step"], t["outputs"], t["inputs"], t["department_id"]) for t in p["tasks"]])
+    if ss.get(f"{k}_shape") != shape:
+        stations, people = generate.station_choices(p["tasks"]), generate.operator_choices()
+        num = {int(r.id): r.part_number for r in items.items_df([scope_id]).itertuples()}
+
+        def line(d: dict) -> str:
+            return ", ".join(f"{num.get(i, '?')} × {q}" for i, q in d.items())
+        ss[f"{k}_base"] = [{"#": t["key"] + 1, "Task": t["name"], "Department": t["department"] or "none", "Station": stations.get(t["station_id"], ANY_STATION),
+                            "Operators": [people[t["employee_id"]]] if t["employee_id"] in people else [], "Hours": None, "Start": None, "Due": None,
+                            "Instructions": generate.default_description(t), "Makes": line(t["outputs"]), "Uses": line(t["inputs"]),
+                            "Waits for": ", ".join([f"#{w + 1}" for w in t["waits"]] + [util.task_code(a) for a in t["after"]]), "Step": t["step"]}
+                           for t in p["tasks"]]
+        ss[f"{k}_choices"] = (stations, people)
+        ss[f"{k}_shape"] = shape
+        ss[f"{k}_ver"] = ss.get(f"{k}_ver", 0) + 1                # a new plan is a new table: nothing typed for the old one is carried over
+    stations, people = ss[f"{k}_choices"]
+    rows = ss[f"{k}_base"]
+    table = pd.DataFrame(rows).astype({"Hours": float})
+    st.data_editor(table, key=f"{k}_ed{ss[f'{k}_ver']}", hide_index=True, width="stretch", num_rows="fixed", height=min(38 + 35 * len(rows), 460),
+                   disabled=["#", "Department", "Makes", "Uses", "Waits for", "Step"],
+                   column_config={"#": st.column_config.NumberColumn(width="small", pinned=True),
+                                  "Task": st.column_config.TextColumn(required=True, pinned=True, width="medium", max_chars=200),
+                                  "Station": st.column_config.SelectboxColumn(options=[ANY_STATION, *stations.values()], required=True, help="A station of the task's department."),
+                                  "Operators": st.column_config.MultiselectColumn(options=list(people.values()), width="medium", help="Leave empty to put the task in the department queue."),
+                                  "Hours": st.column_config.NumberColumn(min_value=0.0, step=0.5, help="Time allocated."),
+                                  "Start": st.column_config.DateColumn(format="MMM D, YYYY"), "Due": st.column_config.DateColumn(format="MMM D, YYYY"),
+                                  "Instructions": st.column_config.TextColumn(width="large")})
+
+
 @st.dialog("Generate tasks", width="large")
 def generate_dialog(scope_id: int, scope_name: str) -> None:
     """The tasks the scope's list asks for, as a preview; Create makes them (nothing is made before)."""
@@ -299,12 +365,12 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
     k = f"gen{scope_id}"
     st.caption(f"Scope {scope_name}. One task per step and material: the parts that go through the same steps and are cut from the same material share a task. "
                "Each task makes its parts, uses what the recipes ask for and waits for the task before it. A task is put at the station that does its step and given to a person of its "
-               "department: the only one, or of several a free one, or the one with the least work.")
+               "department: the only one, or of several a free one, or the one with the least work. Change anything in the table before you press Create: "
+               "the name, station, operators, hours, dates and instructions.")
     if ss.get(f"{k}_done") is not None:
         st.success(f"{ss[f'{k}_done']} task{'s' if ss[f'{k}_done'] != 1 else ''} created. They are in the list of tasks of this job, each at its station and with an operator where its department has people.")
         if st.button("Close", key=f"{k}_close", width="stretch", type="primary"):
-            for key in (f"{k}_done", f"{k}_plan", f"{k}_err"):
-                ss.pop(key, None)
+            forget_generate(scope_id)
             live.release()
             st.rerun()
         return
@@ -320,14 +386,7 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
     for n in p["notes"]:
         st.info(n)
     if p["tasks"]:
-        df = items.items_df([scope_id])
-        num = {int(r.id): r.part_number for r in df.itertuples()}
-
-        def line(d: dict) -> str:
-            return ", ".join(f"{num.get(i, '?')} × {q}" for i, q in d.items())
-        rows = [{"#": t["key"] + 1, "Task": t["name"], "Step": t["step"], "Department": t["department"] or "none", "Station": t["station"] or "any", "Operator": t["employee"] or "nobody",
-                 "Makes": line(t["outputs"]), "Uses": line(t["inputs"]), "Waits for": ", ".join([f"#{w + 1}" for w in t["waits"]] + [util.task_code(a) for a in t["after"]])} for t in p["tasks"]]
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=min(38 + 35 * len(rows), 460))
+        _generate_table(k, scope_id, p)
     if not p["tasks"] and (generate.tasks_without_station(scope_id) or generate.tasks_without_operator(scope_id)):
         n_st, n_op = generate.tasks_without_station(scope_id), generate.tasks_without_operator(scope_id)
         st.button(f"Choose the station of {n_st} and the operator of {n_op} open task{'s' if max(n_st, n_op) != 1 else ''} that have none", key=f"{k}_stations", width="stretch",
@@ -336,7 +395,7 @@ def generate_dialog(scope_id: int, scope_name: str) -> None:
     st.button(f"Create {len(p['tasks'])} task{'s' if len(p['tasks']) != 1 else ''}" if p["tasks"] else "Nothing to create", key=f"{k}_go", type="primary", width="stretch",
               icon=":material/auto_awesome:", disabled=bool(p["blocked"]) or not p["tasks"], on_click=_do_generate, args=(scope_id,))
     if st.button("Close", key=f"{k}_close2", width="stretch"):
-        ss.pop(f"{k}_plan", None)
+        forget_generate(scope_id)
         live.release()
         st.rerun()
 

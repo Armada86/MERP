@@ -464,9 +464,58 @@ def plan(scope_id: int) -> dict:
 
 
 # ---------------------------------------------------------------- making the tasks
-def create(scope_id: int, wanted: dict | None = None) -> list[int]:
+def default_description(task: dict) -> str:
+    """The instructions a generated task gets when the person writes none."""
+    return "Made by the task generator: " + ", ".join(task["numbers"])
+
+
+def station_choices(tasks: list[dict]) -> dict[str, str]:
+    """{shape id: name} of the stations of the departments of these tasks, for the preview table. Two stations of the same name get their department added."""
+    found: dict[str, tuple[str, str]] = {}
+    for t in tasks:
+        for sid, name in shop_plan.stations(t["department_id"]).items():
+            found.setdefault(sid, (name, t["department"] or ""))
+    names = [n for n, _ in found.values()]
+    return {sid: f"{n} ({dep})" if names.count(n) > 1 else n for sid, (n, dep) in found.items()}
+
+
+def operator_choices() -> dict[int, str]:
+    """{employee id: "Name (departments)"} of everyone who can be put on a task: active shop-floor people, by name."""
+    d = db.df_fresh("SELECT e.id, e.full_name, e.username, string_agg(d.name, ', ' ORDER BY d.name) AS departments FROM employees e "
+                    "LEFT JOIN employee_departments ed ON ed.employee_id = e.id LEFT JOIN departments d ON d.id = ed.department_id "
+                    "WHERE e.active AND e.shop_floor GROUP BY e.id ORDER BY e.full_name, e.id")
+    out = {int(r.id): f"{r.full_name} ({util_nn(r.departments) or 'no department'})" for r in d.itertuples()}
+    labels = list(out.values())
+    return {int(r.id): out[int(r.id)] + (f" · {r.username}" if labels.count(out[int(r.id)]) > 1 else "") for r in d.itertuples()}
+
+
+def _checked(task: dict, d: dict, can_work: set[int]) -> dict:
+    """The fields of one task to create: what the person typed in the preview table (d) over what the plan chose. ValueError names the task and what to fix."""
+    at = f"Task #{task['key'] + 1}"
+    name = str(d.get("name", task["name"]) or "").strip()
+    if not name:
+        raise ValueError(f"{at}: enter a task name.")
+    start, due = d.get("start_date"), d.get("due_date")
+    if start and due and due < start:
+        raise ValueError(f"{at}: the due date is before the start date.")
+    hours = d.get("est_hours")
+    if hours is not None and not 0 <= float(hours) <= 100_000:
+        raise ValueError(f"{at}: the hours must be 0 or more.")
+    station = d.get("station_id", task["station_id"])
+    if station and station not in shop_plan.stations(task["department_id"]):
+        raise ValueError(f"{at}: that station does not belong to {task['department'] or 'its department'}. Choose one of its stations, or Any station.")
+    people = [int(e) for e in d.get("employee_ids", [task["employee_id"]] if task["employee_id"] else [])]
+    if not set(people) <= can_work:
+        raise ValueError(f"{at}: one of the people chosen is no longer an active shop-floor employee.")
+    return {"name": name, "description": str(d.get("description", default_description(task)) or "").strip(), "start_date": start, "due_date": due,
+            "est_hours": float(hours) if hours else None, "station_id": station or None, "employee_ids": list(dict.fromkeys(people))}
+
+
+def create(scope_id: int, wanted: dict | None = None, details: dict[int, dict] | None = None) -> list[int]:
     """Make the tasks of plan(scope_id) (or of `wanted`, a plan the person looked at: it is made again and must still be the same), all or none.
-    Returns the new task ids. ValueError when something is blocked or the scope changed since the preview."""
+    details: {task key: what the person typed in the preview table} with any of name, description, start_date, due_date, est_hours, station_id,
+    employee_ids; a task or a field that is not there keeps what the plan chose.
+    Returns the new task ids. ValueError when something is blocked, a typed field is wrong or the scope changed since the preview."""
     scope_id = int(scope_id)
     with db.get_engine().begin() as conn:
         job_id = conn.execute(text("SELECT job_id FROM scopes WHERE id = :s FOR UPDATE"), {"s": scope_id}).scalar()
@@ -477,10 +526,11 @@ def create(scope_id: int, wanted: dict | None = None) -> list[int]:
             raise ValueError(p["blocked"][0])
         if wanted is not None and [(t["step"], t["outputs"]) for t in wanted["tasks"]] != [(t["step"], t["outputs"]) for t in p["tasks"]]:
             raise ValueError("The scope changed since you looked at the preview. Open Generate tasks again.")
+        can_work = set(operator_choices())
+        chosen = [_checked(t, (details or {}).get(t["key"], {}), can_work) for t in p["tasks"]]      # every task is checked before the first is made
         ids: list[int] = []
-        for t in p["tasks"]:
-            desc = "Made by the task generator: " + ", ".join(t["numbers"])
-            ids.append(services.add_task_in(conn, job_id, t["name"], desc, t["department_id"], None, None, None, [t["employee_id"]] if t["employee_id"] else [], [],
-                                            prereq_ids=[ids[w] for w in t["waits"]] + list(t["after"]), station_id=t["station_id"], scope_id=scope_id, inputs=t["inputs"], outputs=t["outputs"], step=t["step"]))
+        for t, c in zip(p["tasks"], chosen):
+            ids.append(services.add_task_in(conn, job_id, c["name"], c["description"], t["department_id"], c["start_date"], c["due_date"], c["est_hours"], c["employee_ids"], [],
+                                            prereq_ids=[ids[w] for w in t["waits"]] + list(t["after"]), station_id=c["station_id"], scope_id=scope_id, inputs=t["inputs"], outputs=t["outputs"], step=t["step"]))
         audit.record("tasks.generate", "scope", scope_id, {"tasks": len(ids)}, conn=conn)
         return ids

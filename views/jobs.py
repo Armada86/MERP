@@ -30,7 +30,7 @@ label_to_mat = {v: k for k, v in mat_label.items()}
 emps = lookups_q.shop_floor_employees()
 emp_name = dict(zip(emps["id"], emps["full_name"]))
 emp_dept = dict(zip(emps["id"], emps["departments"]))                              # the departments of a person's steps, as words
-in_dept = lambda dep: emps[emps["department_ids"].map(lambda ids: dep in ids)]     # noqa: E731  the people who work in a department
+in_dept = lambda dep: emps[emps["department_ids"].map(lambda ids: dep in ids).astype(bool)]     # noqa: E731  the people who work in a department (bool: also with nobody in the shop)
 
 jobs = jobs_q.job_list()
 
@@ -609,6 +609,7 @@ def task_card(t):
 
 
 # a job with scopes lists its tasks under each scope (tasks without a scope last); a job without scopes is the flat list as before
+focus = ss.pop("_focus_task", None)
 scopes = jobs_q.scopes_with_description(job_id)
 if scopes.empty:
     for t in tasks.to_dict("records"):
@@ -639,10 +640,15 @@ else:
             items_ui.items_section(sc, all_items[all_items["scope_id"] == sc["id"]], all_links[all_links["scope_id"] == sc["id"]])
         if grp.empty:
             st.caption("No tasks in this scope yet.")
-        for t in sorted(grp.to_dict("records"), key=lambda t: (ui.urgency(t["status"], util.nn(t["due_date"])), t["sequence"])):
-            task_card(t)
+        else:
+            # the tasks of a scope are folded away, like its parts: open what you want. A task arrived at from the Tree opens its group.
+            opened = f"_tasks_open_{sc['id'] if sc else f'loose{job_id}'}"
+            if focus is not None and int(focus) in grp["id"].astype(int).tolist():
+                ss[opened] = True
+            with st.expander(f"Tasks ({len(grp)})", expanded=ss.get(opened, False), icon=":material/checklist:", key=f"tasks-exp-{sc['id'] if sc else f'loose{job_id}'}"):
+                for t in sorted(grp.to_dict("records"), key=lambda t: (ui.urgency(t["status"], util.nn(t["due_date"])), t["sequence"])):
+                    task_card(t)
 
-focus = ss.pop("_focus_task", None)
 if focus is not None:      # arrived from the Tree: bring that task into view and outline it for a moment
     st.html("<script>setTimeout(function(){var x=document.getElementById('task-" + str(int(focus)) + "');if(x){x.scrollIntoView({block:'center'});"
             "var c=x.closest('[class*=\"st-key-jt-\"]');if(c){c.style.outline='3px solid #2C5A7E';setTimeout(function(){c.style.outline='';},2500);}}},500);</script>",

@@ -66,7 +66,7 @@ h2 { font-size: 1.6rem !important; } h3 { font-size: 1.2rem !important; margin-t
 [data-testid="stSidebarNavLink"][aria-current="page"] {
   background: rgba(255,255,255,.12); box-shadow: inset 3px 0 0 #fff; font-weight: 700;
 }
-.user-block { padding: .5rem 0 .25rem; border-top: 1px solid rgba(255,255,255,.18); margin-top: .25rem; padding-top: .9rem; }
+.user-block { padding: .15rem 0 .25rem; }                     /* (the menu already draws the line above it) */
 .user-block b { display: block; font-size: 1rem; }
 .user-block span { color: #A9B7C1; font-size: .85rem; }
 
