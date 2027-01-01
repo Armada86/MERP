@@ -37,10 +37,11 @@ if user["role"] in notifications.OFFICE:
     unread = notifications.unread_count(user["id"])
     PAGES["notifications"] = st.Page("views/notifications.py", title="Notifications" + (f" ({unread})" if unread else ""),
                                      icon=":material/notifications:", url_path="notifications")
-# The menu has two groups: what you do all day, and the reference lists behind it.
+# The menu has three groups: what you do all day, the reference lists behind it and (administrators) the settings.
 MENU = {
     "admin": {"Work": ["overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
-              "Reference": ["employees", "departments", "materials", "reports", "setups", "accounts", "audit"]},
+              "Reference": ["employees", "departments", "materials", "reports"],
+              "Settings": ["setups", "accounts", "audit"]},
     "supervisor": {"Work": ["overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
                    "Reference": ["employees", "departments", "materials", "reports"]},
     "operator": {"": ["my_tasks", "station_board"]},
@@ -52,7 +53,7 @@ groups = MENU[user["role"]]
 if user["role"] == "operator":
     nav = st.navigation([PAGES[k] for k in groups[""]])
 else:
-    nav = st.navigation({g: [PAGES[k] for k in keys] for g, keys in groups.items()})
+    nav = st.navigation({g: [PAGES[k] for k in keys] for g, keys in groups.items()}, expanded=True)   # (all pages: none behind "View more")
 ui.bottom_nav()   # phones: one long Menu button at the bottom that opens the side menu
 
 with st.sidebar:

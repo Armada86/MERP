@@ -15,18 +15,41 @@ if user["role"] not in ui.SETUP_AREAS:
     st.error("Setups is for administrators only.")
     st.stop()
 
-st.title("Setups")
-st.caption("Add and change employees, materials, departments, the stations of the shop plan, steps and assignments. Jobs and tasks are on the Jobs & tasks page.")
-
 AREA_ICONS = {"Employees": "badge", "Departments": "apartment", "Materials": "inventory_2", "Stations": "map", "Steps": "pin", "Assignment": "account_tree", "Health": "checklist", "Backup": "download"}
 areas = ui.SETUP_AREAS[user["role"]]
+general = [a for a in areas if a in ui.SETUP_GENERAL]
+tabs = [a for a in areas if a not in ui.SETUP_GENERAL]
 ss = st.session_state
 pref = ss.pop("_setups_area_pref", None)          # set by "Edit in Setups" on the status pages
 if pref in areas:
     ss["setups_area"] = pref
-area = st.segmented_control("Area", areas, default=None if "setups_area" in ss else areas[0],
-                            key="setups_area", label_visibility="collapsed",
-                            format_func=lambda a: f":material/{AREA_ICONS[a]}: {a}") or areas[0]
+    ss.pop("setups_general", None)
+if ss.get("setups_area") in general:              # Health or Backup asked for by name: it is a general button now, not a tab
+    ss["setups_general"] = ss.pop("setups_area")
+if not ss.get("setups_area") and not ss.get("setups_general"):      # the selected button was tapped again: stay where you were
+    last = ss.get("_setups_last", tabs[0])
+    ss["setups_general" if last in general else "setups_area"] = last
+
+
+def _pick(chosen: str, other: str) -> None:
+    """One section is open at a time: choosing a tab lets go of the general button, and the other way round."""
+    if st.session_state.get(chosen):
+        st.session_state[other] = None
+
+
+def label(a):
+    return f":material/{AREA_ICONS[a]}: {a}"
+
+
+head, tools = st.columns([3, 2], vertical_alignment="center")
+head.title("Setups")
+with tools.container(horizontal=True, horizontal_alignment="right"):
+    st.segmented_control("General", general, key="setups_general", label_visibility="collapsed", format_func=label, on_change=_pick, args=("setups_general", "setups_area"), width="content")
+st.caption("Add and change employees, materials, departments, the stations of the shop plan, steps and assignments. Jobs and tasks are on the Jobs & tasks page.")
+
+st.segmented_control("Area", tabs, key="setups_area", label_visibility="collapsed", format_func=label, on_change=_pick, args=("setups_area", "setups_general"))
+area = ss.get("setups_general") or ss.get("setups_area") or tabs[0]
+ss["_setups_last"] = area
 
 
 def yes_no(v):
@@ -251,7 +274,6 @@ def materials_area():
     @st.dialog("Add material")
     def add_dialog():
         tid, cid, sid = catalog_ui.pick("add_mat")
-        catalog_ui.manage("add_mat")
         size_unit = size_unit_pick("add_mat_size_unit")
         with st.form("add_mat"):
             name = st.text_input("Name", placeholder="Mild steel plate 10 mm")
@@ -272,6 +294,10 @@ def materials_area():
                     live.release()
                     st.rerun()
 
+    @st.dialog("Add level, category or substrate")
+    def lists_dialog():
+        catalog_ui.manage_form("mat_lists")
+
     mat_id, mode = ui.master_detail(
         "su_mat", mats.assign(state=mats["active"].map(yes_no)), mats["id"],
         [ui.Col("Material", "name", width="1.6fr"),
@@ -280,8 +306,9 @@ def materials_area():
          ui.Col("Unit", "unit", width=".6fr", mobile=False),
          ui.Col("Reorder at", "reorder_level", kind="num", fmt="{:g}", width=".9fr"),
          ui.Col("Status", "state", width=".7fr")],
-        actions={"add": ("Add material", lambda: ui.show_dialog(add_dialog))},
-        empty=("No materials yet", "Use Add material to create the first one."), back="All materials")
+        actions={"add": ("Add material", lambda: ui.show_dialog(add_dialog)),
+                 "lists": ("Add level, category or substrate", lambda: ui.show_dialog(lists_dialog))},
+        empty=("No materials yet", "Use Add material to create the first one."), back="All materials", action_widths=[1, 2])
     if mat_id is None:
         _rules_outside(mats)
     if mat_id is not None:

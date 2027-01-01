@@ -249,7 +249,7 @@ def show_dialog(dialog_fn, *args) -> None:
 
 def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], actions: dict | None = None,
                   empty: tuple[str, str] = ("Nothing here yet", "Add the first one."), back: str = "Back to list",
-                  priority: pd.Series | None = None):
+                  priority: pd.Series | None = None, action_widths: list[float] | None = None):
     """List view: add buttons, search and rows. Tapping a row (or a screen action) opens that item on its own
     screen with a Back button. Returns (selected_id, screen_mode); both are None while the list is showing.
     actions: {mode: (label, handler)}; a handler runs on click (for example opens a dialog), None opens a screen."""
@@ -262,7 +262,8 @@ def master_detail(key: str, df: pd.DataFrame, ids: pd.Series, cols: list[Col], a
         st.button(back, key=f"back-{key}", icon=":material/arrow_back:", type="tertiary", on_click=_close_detail, args=(key,))
         return (int(forced) if forced is not None else None), mode
     if actions:
-        bar = st.columns([1] * len(actions) + [max(1, 5 - len(actions))])
+        widths = action_widths or [1] * len(actions)                       # (action_widths: for a button with a long label)
+        bar = st.columns(widths + [max(1, 5 - sum(widths))])
         for n, (col, (m, (label, handler))) in enumerate(zip(bar, actions.items())):
             if col.button(label, key=f"{key}_act_{m}", icon=":material/add:", type="primary" if n == 0 else "secondary",
                           width="stretch"):
@@ -297,6 +298,7 @@ def close_detail(key: str) -> None:
 
 # Which Setups sections each role may open, and the list key each section uses.
 SETUP_AREAS = {"admin": ["Materials", "Departments", "Stations", "Steps", "Employees", "Assignment", "Health", "Backup"]}
+SETUP_GENERAL = ("Health", "Backup")          # not a list to set up: general tools, shown apart from the tabs
 SETUP_KEYS = {"Employees": "su_emp", "Departments": "su_dept", "Materials": "su_mat"}
 
 

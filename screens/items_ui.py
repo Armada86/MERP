@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from merp import db, generate, items, steps, util
 from screens import ui
-from screens.item_dialogs import drawings_dialog, edit_item_dialog, generate_dialog, summary, tree_dialog
+from screens.item_dialogs import drawings_dialog, edit_item_dialog, forget_generate, generate_dialog, summary, tree_dialog
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
 PLURAL = {"part": "Parts", "subassembly": "Sub-assemblies", "assembly": "Assemblies"}
@@ -575,6 +575,7 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
             ui.show_dialog(drawings_dialog, sid, name)
         if next(slot).button("Generate tasks", key=f"items-gen-{where}{sid}", icon=":material/auto_awesome:", width="stretch",
                              help="Make the tasks of the departments from this list: what each step has to make, in order."):
+            forget_generate(sid)
             ui.show_dialog(generate_dialog, sid, name)
 
     with st.expander(f"Parts and assemblies ({len(df)})", expanded=opened, icon=":material/category:", key=f"items-exp-{sid}-{mode}-{int(opened)}"):
