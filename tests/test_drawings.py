@@ -536,3 +536,41 @@ def test_reading_again_corrects_a_scope_that_was_built_with_the_wrong_number():
     got = items.items_df([sc]).set_index("part_number")
     assert {n: int(got.loc[n, "qty_needed"]) for n in got.index} == {"A001": 3, "SA001": 6, "P001": 6}
     assert sorted(res["changed"]) == [("A001", 1, 3), ("P001", 2, 6), ("SA001", 2, 6)] and items.violations() == []
+
+
+# ---------------------------------------------------------------- an assembly drawing with two sheets: the total of every part, and what one assembly is made of
+_TOTALS = {"P001": 20, "P004": 60, "P007": 10, "P008": 10}
+
+
+def _male_and_female(page2):
+    """Ten assemblies of one male side (SA001) and one female side (SA002). Page 1, numbered A001, lists every part of all ten."""
+    page1 = _uncounted("A001", "ASSEMBLIES", [(p, _STEEL, q) for p, q in _TOTALS.items()])
+    sides = [_asm(n, "SUBASSEMBLIES", ("TEN", 10), [(p, _STEEL, q) for p, q in rows]) for n, rows in
+             (("SA001", [("P001", 1), ("P004", 3), ("P007", 1)]), ("SA002", [("P001", 1), ("P004", 3), ("P008", 1)]))]
+    return [page1, *page2, *sides]
+
+
+@pytest.mark.parametrize("page2", [
+    [_uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 1), ("SA002", "SUBASSEMBLY", 1)])],           # what one is made of
+    [_uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 10), ("SA002", "SUBASSEMBLY", 10)])],         # the totals of all ten
+    [],                                                                                                     # no such list at all
+], ids=["per assembly", "in totals", "no second list"])
+def test_a_list_of_the_totals_is_not_taken_for_what_one_assembly_is_made_of(page2):
+    plan = _plan(*_male_and_female(page2))
+    assert _tops(plan) == [("A001", 10, "worked out")]
+    assert [(n["number"], n["level"], n["qty"]) for n in plan["tree"] if n["depth"] < 2] == [
+        ("A001", "assembly", 10), ("SA001", "subassembly", 1), ("SA002", "subassembly", 1)]
+    assert {k: plan["totals"][k.lower()] for k in _TOTALS} == _TOTALS and plan["loose"] == []
+    assert not any("add up" in n or "two sheets" in n for n in plan["notes"]) and plan["worked"]
+
+
+def test_another_number_of_assemblies_shares_the_totals_out_again():
+    plan = _plan(*_male_and_female([]), counts={"A001": 5})
+    assert _tops(plan) == [("A001", 5, "yours")] and plan["totals"]["sa001"] == 10 and plan["totals"]["p004"] == 60
+    odd = _plan(*_male_and_female([]), counts={"A001": 3})
+    assert any("do not split evenly into 3" in n for n in odd["notes"])
+
+
+def test_a_drawing_number_says_whether_it_is_an_assembly_or_a_sub_assembly():
+    plan = _plan(_uncounted("A001", "ASSEMBLIES", [("P001", _STEEL, 2)]))
+    assert [(n["number"], n["level"]) for n in plan["tree"]] == [("A001", "assembly"), ("P001", "part")]
