@@ -2,6 +2,8 @@
 Only reads text the PDF carries (a scan has none). Nothing here touches the database: the screen shows what was read and the person applies it."""
 import io
 import re
+from collections import Counter
+from fractions import Fraction
 
 MAX_BYTES = 25 * 1024 * 1024
 MAX_PAGES = 400
@@ -227,9 +229,76 @@ def _tree_totals(nodes: list[dict]) -> tuple[list[int], dict[str, int]]:
     return line, item
 
 
-def build_plan(part_rows: list[dict], sheets: list[dict]) -> dict:
+# ---------------------------------------------------------------- how many of each assembly, when its sheet does not say
+_FROM = {3: "its sheet", 2: "the list on the cover", 1: "its part drawing"}           # where a quantity is from, the strongest highest
+
+
+def _solve(unknown: list[str], equations: list[tuple[dict, int]]) -> dict[str, int]:
+    """Equations that hold several unknown counts at once ({top: how many of the item in one of it}, how many are needed): the counts they fix for certain."""
+    m = [[Fraction(eq.get(u, 0)) for u in unknown] + [Fraction(rhs)] for eq, rhs in equations]
+    row, pivots = 0, {}
+    for col in range(len(unknown)):
+        hit = next((r for r in range(row, len(m)) if m[r][col]), None)
+        if hit is None:
+            continue
+        m[row], m[hit] = m[hit], m[row]
+        m[row] = [x / m[row][col] for x in m[row]]
+        for r in range(len(m)):
+            if r != row and m[r][col]:
+                m[r] = [a - m[r][col] * b for a, b in zip(m[r], m[row])]
+        pivots[col] = row
+        row += 1
+    out = {}
+    for col, r in pivots.items():
+        if not any(m[r][c] for c in range(len(unknown)) if c != col) and m[r][-1] > 0 and m[r][-1].denominator == 1:
+            out[unknown[col]] = int(m[r][-1])
+    return out
+
+
+def _work_out_counts(unknown: list[str], known: dict[str, int], inside: dict[str, dict[str, int]], evidence: list[tuple[str, int, int]]) -> tuple[dict, dict]:
+    """How many of each top item (an assembly) whose sheet does not say. inside: {item: {top: how many of the item are in ONE of that top}};
+    evidence: (item, how many the drawings say are needed, the kind of drawing that says it). A quantity that depends on one unknown assembly only gives that
+    count (needed, less what the known ones take, divided by what one takes); where the quantities disagree the one most of them give wins.
+    Returns ({top: count}, {top: (the item and quantity it came from, how many quantities give another count)})."""
+    counts, why = dict(known), {}
+    todo = list(unknown)
+    while todo:
+        votes: dict[str, Counter] = {}
+        proof: dict[tuple, tuple] = {}
+        for item, total, kind in evidence:
+            tops = [t for t in todo if inside.get(item, {}).get(t)]
+            if len(tops) != 1:
+                continue
+            top = tops[0]
+            rest = total - sum(per * counts[t] for t, per in inside[item].items() if t in counts)
+            n, over = divmod(rest, inside[item][top])
+            seen = votes.setdefault(top, Counter())
+            seen[n if (over == 0 and n > 0) else 0] += kind                  # (0: a quantity that fits no whole number of assemblies)
+            if over == 0 and n > 0 and (top, n) not in proof:
+                proof[(top, n)] = (item, total, kind, inside[item][top])
+        best = [(score, top, n) for top, seen in votes.items() for n, score in seen.items() if n]
+        if best:
+            score, top, n = max(best, key=lambda x: (x[0], proof[(x[1], x[2])][2]))
+            counts[top] = n
+            why[top] = (*proof[(top, n)], sum(votes[top].values()) - score)
+            todo.remove(top)
+            continue
+        together = [({t: per for t, per in inside[item].items() if t in todo}, total - sum(per * counts[t] for t, per in inside[item].items() if t in counts))
+                    for item, total, _ in evidence if any(t in todo for t in inside.get(item, {}))]
+        solved = _solve(todo, together)
+        for top, n in solved.items():
+            counts[top] = n
+            why[top] = (None, None, None, None, 0)
+            todo.remove(top)
+        break
+    return {t: counts[t] for t in unknown if t in counts}, why
+
+
+def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int] | None = None) -> dict:
     """Everything the drawings of a scope say, put together. part_rows: read_parts results; sheets: read_assemblies results (of any number of files).
-    {rows: one per part number for preview/apply (the part's own sheet first, else its line in a bill of materials), tree: the lines to give items.add_tree
+    An assembly whose sheet does not say how many are needed gets the number worked out from the quantities of what goes into it (the sub-assembly sheets, the list on
+    the cover, the part drawings). counts ({number: how many}) overrides it: the person's own figure.
+    {tops: [{number, qty, how ('sheet' | 'cover' | 'worked out' | 'not known' | 'yours')}], worked: how each worked-out figure was reached, rows: one per part number for preview/apply (the part's own sheet first, else its line in a bill of materials), tree: the lines to give items.add_tree
     (assemblies at the top with the quantity the notes ask for, then what each is made of per ONE of it), tree_rows: the same for the screen, loose: part numbers on the
     drawings that are in no assembly, hardware, notes: what to check (a total that does not add up, a sheet that is missing)}."""
     from merp import items
@@ -247,8 +316,7 @@ def build_plan(part_rows: list[dict], sheets: list[dict]) -> dict:
     for s in sheets:
         if s["cover"]:
             for r in s["rows"]:
-                if r["kind"] == "part":
-                    cover.setdefault(r["number"].lower(), r["qty"])
+                cover.setdefault(r["number"].lower(), r["qty"])
     inside = {r["number"].lower() for s in by_number.values() for r in s["rows"]}
     nodes: list[dict] = []
 
@@ -272,11 +340,52 @@ def build_plan(part_rows: list[dict], sheets: list[dict]) -> dict:
     for key in sorted(k for k in by_number if k not in inside):
         s = by_number[key]
         level = s["level"] or ("assembly" if any(r["kind"] != "part" for r in s["rows"]) else "subassembly")
-        if s["required"] is None:
-            notes.append(f"{s['number']}: the notes do not say how many are needed, so 1 was taken.")
-        add(s["number"], level, s["required"] or 1, None, 0, frozenset({key}))
+        add(s["number"], level, 1, None, 0, frozenset({key}))
     if by_number and not nodes:
         notes.append("Every assembly sheet is listed inside another one, so there is no top of the tree. Check the bills of materials.")
+
+    # how many of each top item: its sheet's note, else the cover list, else worked out from what goes into it
+    tops = {nd["number"].lower(): i for i, nd in enumerate(nodes) if nd["parent"] is None}
+    inside: dict[str, dict[str, int]] = {}
+    per, root = [1] * len(nodes), [""] * len(nodes)
+    for i, nd in enumerate(nodes):
+        per[i] = 1 if nd["parent"] is None else per[nd["parent"]] * nd["qty"]
+        root[i] = nd["number"].lower() if nd["parent"] is None else root[nd["parent"]]
+        share = inside.setdefault(nd["number"].lower(), {})
+        share[root[i]] = share.get(root[i], 0) + per[i]
+    known, how = {}, {}
+    for key in tops:
+        if by_number[key]["required"] is not None:
+            known[key], how[key] = by_number[key]["required"], "sheet"
+        elif key in cover:
+            known[key], how[key] = cover[key], "cover"
+    said = [(k, s["required"], 3) for k, s in by_number.items() if s["required"] is not None and k not in tops]
+    said += [(k, q, 2) for k, q in cover.items() if k not in tops]
+    said += [(r["part_number"].lower(), r["qty"], 1) for r in part_rows if r.get("qty")]
+    found, why = _work_out_counts([t for t in tops if t not in known], known, inside, said)
+    mine = {str(k).lower(): int(v) for k, v in (counts or {}).items()}
+    worked, top_list = [], []
+    for key, i in tops.items():
+        name = nodes[i]["number"]
+        if key in found:
+            how[key] = "worked out"
+            item, total, kind, each, against = why[key]
+            if item is None:
+                worked.append(f"{name}: the drawings do not say how many are needed. {found[key]} was worked out from the quantities of the parts the assemblies share.")
+            else:
+                shown = next(nd["number"] for nd in nodes if nd["number"].lower() == item)
+                worked.append(f"{name}: the drawings do not say how many are needed. {found[key]} was worked out: {shown} needs {total} (from {_FROM[kind]}) and one {name} takes {each}.")
+            if against:
+                notes.append(f"{name}: not every quantity on the drawings gives {found[key]}. Check the number.")
+        elif key not in known:
+            how[key] = "not known"
+            if key not in mine:
+                notes.append(f"{name}: the drawings do not say how many are needed and it could not be worked out, so 1 was taken. Put the right number in below.")
+        qty = known.get(key, found.get(key, 1))
+        top_list.append({"number": name, "qty": int(qty), "how": how[key]})
+        if key in mine and mine[key] != qty:
+            qty, top_list[-1]["how"] = mine[key], "yours"
+        nodes[i]["qty"] = top_list[-1]["qty"] = int(qty)
     line, total = _tree_totals(nodes)
     for key, s in sorted(by_number.items()):
         if s["required"] is not None and key in total and total[key] != s["required"]:
@@ -301,7 +410,7 @@ def build_plan(part_rows: list[dict], sheets: list[dict]) -> dict:
     where = {n["number"].lower() for n in nodes}
     hardware = [{"on": "cover" if s["cover"] else s["number"], **h} for s in sheets for h in s["hardware"] if s["cover"]] or \
                [{"on": s["number"], **h} for s in sheets for h in s["hardware"]]
-    return {"rows": sorted(rows.values(), key=lambda r: r["part_number"]), "tree": nodes, "totals": total,
+    return {"rows": sorted(rows.values(), key=lambda r: r["part_number"]), "tree": nodes, "totals": total, "tops": top_list, "worked": worked,
             "tree_rows": [{"number": nd["number"], "level": nd["level"], "depth": nd["depth"], "per_parent": None if nd["parent"] is None else nd["qty"], "needed": line[i]}
                           for i, nd in enumerate(nodes)],
             "loose": sorted(r["part_number"] for r in rows.values() if r["part_number"].lower() not in where) if nodes else [],
@@ -319,10 +428,13 @@ def tree_preview(scope_id: int, plan: dict, set_routes: bool = True) -> list[dic
     for r in plan["tree_rows"]:
         it = have.get(r["number"].lower())
         row = dict(r)
+        needed = plan["totals"][r["number"].lower()]                                  # (an item in several places: all of them together)
         if it is None:
             row["status"] = "will be added"
         elif it.level != r["level"]:
             row["status"] = f"in the way: it is a {items.LEVEL_LABEL[it.level].lower()} in this scope"
+        elif int(it.qty_needed) != needed:
+            row["status"] = f"quantity changes from {int(it.qty_needed)} to {needed}"
         else:
             row["status"] = "already in this scope"
         have_route = old.get(int(it.id), []) if it is not None else []
@@ -360,7 +472,7 @@ def preview(scope_id: int, rows: list[dict], add_missing: bool = False, set_rout
         row["thickness"] = pick_t.get(generate._norm(r["thickness"], True), r["thickness"])
         it = have.get(r["part_number"].lower())
         row["item_id"] = int(it.id) if it is not None else None
-        row["needs"] = int(it.qty_needed) if it is not None else planned.get(r["part_number"].lower())
+        row["needs"] = planned.get(r["part_number"].lower(), int(it.qty_needed) if it is not None else None)            # (what the tree is going to set)
         hits = generate.setups_match(row["material"], row["thickness"], mats)
         row["setups"] = ", ".join(h["name"] for h in hits[:2]) + (f" (+{len(hits) - 2} more)" if len(hits) > 2 else "")
         row["new_material"] = generate._norm(r["material"]) not in pick_m and not hits
@@ -401,13 +513,16 @@ def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes
     and why). ValueError when a rule of items.py refuses."""
     from merp import items, steps
     made = {"assembly": 0, "subassembly": 0, "part": 0}
-    linked = 0
+    linked, changed = 0, []
     if tree:
+        before = {r.part_number: int(r.qty_needed) for r in items.items_df([int(scope_id)]).itertuples()}
         res = items.add_tree(scope_id, tree)
         level_of = {nd["number"].lower(): nd["level"] for nd in tree}
         for number in res["created"]:
             made[level_of[number.lower()]] += 1
         linked = res["linked"]
+        changed = [(r.part_number, before[r.part_number], int(r.qty_needed)) for r in items.items_df([int(scope_id)]).itertuples()          # the top items too
+                   if r.part_number in before and int(r.qty_needed) != before[r.part_number]]
     plan = preview(scope_id, rows, add_missing, set_routes, tree)
     added = 0
     if add_missing:
@@ -445,4 +560,4 @@ def apply(scope_id: int, rows: list[dict], add_missing: bool = False, set_routes
                 asm_routes += 1
     return {"set": n, "added": added, "same": sum(r["status"] == "already set" for r in plan),
             "skipped": sum(r["item_id"] is None for r in plan), "routes": routed, "route_locked": locked, "notes": notes,
-            "tree": made, "linked": linked, "asm_routes": asm_routes}
+            "tree": made, "linked": linked, "asm_routes": asm_routes, **({"changed": changed} if changed else {})}

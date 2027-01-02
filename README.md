@@ -126,6 +126,12 @@ The drawing files are kept in the database, with their scope.
 - **Size:** one file is at most 20 MB. Drawings are part of the backup file. **Setups > Health** shows the space they take and warns from 750 MB of database
   (Neon's free plan holds 1 GB per project). Migration 021.
 
+### How many of each assembly (Read drawings)
+An assembly sheet normally says it (`THREE [3] ASSEMBLIES REQUIRED`). When it does not, the number is worked out from the quantities the drawings do give for what goes into it:
+the sub-assembly sheets' own numbers, the parts list on the cover and the quantities of the part drawings. The preview says how each number was reached, says so when the
+quantities do not agree, and **How many of each** lets you put your own figure before **Apply**. With nothing to go on, 1 is taken and a warning says so.
+Reading again into a scope that was built with another number shows **quantity changes from 1 to 3** and Apply corrects the totals.
+
 ## Station board and Late jobs
 Two read-only pages in the **Work** group of the menu. They change nothing: the rules are in `merp/boards.py` (so they can be tested), the pages are `views/station_board.py`
 and `views/late_jobs.py`.

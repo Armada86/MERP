@@ -464,3 +464,75 @@ def test_an_assembly_goes_through_the_fitting_step_whatever_its_letter_and_none_
     plan = generate.plan(sc)
     assert plan["tasks"] == [] and any("no step is marked as Assembly (fitting): A001" in n for n in plan["notes"])
     assert a
+
+
+# ---------------------------------------------------------------- the assembly sheets do not say how many are needed
+def _uncounted(number, level_word, rows):
+    """An assembly sheet with no '... REQUIRED' note."""
+    return [line for line in _asm(number, level_word, ("ONE", 1), rows) if "REQUIRED" not in line]
+
+
+def _plan(*pages, part_rows=(), counts=None):
+    return drawings.build_plan(list(part_rows), drawings.read_assemblies(_pdf(list(pages)))[0], counts)
+
+
+def _tops(plan):
+    return [(t["number"], t["qty"], t["how"]) for t in plan["tops"]]
+
+
+def test_the_number_of_assemblies_is_worked_out_from_the_sub_assemblies_that_say_how_many_are_needed():
+    plan = _plan(_uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 2)]), _asm("SA001", "SUBASSEMBLIES", ("SIX", 6), [("P001", _STEEL, 1)]))
+    assert _tops(plan) == [("A001", 3, "worked out")] and plan["totals"]["sa001"] == 6 and plan["totals"]["p001"] == 6
+    assert plan["worked"] == ["A001: the drawings do not say how many are needed. 3 was worked out: SA001 needs 6 (from its sheet) and one A001 takes 2."]
+    assert plan["notes"] == []
+
+
+def test_it_is_worked_out_from_the_parts_when_no_sheet_says_a_number():
+    a001 = _uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 1)])
+    sa001 = _uncounted("SA001", "SUBASSEMBLIES", [("P001", _STEEL, 4)])
+    cover = ["COVER", "BILL OF MATERIALS", "PART MATERIAL TYPE SIZE QUANTITY", f"P001 {_STEEL} 20", "W"]
+    assert _tops(_plan(cover, a001, sa001)) == [("A001", 5, "worked out")]
+    sheet = {"part_number": "P001", "material": "316 Stainless Steel", "thickness": '1/8"', "finish": "", "qty": 12, "job": None, "bends": [], "page": 1}
+    assert _tops(_plan(a001, sa001, part_rows=[sheet])) == [("A001", 3, "worked out")]          # only the part drawing says a quantity
+
+
+def test_two_assemblies_that_share_everything_are_worked_out_together():
+    a001 = _uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 1), ("SA002", "SUBASSEMBLY", 1)])
+    a002 = _uncounted("A002", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 1), ("SA002", "SUBASSEMBLY", 3)])
+    plan = _plan(a001, a002, _asm("SA001", "SUBASSEMBLIES", ("FIVE", 5), [("P001", _STEEL, 1)]), _asm("SA002", "SUBASSEMBLIES", ("NINE", 9), [("P002", _STEEL, 1)]))
+    assert _tops(plan) == [("A001", 3, "worked out"), ("A002", 2, "worked out")] and plan["notes"] == []
+
+
+def test_when_the_quantities_do_not_agree_the_most_common_answer_is_taken_and_it_says_so():
+    a001 = _uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 1), ("SA002", "SUBASSEMBLY", 1), ("SA003", "SUBASSEMBLY", 1)])
+    subs = [_asm(n, "SUBASSEMBLIES", (w, q), [(p, _STEEL, 1)]) for n, p, w, q in
+            (("SA001", "P001", "TWO", 2), ("SA002", "P002", "TWO", 2), ("SA003", "P003", "SEVEN", 7))]
+    plan = _plan(a001, *subs)
+    assert _tops(plan) == [("A001", 2, "worked out")]
+    assert "A001: not every quantity on the drawings gives 2. Check the number." in plan["notes"]
+    assert any("SA003: its sheet says 7 needed, the tree adds up to 2." in n for n in plan["notes"])
+
+
+def test_with_nothing_to_go_on_one_is_taken_and_the_person_can_put_the_right_number():
+    a001 = _uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 2)])
+    sa001 = _uncounted("SA001", "SUBASSEMBLIES", [("P001", _STEEL, 1)])
+    plan = _plan(a001, sa001)
+    assert _tops(plan) == [("A001", 1, "not known")] and any("so 1 was taken" in n for n in plan["notes"])
+    mine = _plan(a001, sa001, counts={"A001": 4})
+    assert _tops(mine) == [("A001", 4, "yours")] and mine["totals"]["p001"] == 8 and not any("so 1 was taken" in n for n in mine["notes"])
+
+
+def test_reading_again_corrects_a_scope_that_was_built_with_the_wrong_number():
+    _job, sc = _scope()
+    a001 = _uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 2)])
+    sa001 = _uncounted("SA001", "SUBASSEMBLIES", [("P001", _STEEL, 1)])
+    first = _plan(a001, sa001)
+    drawings.apply(sc, first["rows"], False, False, first["tree"])                                   # built with 1 assembly
+    better = _plan(a001, sa001, counts={"A001": 3})
+    status = {r["number"]: r["status"] for r in drawings.tree_preview(sc, better, False)}
+    assert status == {"A001": "quantity changes from 1 to 3", "SA001": "quantity changes from 2 to 6", "P001": "quantity changes from 2 to 6"}
+    assert {r["part_number"]: r["needs"] for r in drawings.preview(sc, better["rows"], False, False, better["tree"])}["P001"] == 6
+    res = drawings.apply(sc, better["rows"], False, False, better["tree"])
+    got = items.items_df([sc]).set_index("part_number")
+    assert {n: int(got.loc[n, "qty_needed"]) for n in got.index} == {"A001": 3, "SA001": 6, "P001": 6}
+    assert sorted(res["changed"]) == [("A001", 1, 3), ("P001", 2, 6), ("SA001", 2, 6)] and items.violations() == []
