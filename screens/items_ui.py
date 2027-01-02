@@ -540,6 +540,25 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
         st.html(_totals_html(df))
 
 
+def scope_actions(sc: dict, df: pd.DataFrame, has_tasks: bool) -> None:
+    """The two main actions of a scope, right under its title (not inside the folded list, where they were hard to find). The next step is highlighted:
+    Read drawings for a scope with nothing in it, then Generate tasks while the scope has parts and no tasks."""
+    sid = int(sc["id"])
+    name = ui.scope_name(sc["number"], sc["title"])
+    busy = bool(st.session_state.get(f"tsteps{sid}")) and not df.empty          # (step changes that are not saved yet: they would be lost under a new list)
+    wait = "Save or discard the step changes first."
+    with st.container(horizontal=True, key=f"scope-act-{sid}"):
+        if st.button("Read drawings", key=f"items-dw-{sid}", icon=":material/picture_as_pdf:", type="primary" if df.empty else "secondary", disabled=busy,
+                     help=wait if busy else "Add the assembly and part drawings (PDF): the app builds the tree, the materials, the quantities and the steps from them."):
+            ui.show_dialog(drawings_dialog, sid, name)
+        if st.button("Generate tasks", key=f"items-gen-{sid}", icon=":material/auto_awesome:",
+                     type="primary" if not df.empty and not has_tasks else "secondary", disabled=busy or df.empty,
+                     help=wait if busy else "Add the parts and assemblies first (Read drawings)." if df.empty
+                     else "Make the tasks of the departments from the list: what each step has to make, in order."):
+            forget_generate(sid)
+            ui.show_dialog(generate_dialog, sid, name)
+
+
 def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
     """A scope's assembly tree. Closed when the page opens (open at once for a scope with nothing in it); a table with the progress, or, after
     Edit tree, the tree itself with plus buttons and quantity boxes to build and change it from top to bottom, or, after Edit steps, the tree with
@@ -559,7 +578,7 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
     def buttons(where: str) -> None:                        # the same buttons at the top of the list and under it
         if stepping:
             return
-        cols = st.columns([1.3, 1.3, 1.3, 1.3, 1.3])
+        cols = st.columns([1.3, 1.3, 1.3, 2.6])
         slot = iter(cols)
         if editing:
             next(slot).button("Done editing", key=f"items-done-{where}{sid}", icon=":material/check:", type="primary", on_click=_open, args=(sid, False), width="stretch")
@@ -570,13 +589,6 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
                               help="Choose the steps (J, L, M ...) every part, sub-assembly and assembly goes through. Nothing is saved until Save changes.")
         if next(slot).button("Paste a list", key=f"items-add-{where}{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
             ui.show_dialog(tree_dialog, sid, name)
-        if next(slot).button("Read drawings", key=f"items-dw-{where}{sid}", icon=":material/picture_as_pdf:", width="stretch",
-                             help="Add the assembly and part drawings (PDF): the app builds the tree, the materials, the quantities and the steps from them."):
-            ui.show_dialog(drawings_dialog, sid, name)
-        if next(slot).button("Generate tasks", key=f"items-gen-{where}{sid}", icon=":material/auto_awesome:", width="stretch",
-                             help="Make the tasks of the departments from this list: what each step has to make, in order."):
-            forget_generate(sid)
-            ui.show_dialog(generate_dialog, sid, name)
 
     with st.expander(f"Parts and assemblies ({len(df)})", expanded=opened, icon=":material/category:", key=f"items-exp-{sid}-{mode}-{int(opened)}"):
         if stepping:
@@ -591,7 +603,7 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
         if not df.empty:                                       # the buttons are at the top of the list too (and again at the bottom, after a long list)
             buttons("top-")
         if df.empty and not ss.get(f"ia{sid}"):
-            st.caption("Nothing here yet. The quickest start is Read drawings: add the assembly and part drawings (PDF) and the app builds the tree, the materials, "
+            st.caption("Nothing here yet. The quickest start is Read drawings, above: add the assembly and part drawings (PDF) and the app builds the tree, the materials, "
                        "the quantities and the steps. Or start by hand with the assemblies and how many of each this scope needs, then use the plus button on an assembly "
                        "to add its sub-assemblies and parts, and on a sub-assembly to add its parts. The totals are worked out for you.")
         if editing:
@@ -604,12 +616,8 @@ def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:
             st.html('<div class="itbl"><table><thead><tr><th>Item</th><th class="n">In one</th><th>Steps</th><th class="n">Needed</th><th>Planned</th><th>Made</th>'
                     f'<th class="n">Available</th></tr></thead><tbody>{_tree_rows(df, links, routes, prog, names)}</tbody></table></div>')
             st.html(_totals_html(df))
-        if df.empty:                                           # (a scope with nothing in it: start from the drawings, or paste a list)
-            a, b, _ = st.columns([1.3, 1.3, 2.6])
-            if a.button("Read drawings", key=f"items-dw-empty{sid}", icon=":material/picture_as_pdf:", type="primary", width="stretch",
-                        help="Add the assembly and part drawings (PDF): the app builds the tree, the materials, the quantities and the steps from them."):
-                ui.show_dialog(drawings_dialog, sid, name)
-            if b.button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", width="stretch", help=paste_help):
+        if df.empty:                                           # (a scope with nothing in it: Read drawings is above the list; a pasted list starts it too)
+            if st.button("Paste a list", key=f"items-add-{sid}", icon=":material/content_paste:", help=paste_help):
                 ui.show_dialog(tree_dialog, sid, name)
         else:
             buttons("")

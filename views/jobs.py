@@ -637,7 +637,9 @@ else:
                         ui.confirm("Delete this scope?", f"“{ui.scope_name(sc['number'], sc['title'])}” is removed with its list of parts and assemblies; its tasks are kept and go directly under the job.",
                                    "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it")
         if sc:
-            items_ui.items_section(sc, all_items[all_items["scope_id"] == sc["id"]], all_links[all_links["scope_id"] == sc["id"]])
+            sc_items = all_items[all_items["scope_id"] == sc["id"]]
+            items_ui.scope_actions(sc, sc_items, has_tasks=not grp.empty)
+            items_ui.items_section(sc, sc_items, all_links[all_links["scope_id"] == sc["id"]])
         if grp.empty:
             st.caption("No tasks in this scope yet.")
         else:

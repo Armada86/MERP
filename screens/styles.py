@@ -320,11 +320,22 @@ ul.tree ul > li::before { content: ""; position: absolute; left: -1rem; top: 1.0
     padding: 0 9.5rem env(safe-area-inset-bottom) 0; }   /* the right end of the bottom row is Streamlit's own "Manage app" button: the Menu button is beside it */
   .st-key-bottomnav > [data-testid="stElementContainer"] { flex: 1 1 100%; min-width: 0; width: 100% !important; }
   /* one long button that opens the menu, on the lowest row beside "Manage app", as high as it (about 2.6rem), a tab on the left edge as Manage app is on the right */
+  .st-key-bottomnav .bn-row { display: flex; gap: .4rem; width: 100%; }
+  .st-key-bottomnav .bn-find { display: flex; align-items: center; justify-content: center; gap: .4rem; flex: 0 0 auto; height: 2.6rem; padding: 0 1rem;
+    border: 0; border-radius: 8px; color: #fff; font-size: 1rem; font-weight: 700; background: var(--brand); cursor: pointer; line-height: 1; }
   .st-key-bottomnav .bn-menu { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: .6rem;
     height: 2.6rem; min-height: 2.6rem; padding: 0 1rem; border-radius: 0 8px 8px 0; color: #fff; text-decoration: none;
     font-size: 1rem; font-weight: 700; background: rgba(255,255,255,.14); border: 0; border-left: 0; width: 100%; cursor: pointer; line-height: 1; }
   .st-key-bottomnav .bn-menu:active { background: rgba(255,255,255,.26); }
 }
+
+/* ---- Find: what is known about the thing that was found ------------------------------ */
+table.facts { border-collapse: collapse; width: 100%; max-width: 46rem; margin: .3rem 0 .6rem; }
+table.facts th { text-align: left; vertical-align: top; color: var(--muted); font-weight: 600; font-size: .9rem; padding: .3rem 1rem .3rem 0; white-space: nowrap; width: 1%; }
+table.facts td { padding: .3rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+table.facts tr + tr th, table.facts tr + tr td { border-top: 1px solid var(--line); }
+.fd-row { padding: .25rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.fd-parts { white-space: pre-wrap; font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---- status chip -------------------------------------------------------- */
 .chip { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem .1rem .45rem;

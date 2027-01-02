@@ -1130,7 +1130,7 @@ def test_generate_tasks_shows_what_is_missing_then_makes_the_tasks_of_the_scope(
     at = signed_in("views/jobs.py", shop["admin"])
     at.session_state["job_forced"] = shop["job"]
     at.run()
-    at.button(key=f"items-gen-top-{sid}").click().run()
+    at.button(key=f"items-gen-{sid}").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert any("has no department" in e.value for e in at.error)                                   # the step of the sub-assembly (N) has no department yet
     assert at.button(key=f"gen{sid}_go").disabled                                                  # nothing can be created while a step has no department
@@ -1138,7 +1138,7 @@ def test_generate_tasks_shows_what_is_missing_then_makes_the_tasks_of_the_scope(
         steps.set_department(letter, f.department("Dept " + letter))
     steps.set_route(p1, ["L"])
     at.run()
-    at.button(key=f"items-gen-top-{sid}").click().run()
+    at.button(key=f"items-gen-{sid}").click().run()
     assert not at.error and [t.value for t in at.dataframe] != []
     # the table and Create are one form: filling a cell sends nothing and does not draw the window again
     assert at.button(key=f"gen{sid}_go").form_id == f"gen{sid}_form"
@@ -1185,19 +1185,26 @@ def test_a_part_gets_its_material_and_thickness_in_the_edit_dialog_and_in_the_st
     assert (row["material"], row["thickness"]) == ("Brass", '1/16"')
 
 
-def test_an_empty_scope_offers_read_drawings_first_and_paste_a_list_and_the_full_list_still_has_both(shop):
+def test_read_drawings_and_generate_tasks_are_under_the_scope_title_with_the_next_step_highlighted(shop):
     empty = services.add_scope(shop["job"], "2", "Nothing yet", "")                       # a scope with no parts and assemblies: where the drawings are the quickest start
     at = signed_in("views/jobs.py", shop["admin"])
     at.session_state["job_forced"] = shop["job"]
     at.run()
     assert not at.exception, [e.value for e in at.exception]
-    keys = {b.key for b in at.button}
-    assert f"items-dw-empty{empty}" in keys and f"items-add-{empty}" in keys
-    assert next(b for b in at.button if b.key == f"items-dw-empty{empty}").proto.type == "primary"
-    f.item(empty, "A-1", 1, level="assembly")                                              # once it has something, the usual row of buttons
+    def btn(key):
+        return next(b for b in at.button if b.key == key)
+    assert btn(f"items-dw-{empty}").proto.type == "primary" and btn(f"items-gen-{empty}").disabled     # nothing to make tasks from yet
+    assert btn(f"items-add-{empty}")                                                                    # a pasted list is still a way to start
+    f.item(empty, "A-1", 1, level="assembly")
     at.run()
-    keys = {b.key for b in at.button}
-    assert f"items-dw-top-{empty}" in keys and f"items-dw-empty{empty}" not in keys
+    keys = [b.key for b in at.button]
+    assert keys.count(f"items-dw-{empty}") == 1 and keys.count(f"items-gen-{empty}") == 1              # once each, not again inside the list
+    assert not [k for k in keys if k.startswith(("items-dw-top-", "items-gen-top-", "items-dw-empty"))]
+    assert btn(f"items-dw-{empty}").proto.type == "secondary"                                           # the next step is now Generate tasks
+    assert btn(f"items-gen-{empty}").proto.type == "primary" and not btn(f"items-gen-{empty}").disabled
+    f.task(shop["job"], f.department("Gluing"), "Glue", scope=empty)
+    at.run()
+    assert btn(f"items-gen-{empty}").proto.type == "secondary"                                          # it has tasks: nothing is highlighted
 
 
 # ----------------------------------------------------------------------------------------------- speed: only what is on screen is built
