@@ -12,7 +12,9 @@ _ID = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3}\d{3,4})(?![0-9])")               
 _JOB = re.compile(r"(?<![0-9])(\d{2}-\d{3})(?![0-9])")
 _THICK = re.compile(r"^(?P<mat>.+?)\s+(?P<t>(?:\d+(?:\.\d+)?|\.\d+)(?:[ -]\d+/\d+|/\d+)?\s*(?:\"|\u201d|\u2033|MM|IN|INCH)?)\s*THICK(?:NESS)?\s*$", re.I)
 _FORM = re.compile(r"\s+(PLATE|SHEET|BAR|COIL|STOCK)$", re.I)
-_BEND = re.compile(r"(UP|DOWN)\s+(\d+(?:\.\d+)?)\s*\u00b0\s*R\s*(\d+(?:\s+\d+/\d+|/\d+|\.\d+)?|\.\d+)", re.I)     # UP 180 deg R 14 7/8"
+_RADIUS = r"R\s*(\d+(?:\s+\d+/\d+|/\d+|\.\d+)?|\.\d+)"
+_BEND = re.compile(r"(UP|DOWN)\s+(\d+(?:\.\d+)?)\s*\u00b0?\s*" + _RADIUS, re.I)     # UP 180 deg R 14 7/8"   (some sheets give no degree sign: UP 95.2 R 3/32")
+_BEND_BACK = re.compile(_RADIUS + r'\s*"?\s+(UP|DOWN)\s+(\d+(?:\.\d+)?)', re.I)          # a callout drawn upright can read back to front: R 3/32" DOWN 95
 ROLL_RADIUS_IN = 1.0                                                        # an inside radius of at least this, and 10 times the thickness: rolled
 _QTY = re.compile(r"\[(\d{1,7})\]")
 _QTY_LINE = re.compile(r"^[A-Z][A-Z \-]*\[\d{1,7}\]$")                    # SIX [6]
@@ -67,11 +69,15 @@ def _role_missing(kind: str, all_roles: dict) -> str:
 
 def parse_bends(text_: str) -> list[dict]:
     """The bend callouts of a sheet ('UP 90 deg R 1/8"'): [{dir, angle, radius}] with the radius in inches."""
+    found = [m.group(1, 2, 3) for m in _BEND.finditer(text_ or "")]
+    for line in (text_ or "").splitlines():
+        if not _BEND.search(line):
+            found += [(m.group(2), m.group(3), m.group(1)) for m in _BEND_BACK.finditer(line)]
     out = []
-    for m in _BEND.finditer(text_ or ""):
-        r, a = inches(m.group(3)), float(m.group(2))
+    for direction, angle, radius in found:
+        r, a = inches(radius), float(angle)
         if r and 0 < a <= 360:
-            out.append({"dir": m.group(1).upper(), "angle": a, "radius": r})
+            out.append({"dir": direction.upper(), "angle": a, "radius": r})
     return out
 
 
@@ -469,8 +475,8 @@ def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int]
                 if msg not in notes:
                     notes.append(msg)
     where = {n["number"].lower() for n in nodes}
-    hardware = [{"on": "cover" if s["cover"] else s["number"], **h} for s in sheets for h in s["hardware"] if s["cover"]] or \
-               [{"on": s["number"], **h} for s in sheets for h in s["hardware"]]
+    overall = [s for s in sheets if s["cover"]] + total_sheets + more_totals          # the lists for the whole scope: their hardware is not counted again per sheet
+    hardware = [{"on": "cover", **h} for s in overall for h in s["hardware"]] or [{"on": s["number"], **h} for s in sheets for h in s["hardware"]]
     return {"rows": sorted(rows.values(), key=lambda r: r["part_number"]), "tree": nodes, "totals": total, "tops": top_list, "worked": worked,
             "tree_rows": [{"number": nd["number"], "level": nd["level"], "depth": nd["depth"], "per_parent": None if nd["parent"] is None else nd["qty"], "needed": line[i]}
                           for i, nd in enumerate(nodes)],

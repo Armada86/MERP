@@ -574,3 +574,18 @@ def test_another_number_of_assemblies_shares_the_totals_out_again():
 def test_a_drawing_number_says_whether_it_is_an_assembly_or_a_sub_assembly():
     plan = _plan(_uncounted("A001", "ASSEMBLIES", [("P001", _STEEL, 2)]))
     assert [(n["number"], n["level"]) for n in plan["tree"]] == [("A001", "assembly"), ("P001", "part")]
+
+
+def test_a_bend_is_read_without_a_degree_sign_and_when_it_reads_back_to_front():
+    text_ = "\n".join(['UP  95.2  R 3/32"', ' R 3/32" DOWN  95 ', 'UP  90°  R 3/32"', 'SET UP 2 PEOPLE', 'R 5" TYP'])
+    assert [(b["dir"], b["angle"], round(b["radius"], 5)) for b in drawings.parse_bends(text_)] == [
+        ("UP", 95.2, 0.09375), ("UP", 90.0, 0.09375), ("DOWN", 95.0, 0.09375)]
+
+
+def test_the_hardware_of_a_list_of_totals_is_not_counted_again_for_every_sheet():
+    screw = '1/4"-20 18-8 STAINLESS STEEL 3/4" BUTTON HEAD SCREW'
+    page1 = _uncounted("A001", "ASSEMBLIES", [("P001", _STEEL, 4)])
+    page1[page1.index("- - - - -")] = f"{screw} 8"
+    page2 = _uncounted("A001", "ASSEMBLIES", [("SA001", "SUBASSEMBLY", 1)])
+    sa001 = _asm("SA001", "SUBASSEMBLIES", ("FOUR", 4), [("P001", _STEEL, 1)], [f"{screw} 2"])
+    assert [h["qty"] for h in _plan(page1, page2, sa001)["hardware"]] == [8]
