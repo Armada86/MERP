@@ -11,5 +11,5 @@ openpyxl==3.1.5
 python-barcode==0.16.1
 pillow==13.0.0          # app.py opens the favicon with it (Streamlit brings it in too)
 tzdata>=2024.1          # time zone data for America/Toronto where the system has none (a data file, no code: left open)
-pypdf==6.17.0           # reads the title blocks of part drawings (PDF)
+pypdf==7.4.2           # reads the title blocks of part drawings (PDF)
 pypdfium2==5.16.1       # draws the sheets of a kept drawing as pictures, to view inside the app
