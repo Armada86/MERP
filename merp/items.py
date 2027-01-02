@@ -115,10 +115,15 @@ def stock_df(include_unmade: bool = False) -> pd.DataFrame:
         for i in ids:
             r, c = route.get(i, []), done.get(i, {})
             n = at[i]
-            in_process[n] = sum(max(0, c.get(r[k], 0) - c.get(r[k + 1], 0)) for k in range(len(r) - 1))      # counted at a step, not yet at the next one
+            in_process[n] = between_steps(r, c)
             progress[n] = " · ".join(f"{k} {c[k]}" for k in r if c.get(k))
     d["in_process"], d["progress"] = in_process, progress      # (assigned once: one cell at a time is slow on a list of tens of thousands)
     return d
+
+
+def between_steps(route: list[str], counted: dict[str, int]) -> int:
+    """Pieces counted at a step of the route and not yet at the next one: they exist but are not made."""
+    return sum(max(0, counted.get(route[k], 0) - counted.get(route[k + 1], 0)) for k in range(len(route) - 1))
 
 
 def level_counts() -> dict[str, int]:

@@ -340,11 +340,15 @@ def tile_row(items: list[tuple]) -> None:
 
 
 def bottom_nav() -> None:
-    """Phone-only bar at the bottom: one long Menu button that opens the full sidebar (every page is in it)."""
+    """Phone-only bar at the bottom: one long Menu button that opens the full sidebar (every page is in it), and Find beside it."""
     with st.container(key="bottomnav"):
-        st.html('<button type="button" class="bn-menu" aria-label="Open menu">'
+        # No less-than sign in the script. Find clicks its own link in the menu, so it is a normal move inside the app and not a reload.
+        st.html('<div class="bn-row"><button type="button" class="bn-menu" aria-label="Open menu">'
                 '<span aria-hidden="true" style="font-size:1.25rem;line-height:1">&#9776;</span>Menu</button>'
+                '<button type="button" class="bn-find" aria-label="Find"><span aria-hidden="true" style="font-family:\'Material Symbols Rounded\';font-size:1.35rem;line-height:1">search</span>Find</button></div>'
                 "<script>if(!window.__bnMenu){window.__bnMenu=1;document.addEventListener('click',function(ev){"
+                "if(ev.target.closest('.bn-find')){var hit=Array.prototype.find.call(document.querySelectorAll('a[href]'),function(a){"
+                "return new URL(a.href).pathname.replace(/\\/$/,'').split('/').pop()==='find';});if(hit){hit.click();}else{location.href='/find';}return;}"
                 "if(!ev.target.closest('.bn-menu'))return;"
                 "var b=document.querySelector('[data-testid=\"stExpandSidebarButton\"]')"
                 "||document.querySelector('[data-testid=\"stSidebarCollapsedControl\"] button');if(b)b.click();});}</script>",

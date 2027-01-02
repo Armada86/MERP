@@ -17,6 +17,7 @@ PAGES = {
     "overview": st.Page("views/overview.py", title="Overview", icon=":material/dashboard:",
                         default=user["role"] != "operator"),
     "jobs": st.Page("views/jobs.py", title="Jobs & tasks", icon=":material/assignment:"),
+    "find": st.Page("views/find.py", title="Find", icon=":material/search:"),
     "my_tasks": st.Page("views/my_tasks.py", title="My work", icon=":material/construction:",
                         default=user["role"] == "operator"),
     "station_board": st.Page("views/station_board.py", title="Station board", icon=":material/view_kanban:"),
@@ -39,12 +40,12 @@ if user["role"] in notifications.OFFICE:
                                      icon=":material/notifications:", url_path="notifications")
 # The menu has three groups: what you do all day, the reference lists behind it and (administrators) the settings.
 MENU = {
-    "admin": {"Work": ["overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
+    "admin": {"Work": ["find", "overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
               "Reference": ["employees", "departments", "materials", "reports"],
               "Settings": ["setups", "accounts", "audit"]},
-    "supervisor": {"Work": ["overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
+    "supervisor": {"Work": ["find", "overview", "jobs", "my_tasks", "station_board", "late_jobs", "notifications"],
                    "Reference": ["employees", "departments", "materials", "reports"]},
-    "operator": {"": ["my_tasks", "station_board"]},
+    "operator": {"": ["find", "my_tasks", "station_board"]},
 }
 
 st.session_state["_last_run"] = time.time()
@@ -54,7 +55,7 @@ if user["role"] == "operator":
     nav = st.navigation([PAGES[k] for k in groups[""]])
 else:
     nav = st.navigation({g: [PAGES[k] for k in keys] for g, keys in groups.items()}, expanded=True)   # (all pages: none behind "View more")
-ui.bottom_nav()   # phones: one long Menu button at the bottom that opens the side menu
+ui.bottom_nav()   # phones: the Menu button (opens the side menu) and Find, at the bottom
 
 with st.sidebar:
     st.markdown(f'<div class="user-block"><b>{ui.e(user["full_name"])}</b>'
