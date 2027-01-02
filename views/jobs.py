@@ -4,7 +4,7 @@ from sqlalchemy.exc import IntegrityError
 
 from merp import auth, items, live, services, shop_plan, steps, util
 from screens import items_ui, label_ui, reopen_ui, task_items_ui, ui
-from merp.queries import jobs as jobs_q, lookups as lookups_q
+from merp.queries import drawings as drawing_q, jobs as jobs_q, lookups as lookups_q
 
 user = auth.current_user()
 is_admin = user["role"] == "admin"
@@ -496,7 +496,7 @@ with st.container(key="jobactions"):         # two columns on a phone (CSS in ui
                 services.delete_job(int(job_id), by=user["id"])
                 ss["job_forced"] = ss["job_mode"] = None
             if st.button("Delete job", key=f"danger-delete-{job_id}", icon=":material/delete:", width="stretch"):
-                ui.confirm("Delete this job?", "The job and all of its tasks are permanently removed. This cannot be undone. "
+                ui.confirm("Delete this job?", "The job, all of its tasks and the drawings of its scopes are permanently removed. This cannot be undone. "
                            "Material that its finished tasks took out of stock is put back.",
                            "Yes, delete the job", _delete, keep_label="No, keep it", type_to_confirm=str(job["job_number"]))
 if cancelled and not is_admin:
@@ -618,6 +618,7 @@ else:
     groups = [(sc, tasks[tasks["scope_id"] == sc["id"]]) for sc in scopes.to_dict("records")]
     all_items = items.items_df(scopes["id"].tolist())                  # the parts of every scope of the job, one query
     all_links = items.links_df(scopes["id"].tolist())                  # what goes into what
+    drawing_counts = {int(r.scope_id): int(r.n) for r in drawing_q.drawing_counts(scopes["id"].tolist()).itertuples()}
     loose = tasks[tasks["scope_id"].isna()]
     for sc, grp in groups + ([(None, loose)] if not loose.empty else []):
         done = int((grp["status"] == "completed").sum())
@@ -634,11 +635,14 @@ else:
                     if st.button("Edit scope", key=f"sc_edit_{sc['id']}", icon=":material/edit:", width="stretch"):
                         ui.show_dialog(edit_scope_dialog, sc)
                     if st.button("Delete scope", key=f"danger-delscope-{sc['id']}", icon=":material/delete:", width="stretch"):
-                        ui.confirm("Delete this scope?", f"“{ui.scope_name(sc['number'], sc['title'])}” is removed with its list of parts and assemblies; its tasks are kept and go directly under the job.",
-                                   "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it")
+                        kept = drawing_counts.get(int(sc["id"]), 0)
+                        files = f" Its {kept} kept drawing{'s are' if kept != 1 else ' is'} deleted too." if kept else ""
+                        ui.confirm("Delete this scope?", f"“{ui.scope_name(sc['number'], sc['title'])}” is removed with its list of parts and assemblies; its tasks are kept and go directly under the job.{files}",
+                                   "Yes, delete the scope", lambda i=int(sc["id"]): services.delete_scope(i), keep_label="No, keep it",
+                                   type_to_confirm="delete" if kept else None)
         if sc:
             sc_items = all_items[all_items["scope_id"] == sc["id"]]
-            items_ui.scope_actions(sc, sc_items, has_tasks=not grp.empty)
+            items_ui.scope_actions(sc, sc_items, has_tasks=not grp.empty, drawings=drawing_counts.get(int(sc["id"]), 0))
             items_ui.items_section(sc, sc_items, all_links[all_links["scope_id"] == sc["id"]])
         if grp.empty:
             st.caption("No tasks in this scope yet.")

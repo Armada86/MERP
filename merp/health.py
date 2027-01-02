@@ -9,6 +9,7 @@ import logging
 import pandas as pd
 
 from merp import backup, db, generate, services, shop_plan, steps, util
+from merp.queries import drawings as drawing_q
 from merp.util import nn
 
 log = logging.getLogger(__name__)
@@ -16,6 +17,9 @@ log = logging.getLogger(__name__)
 BLOCKS, CHECK, INFO = "blocks", "check", "info"
 ORDER = {BLOCKS: 0, CHECK: 1, INFO: 2}
 LABEL = {BLOCKS: "Blocks work", CHECK: "Check", INFO: "Good to know"}
+
+
+DATABASE_WARN_MB = 750          # Health speaks up from this size on
 
 
 def _issue(key: str, severity: str, title: str, why: str, items: list[str], area: str | None, fix: str) -> dict:
@@ -218,7 +222,17 @@ def backup_is_old() -> list[dict]:
                    "and the file is the second.", [when], "Backup", "Open Backup and press Prepare a backup, then download the file and keep it somewhere private.")]
 
 
-CHECKS = [backup_is_old, steps_without_department, steps_without_role, rules_on_switched_off_steps, materials_for_drawings, ambiguous_materials, rules_in_no_material,
+def database_is_filling_up() -> list[dict]:
+    space = drawing_q.drawings_space().iloc[0]
+    if int(space["database_bytes"]) < DATABASE_WARN_MB * 1048576:
+        return []
+    return [_issue("database_full", CHECK, "The database is getting full",
+                   "Neon's free plan holds 1 GB per project; when it is full nothing more can be saved. Drawing files are the part that grows fastest.",
+                   [f"{int(space['database_bytes']) / 1048576:.0f} MB used, {int(space['bytes']) / 1048576:.0f} MB of it drawings ({int(space['files'])} files)"],
+                   None, "Delete drawings that are no longer needed (replaced files first), or move to a larger database plan.")]
+
+
+CHECKS = [database_is_filling_up, backup_is_old, steps_without_department, steps_without_role, rules_on_switched_off_steps, materials_for_drawings, ambiguous_materials, rules_in_no_material,
           stock_not_matching_history, departments_without_people, people_without_department, stations_and_steps, open_tasks_without_station_or_operator]
 
 

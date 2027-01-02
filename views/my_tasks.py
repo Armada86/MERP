@@ -2,8 +2,8 @@ import pandas as pd
 import streamlit as st
 
 from merp import auth, items, services, steps, util
-from screens import label_ui, task_items_ui, ui
-from merp.queries import my_work as work_q
+from screens import drawings_ui, label_ui, task_items_ui, ui
+from merp.queries import drawings as drawing_q, my_work as work_q
 
 user = auth.current_user()
 st.title("My work")
@@ -26,6 +26,8 @@ task_ids = [int(i) for i in pd.concat([mine["id"], queue["id"]])]
 tm_all = work_q.materials_of_tasks(task_ids)
 clock = services.on_the_clock(task_ids)
 task_io = items.task_items_df(task_ids)                            # what each task makes and uses
+task_scopes = [int(i) for i in pd.concat([mine["scope_id"], queue["scope_id"]]).dropna().unique()]
+drawing_counts = {int(r.scope_id): int(r.n) for r in drawing_q.drawing_counts(task_scopes).itertuples()}     # the drawings of those scopes, one query
 item_counts = items.counts_df(task_ids)                            # what each task has counted so far (made / scrap / used)
 item_tot = items.item_totals(task_io["item_id"].tolist())          # made / used of those items over all tasks (for "available")
 draws_all = services.lot_draws(task_ids)                           # what each task has taken from lots (the labels that were scanned)
@@ -199,6 +201,10 @@ def card(t, is_queue: bool):
             + (f'<p>{ui.e(desc_txt)}</p>' if desc_txt else "")
             + (f'<ul class="t-mats">{mats}</ul>' if mats else ""),
             unsafe_allow_html=True)
+
+        scope = int(t.scope_id) if util.nn(t.scope_id) is not None else None
+        if drawing_counts.get(scope):
+            drawings_ui.button(scope, f"of job {t.job_number}", drawing_counts[scope], key=f"task-files-{t.id}")
 
         if is_queue:
             st.button("Claim this task", key=f"claim_{t.id}", type="primary", width="stretch", on_click=_claim, args=(t.id,))

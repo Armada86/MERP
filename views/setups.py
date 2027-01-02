@@ -8,7 +8,7 @@ from screens import catalog_ui, ui
 from merp import generate
 from merp import steps as steps_mod
 from screens.shop_layout_ui import shop_layout_area
-from merp.queries import lookups as lookups_q, materials as materials_q, people as people_q
+from merp.queries import drawings as drawing_q, lookups as lookups_q, materials as materials_q, people as people_q
 
 user = auth.current_user()
 if user["role"] not in ui.SETUP_AREAS:
@@ -528,6 +528,9 @@ def health_area():
     """What is missing or wrong in the setup, so that work does not stop at a message nobody understands. Read only; each issue says where to fix it."""
     st.caption("What the app needs to work by itself: generate tasks, route parts from the drawings, choose a station and an operator. Nothing here is saved. "
                "Fix an issue in its section, then come back: this list is made again every time.")
+    space = drawing_q.drawings_space().iloc[0]
+    st.caption(f"Space: {int(space['files'])} drawing file(s), {int(space['bytes']) / 1048576:.1f} MB; the whole database is {int(space['database_bytes']) / 1048576:.0f} MB. "
+               "Neon's free plan holds 1 GB per project.")
     issues = health.check()
     n = health.counts(issues)
     if not issues:
@@ -564,7 +567,7 @@ def _prepare_backup() -> None:
 
 def backup_area():
     """A safety copy of every job, task, stock figure and name, as one file the administrator keeps. No passwords and no sign-in sessions are in it."""
-    st.caption("A safety copy of everything in the app: jobs, tasks, parts, stock, lots, labels, people's names and the audit log. It has no passwords and no sign-in sessions. "
+    st.caption("A safety copy of everything in the app: jobs, tasks, parts, stock, lots, labels, people's names, the drawing files and the audit log. It has no passwords and no sign-in sessions. "
                "Keep the file somewhere private. Do not post it in a chat or an e-mail to people who should not see your jobs.")
     last = backup.last_download()
     if last is None or str(last) == "NaT":

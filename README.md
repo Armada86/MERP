@@ -113,6 +113,19 @@ the bars do not blink. **Every bar uses the full width** (it used to be shorter 
 - **It only shows.** The office gets a button to the page where the thing is worked on; operators get none, except **Go to My work** on their own task (or an unclaimed one of their department).
 - The rules are in `merp/search.py`, the questions in `merp/queries/search.py`.
 
+## Drawings (the PDF files of a scope)
+The drawing files are kept in the database, with their scope.
+- **Added by themselves:** every PDF uploaded in **Read drawings** is kept with that scope (even if you close without pressing Apply). **Read the kept drawings again** reads them
+  without uploading, for example after changing the cutting rules.
+- **The Drawings button** under a scope's title (with the number of files) opens the window: **View**, **Download**, **Delete**, and a box to add more. A task card in **My work**
+  and the job, part and task views of **Find** have the same button when the scope has drawings.
+- **Viewing:** each sheet is drawn as a picture that fits the window, with **2×**, **4×** and **8×** zoom (drag to move around) and **Previous** / **Next sheet**.
+- **Newer files:** a file with the same name replaces the kept one, which stays under **Replaced files**. Deleting the newer one brings the older one back.
+- **Who:** everybody signed in may view and download. Only the office (administrator, supervisor) adds and deletes; deleting asks for the word `delete`.
+- **Deleting a scope or a job** deletes its drawings; a scope with drawings asks for the word `delete` first.
+- **Size:** one file is at most 20 MB. Drawings are part of the backup file. **Setups > Health** shows the space they take and warns from 750 MB of database
+  (Neon's free plan holds 1 GB per project). Migration 021.
+
 ## Station board and Late jobs
 Two read-only pages in the **Work** group of the menu. They change nothing: the rules are in `merp/boards.py` (so they can be tested), the pages are `views/station_board.py`
 and `views/late_jobs.py`.

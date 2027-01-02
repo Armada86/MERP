@@ -7,7 +7,8 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
-from merp import db, drawings, generate, items, live, steps, util
+from merp import db, drawing_files, drawings, generate, items, live, steps, util
+from merp.queries import drawings as drawing_q
 from screens import ui
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
@@ -250,6 +251,30 @@ def _read_drawing_files(k: str, files) -> tuple[list[dict], list[dict]]:
     return rows, sheets
 
 
+class _Kept:
+    """A drawing that is already kept, read like an uploaded file. Its contents are fetched only when it is read."""
+
+    def __init__(self, r) -> None:
+        self.id, self.name, self.size = int(r.id), r.name, int(r.size)
+
+    def getvalue(self) -> bytes:
+        return drawing_files.contents(self.id) or b""
+
+
+def _keep_files(scope_id: int, k: str, files) -> None:
+    """Every uploaded PDF is kept with the scope, once, as soon as it is uploaded."""
+    ss = st.session_state
+    kept = ss.setdefault(f"{k}_kept", set())
+    for f in files or []:
+        if (f.name, f.size) in kept:
+            continue
+        kept.add((f.name, f.size))
+        try:
+            drawing_files.save(scope_id, [(f.name, f.getvalue())], by=(ss.get("user") or {}).get("id"))
+        except (ValueError, PermissionError) as ex:
+            st.warning(f"Not kept: {ex}")
+
+
 @st.dialog("Read drawings", width="large")
 def drawings_dialog(scope_id: int, scope_name: str) -> None:
     """The drawings (PDF) of a scope in, the tree, the material, thickness, quantity and steps of every item out: a preview, then Apply."""
@@ -260,11 +285,20 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
         _drawings_result(k, done)
         return
     st.caption(f"Scope {scope_name}. Add the drawings of this scope (PDF): the assembly drawings, the part drawings, or both at once. From the assembly drawings the app reads what every "
-               "assembly and sub-assembly is made of and how many; from the part drawings the material, thickness, finish, quantity and bends of every part. Nothing is saved until "
-               "you press Apply. A PDF that is a scan (a picture) has no text to read.")
+               "assembly and sub-assembly is made of and how many; from the part drawings the material, thickness, finish, quantity and bends of every part. The files are kept "
+               "with the scope (its Drawings button); nothing else in the scope changes until you press Apply. A PDF that is a scan (a picture) has no text to read.")
     if ss.get(f"{k}_err"):
         st.error(ss.pop(f"{k}_err"))
     files = st.file_uploader("Drawings", type=["pdf"], accept_multiple_files=True, key=f"{k}_files", label_visibility="collapsed")
+    _keep_files(scope_id, k, files)
+    if not files:
+        kept = drawing_q.drawings_of_scope(scope_id)
+        kept = kept[kept["replaced_at"].isna()]
+        if not kept.empty and not ss.get(f"{k}_saved"):
+            st.button(f"Read the {_plural(len(kept), 'kept drawing', 'kept drawings')} again", key=f"{k}_again", icon=":material/folder_open:", width="stretch",
+                      on_click=ss.__setitem__, args=(f"{k}_saved", True))
+        elif ss.get(f"{k}_saved"):
+            files = [_Kept(r) for r in kept.itertuples()]
     rows, sheets = _read_drawing_files(k, files)
     plan = drawings.build_plan(rows, sheets)
     ss[f"{k}_rows"], ss[f"{k}_plan"] = plan["rows"], plan
