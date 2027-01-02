@@ -132,6 +132,11 @@ the sub-assembly sheets' own numbers, the parts list on the cover and the quanti
 quantities do not agree, and **How many of each** lets you put your own figure before **Apply**. With nothing to go on, 1 is taken and a warning says so.
 Reading again into a scope that was built with another number shows **quantity changes from 1 to 3** and Apply corrects the totals.
 
+**A drawing with the totals of all assemblies.** When an assembly drawing has two sheets with its number, the one listing sub-assemblies is what one is made of, and the one
+listing only parts is the total of every part (it is used as a check, not as contents). When the drawing only gives totals (10 of SA001 and 10 of SA002), the number of
+assemblies is the largest that divides them evenly (10, each taking one of each); change it if that is not right. `A001` is read as an assembly and `SA001` as a sub-assembly
+by their letters.
+
 ## Station board and Late jobs
 Two read-only pages in the **Work** group of the menu. They change nothing: the rules are in `merp/boards.py` (so they can be tested), the pages are `views/station_board.py`
 and `views/late_jobs.py`.

@@ -1,6 +1,7 @@
 """Read the title block of part drawings (PDF): the drawing number (the part number), the material and its thickness, the finish and the quantity.
 Only reads text the PDF carries (a scan has none). Nothing here touches the database: the screen shows what was read and the person applies it."""
 import io
+import math
 import re
 from collections import Counter
 from fractions import Fraction
@@ -11,7 +12,9 @@ _ID = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3}\d{3,4})(?![0-9])")               
 _JOB = re.compile(r"(?<![0-9])(\d{2}-\d{3})(?![0-9])")
 _THICK = re.compile(r"^(?P<mat>.+?)\s+(?P<t>(?:\d+(?:\.\d+)?|\.\d+)(?:[ -]\d+/\d+|/\d+)?\s*(?:\"|\u201d|\u2033|MM|IN|INCH)?)\s*THICK(?:NESS)?\s*$", re.I)
 _FORM = re.compile(r"\s+(PLATE|SHEET|BAR|COIL|STOCK)$", re.I)
-_BEND = re.compile(r"(UP|DOWN)\s+(\d+(?:\.\d+)?)\s*\u00b0\s*R\s*(\d+(?:\s+\d+/\d+|/\d+|\.\d+)?|\.\d+)", re.I)     # UP 180 deg R 14 7/8"
+_RADIUS = r"R\s*(\d+(?:\s+\d+/\d+|/\d+|\.\d+)?|\.\d+)"
+_BEND = re.compile(r"(UP|DOWN)\s+(\d+(?:\.\d+)?)\s*\u00b0?\s*" + _RADIUS, re.I)     # UP 180 deg R 14 7/8"   (some sheets give no degree sign: UP 95.2 R 3/32")
+_BEND_BACK = re.compile(_RADIUS + r'\s*"?\s+(UP|DOWN)\s+(\d+(?:\.\d+)?)', re.I)          # a callout drawn upright can read back to front: R 3/32" DOWN 95
 ROLL_RADIUS_IN = 1.0                                                        # an inside radius of at least this, and 10 times the thickness: rolled
 _QTY = re.compile(r"\[(\d{1,7})\]")
 _QTY_LINE = re.compile(r"^[A-Z][A-Z \-]*\[\d{1,7}\]$")                    # SIX [6]
@@ -66,11 +69,15 @@ def _role_missing(kind: str, all_roles: dict) -> str:
 
 def parse_bends(text_: str) -> list[dict]:
     """The bend callouts of a sheet ('UP 90 deg R 1/8"'): [{dir, angle, radius}] with the radius in inches."""
+    found = [m.group(1, 2, 3) for m in _BEND.finditer(text_ or "")]
+    for line in (text_ or "").splitlines():
+        if not _BEND.search(line):
+            found += [(m.group(2), m.group(3), m.group(1)) for m in _BEND_BACK.finditer(line)]
     out = []
-    for m in _BEND.finditer(text_ or ""):
-        r, a = inches(m.group(3)), float(m.group(2))
+    for direction, angle, radius in found:
+        r, a = inches(radius), float(angle)
         if r and 0 < a <= 360:
-            out.append({"dir": m.group(1).upper(), "angle": a, "radius": r})
+            out.append({"dir": direction.upper(), "angle": a, "radius": r})
     return out
 
 
@@ -294,6 +301,72 @@ def _work_out_counts(unknown: list[str], known: dict[str, int], inside: dict[str
     return {t: counts[t] for t in unknown if t in counts}, why
 
 
+# ---------------------------------------------------------------- which sheet says what an assembly is made of
+def _level_of_name(number: str) -> str | None:
+    """A001 is an assembly and SA001 a sub-assembly by their letters; None for other letters."""
+    return {"A": "assembly", "SA": "subassembly"}.get(_prefix(number))
+
+
+def _one_sheet_each(sheets: list[dict], notes: list[str]) -> tuple[dict[str, dict], list[dict]]:
+    """({drawing number: the sheet that says what it is made of}, [the sheets of totals]). An assembly drawing can have two sheets with its number: the list of
+    every part of all of them (totals), and the list of what it is made of. The one that lists sub-assemblies is what it is made of; a list of parts only is totals."""
+    groups: dict[str, list[dict]] = {}
+    for s in sheets:
+        if not s["cover"] and s["number"]:
+            groups.setdefault(s["number"].lower(), []).append(s)
+    by_number, totals = {}, []
+    for key, group in groups.items():
+        made = [s for s in group if any(r["kind"] != "part" for r in s["rows"])]
+        by_number[key] = (made or group)[0]
+        if made:
+            totals += [s for s in group if s not in made]
+        for other in (made or group)[1:]:
+            notes.append(f"{other['number']} has two sheets (page {by_number[key]['page']} and page {other['page']}). The first one is used.")
+    return by_number, totals
+
+
+def _from_totals(by_number: dict[str, dict], counts: dict[str, int], notes: list[str]) -> tuple[list[dict], dict[str, tuple[int, int]], list[str]]:
+    """Some assembly drawings list the totals of ALL of them, not what ONE is made of (10 male sides and 10 female sides for 10 assemblies). Such a sheet is turned into
+    what one is made of: the number of assemblies is the largest number that divides all its sub-assemblies evenly (or the person's own figure).
+    Changes by_number in place. Returns (the sheets it took the totals from, {assembly: (the number worked out, the number used)}, how it was worked out)."""
+    totals, found, worked = [], {}, []
+    listed = {r["number"].lower() for s in by_number.values() for r in s["rows"]}
+    tops = [k for k, s in by_number.items() if k not in listed and s["required"] is None and _level_of_name(s["number"]) == "assembly"]
+    for key in tops:
+        sheet = by_number[key]
+        rows = sheet["rows"]
+        if all(r["kind"] == "part" for r in rows):
+            # a list of parts only: totals when the sub-assemblies that are in no other drawing add up to it exactly
+            loose = [s for k, s in by_number.items() if k != key and k not in listed and s["required"] and _level_of_name(s["number"]) == "subassembly"]
+            have: Counter = Counter()
+            for s in loose:
+                for r in s["rows"]:
+                    have[r["number"].lower()] += r["qty"] * s["required"]
+            if len(tops) != 1 or len(loose) < 2 or any(have[r["number"].lower()] != r["qty"] for r in rows):
+                continue
+            totals.append(sheet)
+            rows = [{"number": s["number"], "kind": "subassembly", "qty": s["required"], "material": None, "thickness": None} for s in loose]
+        else:
+            subs_ = [r for r in rows if r["kind"] == "subassembly"]
+            if len(subs_) < 2 or any((by_number.get(r["number"].lower()) or {}).get("required") != r["qty"] for r in subs_):
+                continue
+        all_of = math.gcd(*(r["qty"] for r in rows if r["kind"] == "subassembly"))
+        if all_of < 2 or any(r["qty"] % all_of for r in rows):
+            continue
+        n = counts.get(key, all_of)
+        if any(r["qty"] % n for r in rows):
+            notes.append(f"{sheet['number']}: the quantities on the drawings do not split evenly into {n}. Check the number.")
+            each = all_of
+        else:
+            each = n
+        by_number[key] = {**sheet, "rows": [{**r, "qty": r["qty"] // each} for r in rows]}
+        found[key] = (all_of, n)
+        subs_ = [r for r in rows if r["kind"] == "subassembly"]
+        worked.append(f"{sheet['number']}: the drawing gives the totals for all of them ({', '.join(f'{r['number']} {r['qty']}' for r in subs_)}), so {all_of} was worked out: "
+                      f"one {sheet['number']} takes {' and '.join(f'{r['qty'] // all_of} {r['number']}' for r in subs_)}. If that is not right, change the number.")
+    return totals, found, worked
+
+
 def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int] | None = None) -> dict:
     """Everything the drawings of a scope say, put together. part_rows: read_parts results; sheets: read_assemblies results (of any number of files).
     An assembly whose sheet does not say how many are needed gets the number worked out from the quantities of what goes into it (the sub-assembly sheets, the list on
@@ -303,20 +376,13 @@ def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int]
     drawings that are in no assembly, hardware, notes: what to check (a total that does not add up, a sheet that is missing)}."""
     from merp import items
     notes: list[str] = []
-    by_number: dict[str, dict] = {}
-    for s in sheets:
-        if s["cover"] or not s["number"]:
-            continue
-        k = s["number"].lower()
-        if k in by_number:
-            notes.append(f"{s['number']} has two sheets (page {by_number[k]['page']} and page {s['page']}). The first one is used.")
-            continue
-        by_number[k] = s
+    mine = {str(k).lower(): int(v) for k, v in (counts or {}).items()}
+    by_number, total_sheets = _one_sheet_each(sheets, notes)
+    more_totals, from_totals, totals_worked = _from_totals(by_number, mine, notes)
     cover: dict[str, int] = {}
-    for s in sheets:
-        if s["cover"]:
-            for r in s["rows"]:
-                cover.setdefault(r["number"].lower(), r["qty"])
+    for s in [s for s in sheets if s["cover"]] + total_sheets + more_totals:
+        for r in s["rows"]:
+            cover.setdefault(r["number"].lower(), r["qty"])
     inside = {r["number"].lower() for s in by_number.values() for r in s["rows"]}
     nodes: list[dict] = []
 
@@ -339,7 +405,7 @@ def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int]
 
     for key in sorted(k for k in by_number if k not in inside):
         s = by_number[key]
-        level = s["level"] or ("assembly" if any(r["kind"] != "part" for r in s["rows"]) else "subassembly")
+        level = s["level"] or _level_of_name(s["number"]) or ("assembly" if any(r["kind"] != "part" for r in s["rows"]) else "subassembly")
         add(s["number"], level, 1, None, 0, frozenset({key}))
     if by_number and not nodes:
         notes.append("Every assembly sheet is listed inside another one, so there is no top of the tree. Check the bills of materials.")
@@ -355,7 +421,9 @@ def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int]
         share[root[i]] = share.get(root[i], 0) + per[i]
     known, how = {}, {}
     for key in tops:
-        if by_number[key]["required"] is not None:
+        if key in from_totals:
+            known[key], how[key] = from_totals[key][0], "worked out"
+        elif by_number[key]["required"] is not None:
             known[key], how[key] = by_number[key]["required"], "sheet"
         elif key in cover:
             known[key], how[key] = cover[key], "cover"
@@ -363,8 +431,7 @@ def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int]
     said += [(k, q, 2) for k, q in cover.items() if k not in tops]
     said += [(r["part_number"].lower(), r["qty"], 1) for r in part_rows if r.get("qty")]
     found, why = _work_out_counts([t for t in tops if t not in known], known, inside, said)
-    mine = {str(k).lower(): int(v) for k, v in (counts or {}).items()}
-    worked, top_list = [], []
+    worked, top_list = list(totals_worked), []
     for key, i in tops.items():
         name = nodes[i]["number"]
         if key in found:
@@ -408,8 +475,8 @@ def build_plan(part_rows: list[dict], sheets: list[dict], counts: dict[str, int]
                 if msg not in notes:
                     notes.append(msg)
     where = {n["number"].lower() for n in nodes}
-    hardware = [{"on": "cover" if s["cover"] else s["number"], **h} for s in sheets for h in s["hardware"] if s["cover"]] or \
-               [{"on": s["number"], **h} for s in sheets for h in s["hardware"]]
+    overall = [s for s in sheets if s["cover"]] + total_sheets + more_totals          # the lists for the whole scope: their hardware is not counted again per sheet
+    hardware = [{"on": "cover", **h} for s in overall for h in s["hardware"]] or [{"on": s["number"], **h} for s in sheets for h in s["hardware"]]
     return {"rows": sorted(rows.values(), key=lambda r: r["part_number"]), "tree": nodes, "totals": total, "tops": top_list, "worked": worked,
             "tree_rows": [{"number": nd["number"], "level": nd["level"], "depth": nd["depth"], "per_parent": None if nd["parent"] is None else nd["qty"], "needed": line[i]}
                           for i, nd in enumerate(nodes)],
