@@ -52,7 +52,7 @@ def job_facts(job_id):
 def task_facts(task_id):
     """One task with its job, scope, department and who is on it."""
     return db.df("""
-        SELECT t.id, t.name, t.status, t.step, t.due_date, t.description, t.department_id, t.station_id, d.name AS department,
+        SELECT t.id, t.name, t.status, t.step, t.scope_id, t.due_date, t.description, t.department_id, t.station_id, d.name AS department,
                j.id AS job_id, j.job_number, j.priority, p.name AS project, sc.number AS scope_number, sc.title AS scope_title,
                COALESCE((SELECT array_agg(a.employee_id) FROM task_assignments a WHERE a.task_id = t.id), '{}') AS assignee_ids,
                COALESCE((SELECT string_agg(e.full_name, ', ' ORDER BY e.full_name) FROM task_assignments a JOIN employees e ON e.id = a.employee_id

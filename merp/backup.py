@@ -82,12 +82,11 @@ def export(engine=None) -> tuple[bytes, dict]:
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for t in tables:
                 cols = _columns(conn, t)
-                data = io.BytesIO()
-                with raw.cursor() as cur, cur.copy(f"COPY ({_select_for(t, cols)}) TO STDOUT WITH (FORMAT csv, HEADER true)") as copy:
-                    for chunk in copy:
-                        data.write(bytes(chunk))
+                with z.open(f"{t}.csv", "w", force_zip64=True) as data:       # (straight into the ZIP: a table of files is large)
+                    with raw.cursor() as cur, cur.copy(f"COPY ({_select_for(t, cols)}) TO STDOUT WITH (FORMAT csv, HEADER true)") as copy:
+                        for chunk in copy:
+                            data.write(bytes(chunk))
                 n = conn.execute(text(f"SELECT COUNT(*) FROM {_q(t)}")).scalar()
-                z.writestr(f"{t}.csv", data.getvalue())
                 manifest["tables"][t] = {"rows": int(n), "columns": cols}
             z.writestr("manifest.json", json.dumps(manifest, indent=2))
     return buf.getvalue(), manifest

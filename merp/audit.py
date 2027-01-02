@@ -17,6 +17,7 @@ ACTION_LABEL = {
     "material.add": "Material added", "lot.receive": "Material received (lot)", "lot.label": "Existing stock given a lot label", "material.edit": "Material changed",
     "material_list.add": "Level, category or substrate added", "material_list.edit": "Level, category or substrate renamed",
     "material_list.delete": "Level, category or substrate deleted", "stock.adjust": "Stock adjusted",
+    "drawing.add": "Drawings added", "drawing.delete": "Drawing deleted",
     "item.add": "Parts or assemblies added", "item.tree": "Assembly tree changed", "item.edit": "Part or assembly changed", "item.delete": "Part or assembly deleted",
     "task.reopen": "Finished task reopened", "task.delete": "Task deleted", "skid.void": "Skid label voided",
     "job.cancel": "Job cancelled", "job.reopen": "Job reopened", "job.delete": "Job deleted",

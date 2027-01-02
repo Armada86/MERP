@@ -7,7 +7,7 @@ import streamlit as st
 from sqlalchemy.exc import IntegrityError
 
 from merp import db, generate, items, steps, util
-from screens import ui
+from screens import drawings_ui, ui
 from screens.item_dialogs import drawings_dialog, edit_item_dialog, forget_generate, generate_dialog, summary, tree_dialog
 
 LABEL, RANK = items.LEVEL_LABEL, items.RANK
@@ -540,7 +540,7 @@ def _edit_tree(sid: int, df: pd.DataFrame, links: pd.DataFrame) -> None:
         st.html(_totals_html(df))
 
 
-def scope_actions(sc: dict, df: pd.DataFrame, has_tasks: bool) -> None:
+def scope_actions(sc: dict, df: pd.DataFrame, has_tasks: bool, drawings: int = 0) -> None:
     """The two main actions of a scope, right under its title (not inside the folded list, where they were hard to find). The next step is highlighted:
     Read drawings for a scope with nothing in it, then Generate tasks while the scope has parts and no tasks."""
     sid = int(sc["id"])
@@ -557,6 +557,7 @@ def scope_actions(sc: dict, df: pd.DataFrame, has_tasks: bool) -> None:
                      else "Make the tasks of the departments from the list: what each step has to make, in order."):
             forget_generate(sid)
             ui.show_dialog(generate_dialog, sid, name)
+        drawings_ui.button(sid, name, drawings, key=f"items-files-{sid}")
 
 
 def items_section(sc: dict, df: pd.DataFrame, links: pd.DataFrame) -> None:

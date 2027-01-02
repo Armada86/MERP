@@ -26,6 +26,7 @@ ACTIONS: dict[str, frozenset] = {
     # jobs and tasks
     "job.delete": ADMIN, "job.cancel": ADMIN, "job.reopen": ADMIN, "task.reopen": ADMIN,
     "task.delete": OFFICE, "scope.delete": OFFICE,
+    "drawing.change": OFFICE,             # (anybody signed in may open a drawing)
     # labels and parts
     "label.void": ADMIN, "item.erase_history": ADMIN, "item.delete": OFFICE,
     # setups: steps, roles, departments of steps and people, stations, cutting rules, materials

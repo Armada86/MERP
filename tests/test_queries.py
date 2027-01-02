@@ -18,7 +18,7 @@ pytestmark = pytest.mark.usefixtures("clean")
 
 SAMPLE = {"job_id": 1, "scope_id": 1, "task_id": 1, "mat_id": 1, "dept_id": 1, "user_id": 1, "number": "J-1", "username": "nobody", "email": "a@b.co",
           "exclude_id": None, "department_ids": [1], "task_ids": [1], "action": None, "actor_name": None, "days": None, "limit": 10,
-          "term": "x", "codes": ["SK000001"], "item_id": 1, "skid_id": 1}
+          "term": "x", "codes": ["SK000001"], "item_id": 1, "skid_id": 1, "scope_ids": [1], "drawing_id": 1}
 
 
 def _functions():

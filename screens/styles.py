@@ -337,6 +337,10 @@ table.facts tr + tr th, table.facts tr + tr td { border-top: 1px solid var(--lin
 .fd-row { padding: .25rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .fd-parts { white-space: pre-wrap; font-weight: 600; overflow-wrap: anywhere; }
 
+/* ---- a sheet of a drawing: fits the window; zoomed in, it scrolls ------------------ */
+.drw-sheet { max-height: 70vh; overflow: auto; background: var(--sheet); border: 1px solid var(--line); }
+.drw-sheet img { display: block; max-width: none; height: auto; }
+
 /* ---- status chip -------------------------------------------------------- */
 .chip { display: inline-flex; align-items: center; gap: .4rem; padding: .1rem .6rem .1rem .45rem;
   border-radius: 2px; font-size: .82rem; font-weight: 600; white-space: nowrap; }

@@ -2,8 +2,8 @@
 import streamlit as st
 
 from merp import auth, catalog, items, lots, search, shop_plan, steps, util
-from merp.queries import jobs as jobs_q, search as search_q
-from screens import ui
+from merp.queries import drawings as drawing_q, jobs as jobs_q, search as search_q
+from screens import drawings_ui, ui
 
 user = auth.current_user()
 is_office = user["role"] in ("admin", "supervisor")
@@ -60,6 +60,15 @@ def open_page(label: str, key: str, page: str, item_key: str | None = None, iden
         st.switch_page(page)
 
 
+def drawings_of(scope_id, number, title) -> None:
+    """The button that opens a scope's drawings, when it has any."""
+    if util.nn(scope_id) is None:
+        return
+    counts = drawing_q.drawing_counts([int(scope_id)])
+    if not counts.empty:
+        drawings_ui.button(int(scope_id), scope_text(number, title), int(counts.iloc[0]["n"]), key=f"find-files-{int(scope_id)}")
+
+
 def show_job(job_id: int) -> None:
     j = one(search_q.job_facts(job_id))
     if j is None:
@@ -68,6 +77,9 @@ def show_job(job_id: int) -> None:
     st.html(ui.chip(j["status"]))
     facts([("Project", j["project"]), ("Customer", j["customer"]), ("Priority", ui.PRIORITY_LABEL.get(j["priority"])),
            ("Due", j["due_date"].strftime("%b %d, %Y") if j["due_date"] else None), ("Description", j["description"])])
+    for sc in drawing_q.scopes_of_job_with_drawings(job_id).itertuples():
+        drawings_ui.button(int(sc.id), scope_text(sc.number, util.nn(sc.title)), int(sc.n), key=f"find-files-{int(sc.id)}",
+                           label=f"Drawings of scope {sc.number}")
     tasks = jobs_q.tasks_of_job(job_id)
     st.markdown(f"**Tasks: {int((tasks['status'] == 'completed').sum())} of {len(tasks)} done**" if len(tasks) else "**No tasks yet**")
     for t in tasks.sort_values("sequence").head(40).itertuples():
@@ -86,6 +98,7 @@ def show_part(item_id: int) -> None:
     st.subheader(p["code"])
     facts([("What", kind), ("Description", p["description"]), ("Material", " ".join(x for x in (p["material"], p["thickness"]) if x)),
            ("Job", " · ".join(x for x in (p["job_number"], p["project"]) if x)), ("Scope", scope_text(p["scope_number"], p["scope_title"]))])
+    drawings_of(p["scope_id"], p["scope_number"], p["scope_title"])
     route = steps.routes([item_id]).get(item_id, [])
     counted = items.step_progress([item_id]).get(item_id, {})
     ui.tile_row([
@@ -116,6 +129,7 @@ def show_task(task_id: int) -> None:
     facts([("Job", " · ".join(x for x in (t["job_number"], t["project"]) if x)), ("Scope", scope_text(t["scope_number"], t["scope_title"])),
            ("Department", t["department"]), ("Station", station), ("Step", steps.names().get(t["step"], t["step"]) if t["step"] else None),
            ("Who", t["people"] or "Nobody yet"), ("Due", t["due_date"].strftime("%b %d, %Y") if t["due_date"] else None), ("Instructions", t["description"])])
+    drawings_of(t["scope_id"], t["scope_number"], t["scope_title"])
     io = items.task_items_df([task_id])
     for role, title in (("output", "Makes"), ("input", "Uses")):
         rows = io[io["role"] == role]

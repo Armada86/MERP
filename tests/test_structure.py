@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 
 # Modules of merp/ that are plain logic and must work without Streamlit (the others read the signed-in person, the secrets, the cache or the page refresh from it).
-PURE = ["backup", "barcode", "boards", "catalog", "drawings", "export", "generate", "health", "item_counts", "items", "label_book", "labels", "lots", "people",
+PURE = ["backup", "barcode", "boards", "catalog", "drawing_files", "drawings", "export", "generate", "health", "item_counts", "items", "label_book", "labels", "lots", "people",
         "search", "services", "shop_plan", "skid", "steps", "stock", "util"]
 
 

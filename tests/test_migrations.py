@@ -92,7 +92,7 @@ def test_migration_005_deletes_job_titles_and_numbers_the_scopes_that_already_ex
 
 
 # Columns that point at another table and are left without an index on purpose: who did it (read one row at a time, never searched by) and tiny reference tables.
-NOT_INDEXED = {c for c in ("created_by", "received_by", "voided_by", "completed_by", "added_by", "updated_by")} | {
+NOT_INDEXED = {c for c in ("created_by", "received_by", "voided_by", "completed_by", "added_by", "updated_by", "drawings.uploaded_by")} | {
     "raw_materials.type_id", "raw_materials.category_id", "raw_materials.substrate_id", "process_steps.department_id", "employees.department_id",
     "step_rules.step", "skids.step", "item_movements.step"}
 
