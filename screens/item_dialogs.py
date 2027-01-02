@@ -214,6 +214,8 @@ def _drawings_result(k: str, done: dict) -> None:
     if done["skipped"] and not done["added"] and not sum(t.values()):
         bits.append(f"{done['skipped']} not in this scope, left out")
     st.success("Done: " + ", ".join(bits) + ". Press Generate tasks to see the tasks.")
+    if done.get("changed"):
+        st.info("Quantities changed: " + ", ".join(f"{n} {was} \u2192 {now}" for n, was, now in done["changed"]) + ". Check tasks that were already made for these.")
     if done.get("notes"):
         st.warning("These parts did not get a route:\n\n" + "\n".join(f"- {n}" for n in done["notes"]))
     if st.button("Close", key=f"{k}_close", width="stretch", type="primary"):
@@ -301,6 +303,12 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
             files = [_Kept(r) for r in kept.itertuples()]
     rows, sheets = _read_drawing_files(k, files)
     plan = drawings.build_plan(rows, sheets)
+    # how many of each assembly: what the drawings say or what was worked out from them, and the person may put another figure
+    typed = {t["number"]: ss.get(f"{k}_n_{t['number']}_{t['qty']}", t["qty"]) for t in plan["tops"]}
+    mine = {t["number"]: typed[t["number"]] for t in plan["tops"] if typed[t["number"]] not in (None, t["qty"])}
+    base_tops = plan["tops"]
+    if mine:
+        plan = drawings.build_plan(rows, sheets, mine)
     ss[f"{k}_rows"], ss[f"{k}_plan"] = plan["rows"], plan
     if not plan["rows"] and not plan["tree"]:
         return
@@ -308,6 +316,16 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
     if plan["tree"]:
         use_tree = st.checkbox("Build the tree from the assembly drawings", value=True, key=f"{k}_tree",
                                help="Assemblies at the top with the quantity the notes ask for, what each is made of below it with the quantity in ONE of it. The totals of the parts are calculated.")
+        st.markdown("**How many of each**")
+        where = {"sheet": "the drawing says", "cover": "from the list on the cover", "worked out": "worked out", "not known": "not on the drawings", "yours": "your figure"}
+        now = {t["number"]: t["how"] for t in plan["tops"]}
+        with st.container(horizontal=True, key=f"{k}_counts"):
+            for t in base_tops:
+                st.number_input(f"{t['number']} ({where[now[t['number']]]})", min_value=1, max_value=items.MAX_QTY, value=t["qty"], step=1,
+                                key=f"{k}_n_{t['number']}_{t['qty']}", width=220)
+        for line_ in plan["worked"]:
+            if line_.split(":")[0] not in mine:
+                st.info(line_)
         tp = drawings.tree_preview(scope_id, plan, bool(ss.get(f"{k}_route", True)))
         counts = {lv: len({r["number"] for r in tp if r["level"] == lv}) for lv in ("assembly", "subassembly", "part")}
         st.markdown(f"**The tree:** {_plural(counts['assembly'], 'assembly', 'assemblies')}, {_plural(counts['subassembly'], 'sub-assembly', 'sub-assemblies')}, "
@@ -346,7 +364,7 @@ def drawings_dialog(scope_id: int, scope_name: str) -> None:
         shown = "; ".join(f"{h['qty']} \u00d7 {h['text']}" for h in plan["hardware"][:6])
         st.caption(f"Hardware on the drawings, not made into items or tasks: {shown}{'...' if len(plan['hardware']) > 6 else ''}.")
     tpv = drawings.tree_preview(scope_id, plan, bool(route)) if use_tree else []
-    todo = sum(r["status"] in ("will be set", "will be added") for r in prev) + sum(r["status"] == "will be added" for r in tpv)
+    todo = sum(r["status"] in ("will be set", "will be added") for r in prev) + sum(r["status"] == "will be added" or r["status"].startswith("quantity changes") for r in tpv)
     asm_todo = sum(bool(r["new_route"]) for r in tpv)
     label = (f"Apply: build the tree ({_plural(len({r['number'] for r in plan['tree_rows']}), 'item', 'items')}) and set the parts" if use_tree
              else f"Apply to {_plural(todo, 'part', 'parts')}")
